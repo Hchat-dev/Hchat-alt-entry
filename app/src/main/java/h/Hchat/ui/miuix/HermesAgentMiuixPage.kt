@@ -138,9 +138,9 @@ internal fun HermesAgentMiuixPage(context: Context, onBack: () -> Unit) {
                 } else {
                     item { SmallTitle(text = "服务器连接") }
                     item { SettingsCard {
-                        HermesDescriptionRow("接入方式", "请填写Hermes Agent服务器地址、 API Key")
+                        HermesDescriptionRow("接入方式", "请填写已配置 HTTPS 的 Hermes Agent 服务器地址和 API Key")
                         InsetDivider()
-                        InputRow("Hermes服务器地址", "支持 HTTP / HTTPS，例如 https://hermes.example.invalid/v1", base) { editConnection {
+                        InputRow("Hermes服务器地址", "仅支持 HTTPS，例如 https://hermes.example.invalid/v1", base) { editConnection {
                             if (base != it) { base = it; model = ""; models = emptyList(); modelQuery = "" }
                         } }
                         InsetDivider()

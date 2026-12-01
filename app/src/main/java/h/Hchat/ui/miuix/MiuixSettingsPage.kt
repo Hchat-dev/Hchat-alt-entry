@@ -219,6 +219,7 @@ import h.Hchat.hooks.items.autoreply.AutoReplyRule
 import h.Hchat.hooks.items.autoreply.AutoReplyRuleReadiness
 import h.Hchat.hooks.items.autoreply.AutoReplyStepSelection
 import h.Hchat.hooks.items.autoreply.AutoReplyRuntime
+import h.Hchat.hooks.items.autoreply.AutoReplyHermesSettings
 import h.Hchat.hooks.items.autoreply.AutoReplySettings
 import h.Hchat.hooks.items.autoreply.AutoReplyStep
 import h.Hchat.hooks.items.autoreply.XiaozhiMcpStatus
@@ -2675,6 +2676,7 @@ internal object HchatConfigBackup {
         ConversationGroupStore.PREFS_NAME,
         ConversationTabsStore.PREFS_NAME,
         AutoReplySettings.PREFS_NAME,
+        AutoReplyHermesSettings.PREFS_NAME,
         MessageAffixSettings.PREFS_NAME,
         InputHintSettings.PREFS_NAME,
         LegacyChatInputSettings.PREFS_NAME,

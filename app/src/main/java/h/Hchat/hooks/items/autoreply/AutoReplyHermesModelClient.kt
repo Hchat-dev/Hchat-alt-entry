@@ -17,7 +17,7 @@ internal object AutoReplyHermesModelClient {
 
     fun normalizedGatewayBase(input: String): String {
         val url = input.trim().toHttpUrlOrNull() ?: error("服务器 Gateway 地址无效")
-        require(url.scheme == "https" || url.scheme == "http") { "服务器地址仅支持 HTTP 或 HTTPS" }
+        require(url.scheme == "https") { "Hermes Gateway 必须使用 HTTPS，HTTP 明文连接会被 Android 禁止" }
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) {
             "服务器地址不能包含账号、密码、查询参数或片段"
         }

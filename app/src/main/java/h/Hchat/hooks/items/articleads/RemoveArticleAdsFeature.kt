@@ -9,7 +9,7 @@ import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.ui.FeatureSettingsProvider
 import h.Hchat.ui.SimpleFeatureSettingsProvider
-import h.Hchat.utils.HLog
+import h.Hchat.hooks.items.AdFeatureLog
 import h.Hchat.utils.KavaReflector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,7 +30,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(object : SimpleFeatureSettingsProvider(
-            ID, name(), "处理公众号文章中已识别的文中、文末和评论广告，保留正文和正常评论",
+            ID, name(), "仅适配微信 8.0.80；拦截公众号文章页中已识别的广告，保留正文和正常评论",
             FeatureSettingsProvider.CATEGORY_PRACTICAL
         ) {})
     }
@@ -47,7 +47,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
             installedRuntime = null
             mounted = false
             lastError = "安装失败：${failure.javaClass.simpleName}"
-            HLog.e("$TAG 文章处理初始化失败", failure)
+            AdFeatureLog.e("$TAG 文章处理初始化失败", failure)
         }
     }
 
@@ -62,6 +62,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
         const val ID = "remove_article_ads"
         const val KEY_ENABLE = "enabled"
         const val DEFAULT_ENABLE = false
+        const val SUPPORTED_WECHAT_VERSION = "8.0.80"
         private const val TAG = "[Hchat:ArticleAds]"
         @Volatile private var runtime: ArticleAdsRuntime? = null
         @Volatile private var mounted = false
@@ -109,9 +110,9 @@ class RemoveArticleAdsFeature : BaseFeature() {
             fun install() {
                 val version = context.hostContext().packageManager
                     .getPackageInfo(context.hostContext().packageName, 0).versionName.orEmpty()
-                if (version != "8.0.80") {
+                    if (version != SUPPORTED_WECHAT_VERSION) {
                     lastError = "当前仅核对微信 8.0.80，检测到 $version"
-                    HLog.e("$TAG $lastError")
+                    AdFeatureLog.e("$TAG $lastError")
                     return
                 }
                 val loader = context.hostClassLoader()
@@ -169,7 +170,6 @@ class RemoveArticleAdsFeature : BaseFeature() {
                 prefs.registerOnSharedPreferenceChangeListener(listener)
                 mounted = true
                 lastError = ""
-                HLog.e("$TAG 已挂载文章页生命周期，微信 $version；处理规则需以实际命中为准")
             }
 
             private fun readScript(): String {
@@ -220,9 +220,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
                     if (!ArticlePagePolicy.isArticleUrl(url)) return@post
                     if (active && url.substringBefore('#') != state.url) return@post
                     if (active) state.applied = true
-                    // 诊断只在前几次和每 20 次取一次样本，避免每次页面变化都遍历全树。
-                    val checkedNow = checked.get()
-                    val diagnostics = HLog.isCaptureEnabled() && (checkedNow < 6 || checkedNow % 20 == 0)
+                    val diagnostics = false
                     val config = JSONObject().put("enabled", active).put("nonce", state.nonce)
                         .put("paused", active && paused)
                         .put("diagnostics", diagnostics)
@@ -235,7 +233,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
                     runCatching { KavaReflector.invokeOrThrow(evaluate, target, code, callback) }
                         .onFailure { failure ->
                             lastError = "文章脚本执行失败：${failure.javaClass.simpleName}"
-                            HLog.e("$TAG $lastError", failure)
+                            AdFeatureLog.e("$TAG $lastError", failure)
                         }
                 }
             }
@@ -277,7 +275,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
                     // 这里用"结果指纹"去重：只有 hidden/区域计数/状态变化时才写日志，
                     // 重复检查在日志里彻底静默（也省掉每次拼候选 JSON 的分配）。
                     // 采集关闭时不拼指纹（否则每次检查都白造一个字符串）。
-                    val signature = if (HLog.isCaptureEnabled()) "$active|$total|$lastRegions|$status" else null
+                    val signature = if (AdFeatureLog.isCaptureEnabled()) "$active|$total|$lastRegions|$status" else null
                     if (signature != null && signature != state.loggedSignature) {
                         state.loggedSignature = signature
                         val candidates = JSONArray()
@@ -295,12 +293,12 @@ class RemoveArticleAdsFeature : BaseFeature() {
                             if (matched.isNotEmpty()) matched.append(',')
                             matched.append(rule)
                         }
-                        HLog.event("$TAG 文章检查 enabled=$active hidden=$total regions=$lastRegions " +
+                        AdFeatureLog.event("$TAG 文章检查 enabled=$active hidden=$total regions=$lastRegions " +
                             "matched=[$matched] status=${status.take(48)} candidates=$candidates")
                     }
                 }.onFailure { failure ->
                     lastError = "文章脚本回执异常：${failure.javaClass.simpleName}"
-                    HLog.e("$TAG $lastError", failure)
+                    AdFeatureLog.e("$TAG $lastError", failure)
                 }
             }
 

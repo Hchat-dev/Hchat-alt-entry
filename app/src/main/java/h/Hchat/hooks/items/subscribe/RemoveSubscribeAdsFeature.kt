@@ -6,10 +6,9 @@ import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.ConfigStore
-import h.Hchat.preferences.HotConfig
 import h.Hchat.ui.FeatureSettingsProvider
 import h.Hchat.ui.SimpleFeatureSettingsProvider
-import h.Hchat.utils.HLog
+import h.Hchat.hooks.items.AdFeatureLog
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -83,7 +82,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ## 观察口径（排查时先看这个）
  *
- * 每一道门在**第一次命中**时走 `HLog.boot`，即使「记录运行日志」当时是关的，
+ * 每一道门在**第一次命中**时走 `AdFeatureLog.boot`，即使「记录运行日志」当时是关的，
  * 打开后也会以「（启动期）」补写进缓冲。所以一份日志里只要看到某门的首行，
  * 就说明这一门真的命中了；一条都没有，就说明广告根本不走那条路 —— 别再猜。
  * 顺带一提：`wx.g2` 是**正常品牌卡服务**，任何门都不能碰它，碰了就是"广告还在、
@@ -103,6 +102,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *   定位失败只打日志并按未挂载处理，功能自动降级为"只拦 JSAPI"，不会崩。
  */
 class RemoveSubscribeAdsFeature : BaseFeature() {
+    @Volatile private var enabled = DEFAULT_ENABLE
+    private var enabledPreferences: android.content.SharedPreferences? = null
+    private var enabledListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+
     override fun featureId() = ID
 
     override fun name() = "去除公众号信息流广告"
@@ -119,13 +122,28 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
     }
 
     override fun onFeatureInstall(context: FeatureContext) {
-        install(context.hostContext(), context.hostClassLoader())
+        val prefs = context.configStore().getFeaturePrefs(ID)
+        enabledPreferences = prefs
+        enabled = prefs.getBoolean(KEY_ENABLE, DEFAULT_ENABLE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_ENABLE) enabled = prefs.getBoolean(KEY_ENABLE, DEFAULT_ENABLE)
+        }
+        enabledListener = listener
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        install(context.hostContext(), context.hostClassLoader(), enabledState = { enabled })
+    }
+
+    override fun onFeatureDestroy(context: FeatureContext) {
+        enabledListener?.let { listener -> enabledPreferences?.unregisterOnSharedPreferenceChangeListener(listener) }
+        enabledListener = null
+        enabledPreferences = null
     }
 
     companion object {
         const val ID = "remove_subscribe_ads"
         const val KEY_ENABLE = "enabled"
-        const val DEFAULT_ENABLE = true
+        const val DEFAULT_ENABLE = false
+        const val SUPPORTED_WECHAT_VERSION = "8.0.80"
 
         private const val TAG = "[Hchat:SubscribeAds]"
 
@@ -300,13 +318,16 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         }
 
         /** 供早期入口（Application.onCreate 之后）直接读配置，不依赖 FeatureContext。 */
-        @JvmStatic
-        fun isEnabled(context: Context?): Boolean {
+        fun isSupportedVersion(context: Context?): Boolean {
             if (context == null) return false
             return runCatching {
-                ConfigStore(context).getBoolean(ID, KEY_ENABLE, DEFAULT_ENABLE)
-            }.getOrDefault(DEFAULT_ENABLE)
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName == SUPPORTED_WECHAT_VERSION
+            }.getOrDefault(false)
         }
+
+        @JvmStatic
+        fun isEnabled(context: Context?): Boolean =
+            isSupportedVersion(context) && ConfigStore(context!!).getBoolean(ID, KEY_ENABLE, DEFAULT_ENABLE)
 
         /**
          * 幂等安装。onCreate 之后的早期入口与 FeatureManager 都会调用，
@@ -315,8 +336,13 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 全部走反射、不碰 DexKit。
          */
         @JvmStatic
-        fun install(context: Context?, classLoader: ClassLoader?): Boolean {
-            if (context == null || classLoader == null) return false
+        @JvmOverloads
+        fun install(
+            context: Context?,
+            classLoader: ClassLoader?,
+            enabledState: (() -> Boolean)? = null
+        ): Boolean {
+            if (context == null || classLoader == null || !isSupportedVersion(context)) return false
             hostContext = context
             hostClassLoader = classLoader
             val loaderKey = classLoader.javaClass.name + "@" + System.identityHashCode(classLoader)
@@ -330,9 +356,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 } else if (installedLoaders.contains(loaderKey)) {
                     return mounted
                 }
-                val enabledFlag = HotConfig.flag(ID, KEY_ENABLE, DEFAULT_ENABLE) {
-                    isEnabled(context)
-                }
+                val enabledFlag: () -> Boolean = enabledState ?: { isEnabled(context) }
                 val pullHooks = hookAdPullGate(classLoader, enabledFlag)
                 val cardGate = hookCardListGate(classLoader, enabledFlag)
                 val fetchTaskGate = hookAdFetchTaskGate(classLoader, enabledFlag)
@@ -366,7 +390,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                         "，事件门 ${gateTarget ?: "未命中"}" +
                         "，native兜底 ${if (nativeHooks > 0) "已挂载" else "未启用"}"
                 mountSummary = summary
-                HLog.boot(
+                AdFeatureLog.boot(
                     (if (ok) "$TAG 广告拦截挂载：" else "$TAG 广告拦截挂载失败：") +
                         summary + "，微信 ${wechatVersion()}"
                 )
@@ -385,21 +409,21 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             if (!enabled()) return
                             hits.incrementAndGet()
                             if (pullLogged.compareAndSet(false, true)) {
-                                HLog.boot("$TAG 拦下广告拉取 ${method.name}")
+                                AdFeatureLog.boot("$TAG 拦下广告拉取 ${method.name}")
                             } else {
-                                HLog.event("$TAG 拦下广告拉取 ${method.name}")
+                                AdFeatureLog.event("$TAG 拦下广告拉取 ${method.name}")
                             }
                             param.setResult(false)
                         }
                     })
                     true
                 }.onFailure {
-                    HLog.e("$TAG hook ${method.name} 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook ${method.name} 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) installed++
             }
             if (installed == 0 && methods.isEmpty()) {
-                HLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
+                AdFeatureLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
             }
             return installed
         }
@@ -417,11 +441,11 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         private fun hookCardListGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
             val method = exactMethod(CARD_LIST_CLASS, loader, CARD_LIST_METHOD, Integer.TYPE)
                 ?: run {
-                    HLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 不存在（微信 ${wechatVersion()}）")
+                    AdFeatureLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 不存在（微信 ${wechatVersion()}）")
                     return false
                 }
             if (method.returnType != java.util.List::class.java) {
-                HLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 签名不匹配")
+                AdFeatureLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 签名不匹配")
                 return false
             }
             return runCatching {
@@ -438,16 +462,16 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             // 只有这道门出现在日志里时，这两条信息才决定下一步往哪修：
                             // 栈里出现 wx.p0 / wx.g2 → 广告卡服务；只有 cy.b / px.b → 纯卡片列表；
                             // 全是 proto/m1 → 数据来自 native 缓存。
-                            HLog.boot(
+                            AdFeatureLog.boot(
                                 "$TAG 丢弃广告卡片列表 cardType=$type，微信 ${wechatVersion()}，" +
                                     "挂载：$mountSummary"
                             )
-                            HLog.boot(
+                            AdFeatureLog.boot(
                                 "$TAG Fj($type) 调用方（${param.method.declaringClass.name}#${param.method.name}）" +
                                     "：${callerTrace(param.method)}"
                             )
                         } else {
-                            HLog.event("$TAG 丢弃广告卡片列表 cardType=$type")
+                            AdFeatureLog.event("$TAG 丢弃广告卡片列表 cardType=$type")
                         }
                         // 每次返回新列表：调用方（Flutter 桥）可能对返回值做 add/clear，
                         // 共享同一个实例会把状态带到下一次请求。
@@ -456,7 +480,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 })
                 true
             }.onFailure {
-                HLog.e("$TAG hook $CARD_LIST_CLASS#$CARD_LIST_METHOD 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook $CARD_LIST_CLASS#$CARD_LIST_METHOD 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
@@ -474,11 +498,11 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          */
         private fun hookAdFetchTaskGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
             val method = exactMethod(AD_FETCH_TASK_CLASS, loader, "run") ?: run {
-                HLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
                 return false
             }
             if (method.parameterCount != 0 || method.returnType != java.lang.Void.TYPE) {
-                HLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 签名不匹配")
+                AdFeatureLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 签名不匹配")
                 return false
             }
             // void 方法：setResult(null) 即"整个 run() 不执行"。
@@ -498,11 +522,11 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          */
         private fun hookAdFrameTaskGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
             val method = exactMethod(AD_FRAME_TASK_CLASS, loader, "run") ?: run {
-                HLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
                 return false
             }
             if (method.parameterCount != 0 || method.returnType != java.lang.Void.TYPE) {
-                HLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 签名不匹配")
+                AdFeatureLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 签名不匹配")
                 return false
             }
             // 实例字段 d: Lwx/w1;（按类型找，不写死混淆字段名）。
@@ -516,7 +540,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             }.getOrNull()
             if (serviceField == null || adServiceType == null) {
                 // 拿不到服务字段就无法区分广告与正常品牌卡，宁可放行也不误杀。
-                HLog.boot("$TAG 广告卡帧任务字段未命中（微信 ${wechatVersion()}），本门放行")
+                AdFeatureLog.boot("$TAG 广告卡帧任务字段未命中（微信 ${wechatVersion()}），本门放行")
                 return false
             }
             val frameLogged = AtomicBoolean(false)
@@ -528,7 +552,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                         if (!adServiceType.isInstance(owner)) return
                         dropped.incrementAndGet()
                         if (frameLogged.compareAndSet(false, true)) {
-                            HLog.boot(
+                            AdFeatureLog.boot(
                                 "$TAG 丢弃广告卡帧任务 $AD_FRAME_TASK_CLASS#run（服务 $AD_CARD_SERVICE_CLASS）"
                             )
                         }
@@ -537,7 +561,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 })
                 true
             }.onFailure {
-                HLog.e("$TAG hook $AD_FRAME_TASK_CLASS#run 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook $AD_FRAME_TASK_CLASS#run 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
@@ -579,18 +603,18 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             if (!enabled()) return
                             dropped.incrementAndGet()
                             if (switchLogged.compareAndSet(false, true)) {
-                                HLog.boot("$TAG 关闭广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj")
+                                AdFeatureLog.boot("$TAG 关闭广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj")
                             }
                             param.setResult(false)
                         }
                     })
                     true
                 }.onFailure {
-                    HLog.e("$TAG hook $AD_CARD_BASE_CLASS#Oj 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook $AD_CARD_BASE_CLASS#Oj 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) installed++
             } else {
-                HLog.boot("$TAG 广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.boot("$TAG 广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj 未命中（微信 ${wechatVersion()}）")
             }
 
             // ② 广告服务（只挂 wx.p0，正常品牌卡 wx.g2 一律不碰）的四个出口。
@@ -641,18 +665,18 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             if (!adServiceClass.isInstance(param.args.getOrNull(0))) return
                             dropped.incrementAndGet()
                             if (ejLogged.compareAndSet(false, true)) {
-                                HLog.boot("$TAG 拦下广告帧 Ej（实例 ${service}）")
+                                AdFeatureLog.boot("$TAG 拦下广告帧 Ej（实例 ${service}）")
                             }
                             param.setResult(null)
                         }
                     })
                     true
                 }.onFailure {
-                    HLog.e("$TAG hook $AD_CARD_BASE_CLASS#Ej 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook $AD_CARD_BASE_CLASS#Ej 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) installed++
             } else {
-                HLog.boot("$TAG 广告帧转发点 $AD_CARD_BASE_CLASS#Ej 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.boot("$TAG 广告帧转发点 $AD_CARD_BASE_CLASS#Ej 未命中（微信 ${wechatVersion()}）")
             }
 
             // ④ 事件发送 P9(key,value)：wx.b0 / wx.c2 各自**覆写**了它（内部转 mu0.i#P9），
@@ -665,7 +689,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             }
 
             if (installed == 0) {
-                HLog.boot("$TAG 广告卡片服务未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.boot("$TAG 广告卡片服务未命中（微信 ${wechatVersion()}）")
             }
             return installed
         }
@@ -686,7 +710,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 cls.getDeclaredMethod("d", Integer.TYPE, String::class.java, String::class.java)
                     .also { it.isAccessible = true }
             }.getOrNull() ?: run {
-                HLog.event("$TAG 广告帧提交 $JNI_CLASS#d 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.event("$TAG 广告帧提交 $JNI_CLASS#d 未命中（微信 ${wechatVersion()}）")
                 return false
             }
             if (method.returnType != java.lang.Void.TYPE) return false
@@ -698,23 +722,23 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                         if (type != AD_CARD_TYPE) return
                         dropped.incrementAndGet()
                         if (frameSubmitLogged.compareAndSet(false, true)) {
-                            HLog.boot("$TAG 拦下广告帧提交 cardType=$type")
+                            AdFeatureLog.boot("$TAG 拦下广告帧提交 cardType=$type")
                         } else {
-                            HLog.event("$TAG 拦下广告帧提交 cardType=$type")
+                            AdFeatureLog.event("$TAG 拦下广告帧提交 cardType=$type")
                         }
                         param.setResult(null)
                     }
                 })
                 true
             }.onFailure {
-                HLog.e("$TAG hook $JNI_CLASS#d 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook $JNI_CLASS#d 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
         /**
          * 统一的 hook 包装：开关打开才动作，**首次命中**留一条启动期日志（只留一次，不刷屏）。
          *
-         * 为什么首次命中要用 `HLog.boot` 而不是 `HLog.event`：
+         * 为什么首次命中要用 `AdFeatureLog.boot` 而不是 `AdFeatureLog.event`：
          * `event` 在「记录运行日志」关闭时直接丢弃，而广告相关回调基本都发生在
          * 冷启动/首次进页面的那几秒，用户往往是看到广告之后才去开日志 ——
          * 于是"这一门到底有没有命中"永远看不到，只能靠猜。`boot` 会先暂存，
@@ -784,13 +808,13 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!enabled()) return
                         dropped.incrementAndGet()
-                        if (logged.compareAndSet(false, true)) HLog.boot("$TAG $logText $label")
+                        if (logged.compareAndSet(false, true)) AdFeatureLog.boot("$TAG $logText $label")
                         param.setResult(result)
                     }
                 })
                 true
             }.onFailure {
-                HLog.e("$TAG hook $label 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook $label 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
@@ -810,11 +834,11 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             for (className in EVENT_GATE_CLASSES) {
                 val method = lookupSendEvent(className, loader)
                 if (method == null) {
-                    HLog.event("$TAG 下发出口 $className#H1 不存在（微信 ${wechatVersion()}）")
+                    AdFeatureLog.event("$TAG 下发出口 $className#H1 不存在（微信 ${wechatVersion()}）")
                     continue
                 }
                 if (method.returnType != java.lang.Void.TYPE) {
-                    HLog.event("$TAG 下发出口 $className#H1 签名不匹配")
+                    AdFeatureLog.event("$TAG 下发出口 $className#H1 签名不匹配")
                     continue
                 }
                 // wx.i1 是广告卡专用基类（只有 wx.b0 / wx.c2 两个子类，都由
@@ -832,15 +856,15 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             dropped.incrementAndGet()
                             val payload = param.args.getOrNull(1) as? String
                             val line = "$TAG 丢弃广告事件 $key len=${payload?.length ?: 0}"
-                            if (eventGateLogged.compareAndSet(false, true)) HLog.boot(line)
-                            else HLog.event(line)
+                            if (eventGateLogged.compareAndSet(false, true)) AdFeatureLog.boot(line)
+                            else AdFeatureLog.event(line)
                             // setResult(null) 才会置 returnEarly，原方法不执行，事件不进 JS 队列。
                             param.setResult(null)
                         }
                     })
                     true
                 }.onFailure {
-                    HLog.e("$TAG hook $className#H1 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook $className#H1 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) return className
             }
@@ -890,16 +914,16 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                                 if (!enabled()) return
                                 dropped.incrementAndGet()
                                 if (nativeGateLogged.compareAndSet(false, true)) {
-                                    HLog.boot("$TAG 拦下 native 广告事件 $className#$name")
+                                    AdFeatureLog.boot("$TAG 拦下 native 广告事件 $className#$name")
                                 } else {
-                                    HLog.event("$TAG 拦下 native 广告事件 $className#$name")
+                                    AdFeatureLog.event("$TAG 拦下 native 广告事件 $className#$name")
                                 }
                                 param.setResult(null)
                             }
                         })
                         true
                     }.onFailure {
-                        HLog.e("$TAG hook $className#$name 失败: ${it.message}", it)
+                        AdFeatureLog.e("$TAG hook $className#$name 失败: ${it.message}", it)
                     }.getOrDefault(false)
                     if (ok) installed++
                 }
@@ -909,7 +933,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
 
         /** m1 的 4 个 boolean 广告方法；明文类优先，签名严格校验。 */
         private fun locateJniMethods(loader: ClassLoader): List<Method> {            val cls = runCatching { Class.forName(JNI_CLASS, false, loader) }
-                .onFailure { HLog.e("$TAG 加载广告 native 桥失败: ${it.message}", it) }
+                .onFailure { AdFeatureLog.e("$TAG 加载广告 native 桥失败: ${it.message}", it) }
                 .getOrNull() ?: return emptyList()
             val result = ArrayList<Method>(JNI_METHODS.size)
             for (name in JNI_METHODS) {
@@ -926,7 +950,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 result.add(method)
             }
             if (result.isEmpty()) {
-                HLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
+                AdFeatureLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
             }
             return result
         }
@@ -940,7 +964,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          */
         private fun scheduleGateRetry(loader: ClassLoader, enabled: () -> Boolean, attempt: Int) {
             if (attempt > 3) {
-                HLog.boot("$TAG 下发事件门三次重试仍未命中，本进程仅保留 JSAPI 拉取门")
+                AdFeatureLog.boot("$TAG 下发事件门三次重试仍未命中，本进程仅保留 JSAPI 拉取门")
                 return
             }
             val delay = when (attempt) {
@@ -956,16 +980,16 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             ?: if (hookNativeAdEvents(loader, enabled) > 0) "native回调" else null
                         if (target != null) {
                             mounted = true
-                            HLog.boot("$TAG 下发事件门延迟命中：$target（第 $attempt 次重试）")
+                            AdFeatureLog.boot("$TAG 下发事件门延迟命中：$target（第 $attempt 次重试）")
                         } else {
                             scheduleGateRetry(loader, enabled, attempt + 1)
                         }
                     } catch (t: Throwable) {
-                        HLog.e("$TAG 事件门重试异常: ${t.message}", t)
+                        AdFeatureLog.e("$TAG 事件门重试异常: ${t.message}", t)
                     }
                 }, delay, java.util.concurrent.TimeUnit.MILLISECONDS)
             }.onFailure {
-                HLog.e("$TAG 事件门重试任务提交失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG 事件门重试任务提交失败: ${it.message}", it)
             }
         }
 

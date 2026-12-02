@@ -415,6 +415,7 @@ import h.Hchat.hooks.items.quickread.QuickMarkReadFeature
 import h.Hchat.hooks.items.quickread.QuickMarkReadSettings
 import h.Hchat.hooks.items.quickterminate.QuickTerminateFeature
 import h.Hchat.hooks.items.quickterminate.QuickTerminateSettings
+import h.Hchat.hooks.items.articleads.RemoveArticleAdsFeature
 import h.Hchat.hooks.items.realtail.RealNameTailFeature
 import h.Hchat.hooks.items.realtail.RealNameTailSettings
 import h.Hchat.hooks.items.realtail.RealNameTailStore
@@ -480,6 +481,7 @@ import h.Hchat.hooks.items.shortvideo.FinderMediaDownloadFeature
 import h.Hchat.hooks.items.shortvideo.FinderMediaDownloadSettings
 import h.Hchat.hooks.items.statuslimit.StatusTextLimitFeature
 import h.Hchat.hooks.items.statuslimit.StatusTextLimitSettings
+import h.Hchat.hooks.items.subscribe.RemoveSubscribeAdsFeature
 import h.Hchat.hooks.items.swipequote.SwipeQuoteFeature
 import h.Hchat.hooks.items.swipequote.SwipeQuoteSettings
 import h.Hchat.hooks.items.tablet.WeChatTabletFeature
@@ -2677,6 +2679,8 @@ internal object HchatConfigBackup {
         ConversationTabsStore.PREFS_NAME,
         AutoReplySettings.PREFS_NAME,
         AutoReplyHermesSettings.PREFS_NAME,
+        ConfigStore.featurePrefsName(RemoveSubscribeAdsFeature.ID),
+        ConfigStore.featurePrefsName(RemoveArticleAdsFeature.ID),
         MessageAffixSettings.PREFS_NAME,
         InputHintSettings.PREFS_NAME,
         LegacyChatInputSettings.PREFS_NAME,
@@ -3139,6 +3143,8 @@ internal fun practicalFeatureGroups(
                 SwipeQuoteFeature.ID,
                 EmojiSaveFeature.ID,
                 EmojiCollectionLimitFeature.ID,
+                RemoveSubscribeAdsFeature.ID,
+                RemoveArticleAdsFeature.ID,
                 CallMediaLimitFeature.ID,
                 CallRingtoneBlockFeature.ID
             )
@@ -4757,6 +4763,8 @@ internal fun FeatureSettingsPage(
         MomentsFakeCommentSettingsProvider.ID,
         MomentsFakeForwardSettingsProvider.ID -> MomentsFakeInteractionMiuixPage(context, provider, onBack)
         RemoveMomentsAdsFeature.ID -> RemoveMomentsAdsMiuixPage(context, provider, onBack)
+        RemoveSubscribeAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveSubscribeAdsFeature.KEY_ENABLE, RemoveSubscribeAdsFeature.DEFAULT_ENABLE, "仅支持微信 8.0.80，屏蔽公众号信息流广告，默认关闭", onBack, useFeaturePrefs = true)
+        RemoveArticleAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveArticleAdsFeature.KEY_ENABLE, RemoveArticleAdsFeature.DEFAULT_ENABLE, "屏蔽公众号文章页已识别的广告，默认关闭", onBack, useFeaturePrefs = true)
         EditMessageFeature.ID -> EditMessageMiuixPage(context, provider, onBack)
         VoiceForwardFeature.ID -> VoiceForwardMiuixPage(context, provider, onBack)
         ScheduledTaskFeature.ID -> ScheduledTaskMiuixPage(context, provider, onBack)

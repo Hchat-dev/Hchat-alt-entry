@@ -1310,9 +1310,15 @@ PageScaffold(...) { padding ->
 
 `game_emoji_result` 位于实用页签的 `杂项` 分组，提供两个互斥模式：`使用固定结果` 按设置直接改写骰子点数和猜拳结果，`发送时选择` 在点击微信骰子或猜拳表情后用模块 Miuix 弹窗选择本次结果；两个模式都关闭时完全保留微信原逻辑。取消选择不会发送本次游戏表情，弹窗不可用时回退为微信原结果。
 
-运行时复用公共表情 API 已定位的 `NetSceneUploadEmoji: msgId` 发送方法，只处理 `EmojiInfo` 中名称、协议内容或 md5 明确属于 `dice` / `jsb` 的对象。骰子按 `gameext type=2` 使用内容值 `4~9` 表示 `1~6` 点，猜拳按 `gameext type=1` 使用内容值 `1~3` 表示剪刀、石头、布；发送对象直接沿用微信本次调用的 `talker` 和其它参数，不额外推断当前会话。
+运行时首先复用公共表情 API 已定位的 `NetSceneUploadEmoji: msgId` 发送方法，并按版本锚点表补齐另外两条骰子发送入口：
 
-发送方法已用 DexClub 横向确认：`8.0.49` 到 `8.0.76` 均为 `void(String, EmojiInfo, ...)`，后续参数数量和类型随版本变化但前两项稳定；`EmojiInfo` 的游戏目录 `50`、`field_md5`、`field_size`、`field_content`、`field_name` 等持久化字段，以及按 `jsb` / `dice` 名称读取内置资源的规则在 `8.0.49` 与 `8.0.76` 两端一致。功能不得写死 `hp.t`、`os1.h` 等单版本混淆类名。
+- 8.0.81：`m70.e#Sj`、`db2.h#a0`、`com.tencent.mm.feature.emoji.b0#ok`
+- 8.0.80：`j60.e#Fj`、`i82.h#Z`、`com.tencent.mm.feature.emoji.b0#Vj`
+- 8.0.79：`c60.e#zj`、`q72.h#Y`、`com.tencent.mm.feature.emoji.b0#Pj`
+
+所有入口都校验为 `void(String, EmojiInfo, ...)` 并按方法去重；只 hook 单条入口会导致 8.0.81 指定骰子结果不生效。功能只处理 `EmojiInfo` 中名称、协议内容或 md5 明确属于 `dice` / `jsb` 的对象，骰子按 `gameext type=2` 使用内容值 `4~9` 表示 `1~6` 点，猜拳按 `gameext type=1` 使用内容值 `1~3` 表示剪刀、石头、布；发送对象直接沿用微信本次调用的 `talker` 和其它参数，不额外推断当前会话。
+
+发送方法已用 DexClub 横向确认：`8.0.49` 到 `8.0.81` 均为 `void(String, EmojiInfo, ...)`，后续参数数量和类型随版本变化但前两项稳定；`EmojiInfo` 的游戏目录 `50`、`field_md5`、`field_size`、`field_content`、`field_name` 等持久化字段，以及按 `jsb` / `dice` 名称读取内置资源的规则在旧版本与 8.0.81 上仍存在。新增版本时必须同时补齐该版本的三个发送入口，不能只依赖 `NetSceneUploadEmoji: msgId` 的单条命中。
 
 ## Release 构建
 

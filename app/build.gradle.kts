@@ -37,16 +37,24 @@ android {
         }
     }
 
+    // 日常真机测试可用 HCAT_FAST_RELEASE=true 跳过 R8/资源压缩和 lint，
+    // 保留 release 签名和 versionCode；正式发布仍默认启用完整优化。
+    val fastRelease = providers.environmentVariable("HCAT_FAST_RELEASE").orNull == "true"
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("。。")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !fastRelease
+            isShrinkResources = !fastRelease
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    lint {
+        checkReleaseBuilds = !fastRelease
     }
 
     compileOptions {

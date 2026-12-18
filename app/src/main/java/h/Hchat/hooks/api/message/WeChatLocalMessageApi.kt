@@ -86,16 +86,25 @@ class WeChatLocalMessageApi(
             log("插入系统消息失败: 本地消息API未就绪")
             return 0L
         }
-        if (!useWechatCreateTime && !installCreateTimeHook()) {
+        val createTimeHookReady = useWechatCreateTime || installCreateTimeHook()
+        if (!useWechatCreateTime && !createTimeHookReady && finder.localSystemMessageMethod == null) {
             log("插入系统消息失败: createTime hook 未就绪")
             return 0L
         }
+        if (!useWechatCreateTime && !createTimeHookReady) {
+            log("createTime hook 未就绪，系统消息改用微信当前时间")
+        }
         return runCatching {
+            val forcedCreateTime = if (useWechatCreateTime || !createTimeHookReady) {
+                null
+            } else {
+                normalizeCreateTimeMillis(createTime)
+            }
             insertViaWechatSystemMessageMethod(
                 finder,
                 talker.orEmpty(),
                 content.orEmpty(),
-                if (useWechatCreateTime) null else normalizeCreateTimeMillis(createTime)
+                forcedCreateTime
             )?.let {
                 return@runCatching it
             }

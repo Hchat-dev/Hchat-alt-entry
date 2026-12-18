@@ -1499,6 +1499,8 @@ sFastMyWxid
 
 防撤回提示模板支持 `{name}`、`{content}`、`{sendTime}` 和 `{recallTime}`，设置页分别显示为撤回者、文字内容、发送时间和撤回时间。发送时间取被撤回原消息的创建时间；撤回时间优先取微信撤回事件的服务端时间，无法解析时回退到本机收到事件的时间。模板包含任一时间变量时显示共用的时间格式输入，默认 `yyyy-MM-dd HH:mm:ss`；保存前按 `SimpleDateFormat` 校验，运行时遇到旧配置或异常格式则回退默认格式。
 
+8.0.81 的 `message.createTime` 为毫秒；微信系统提示插入链路 `e24.l#a` 通过 `o61.ba.p(talker, seconds)` 写入毫秒时间。模块必须从系统提示入口解析并 hook 静态 `(String,long)->long` 时间工具（8.0.80 为 `w41.ba#o`，8.0.81 为 `o61.ba#p`），否则 `insertSystemMessageAt` 会因 createTime hook 未就绪直接失败，表现为“撤回被拦住但没有提示”。插入成功后若当前正打开该会话，需延迟约 350ms 重建 `ChattingUI`，让 8.0.81 的 MVVM 聊天列表重新读取消息。
+
 `防撤回`开启“保留自己撤回的内容”时不能只恢复 `message` 表字段。8.0.66/68/72/74 已逆向确认，撤回入口会先调用 `MsgProcessingManager` 清理 `talker_msgId` 对应的 `MsgProcessingInfo` 内存/MMKV 记录，图片、视频、语音等媒体查看依赖该处理信息；模块应动态定位该清理方法，并且只阻止已确认处于自己撤回链路的媒体消息清理处理信息，而不是拦截通用 `File.delete()`。
 
 拦截自己撤回的消息存储更新时必须按目标方法返回类型返回兼容值：`int` 返回 `0`、`boolean` 返回 `false`、`void` 返回 `null`。不要对 primitive 返回方法直接 `setResult(null)`，否则 8.0.74 这类版本会在 `NetSceneRevokeMsg.onGYNetEnd` 拆箱时闪退。

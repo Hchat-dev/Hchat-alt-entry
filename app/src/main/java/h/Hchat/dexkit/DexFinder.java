@@ -3010,6 +3010,9 @@ public class DexFinder {
     private int resolveLocalMessageApiBySignature() {
         int count = 0;
         resolveLocalSystemMessageMethod();
+        if (localMessageCreateTimeMethod == null) {
+            resolveLocalSystemMessageCreateTimeMethod();
+        }
         try {
             if (localMessageInsertMethod != null && localMessageCreateTimeMethod == null) {
                 localMessageCreateTimeMethod = findLocalMessageCreateTimeMethod(localMessageInsertMethod.getDeclaringClass());
@@ -3068,6 +3071,33 @@ public class DexFinder {
                 && params[0] == String.class
                 && params[1] == String.class
                 && params[2] == String.class;
+    }
+
+    /**
+     * 系统提示消息最终通过一个静态 (String,long)->long 的时间工具写入 createTime。
+     * 8.0.80 为 w41.ba#o，8.0.81 为 o61.ba#p；方法名和类名都会变，但日志锚点稳定。
+     * 找不到直插方法时仍需要这个时间工具，否则 insertSystemMessageAt 会因 createTime hook
+     * 未就绪直接失败，表现为“防撤回拦截到了但没有提示”。
+     */
+    private void resolveLocalSystemMessageCreateTimeMethod() {
+        if (localMessageCreateTimeMethod != null || localSystemMessageMethod == null) return;
+        try {
+            List<MethodData> methods = dexKit.findMethod(mkMethodUsingStrings(
+                    "[oneliang] fix recv msg db create time, last:%s",
+                    "[oneliang] fix recv msg create time, check lastRecvMsgCreateTime %s, fixedTime is :%s"));
+            if (methods == null) return;
+            for (MethodData methodData : methods) {
+                try {
+                    Method method = methodData.getMethodInstance(classLoader);
+                    if (!isLocalMessageCreateTimeMethod(method)) continue;
+                    localMessageCreateTimeMethod = KavaReflector.accessible(method);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable e) {
+            h.Hchat.utils.HLog.e(TAG + " resolveLocalSystemMessageCreateTimeMethod 失败: " + e.getMessage(), e);
+        }
     }
 
     private void setLocalMessageApi(Method method) {

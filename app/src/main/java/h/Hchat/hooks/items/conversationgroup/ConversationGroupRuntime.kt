@@ -614,28 +614,28 @@ object ConversationGroupRuntime {
     private fun conversationMenuTalker(listener: Any?): String? {
         listener ?: return null
         val database = WeChatApis.database() ?: return null
+        val candidates = linkedSetOf<String>()
         var current: Class<*>? = listener.javaClass
         while (current != null && current != Any::class.java) {
-            val talker = KavaReflector.declaredFields(current)
-                .asSequence()
-                .filter { field ->
-                    field.type == String::class.java && !Modifier.isStatic(field.modifiers)
+            for (field in KavaReflector.declaredFields(current)) {
+                if (Modifier.isStatic(field.modifiers)) continue
+                if (field.type == String::class.java) {
+                    val value = KavaReflector.readField(field, listener) as? String
+                    if (!value.isNullOrBlank()) candidates.add(value.trim())
+                } else if (field.type.name.startsWith("com.tencent.mm.storage.")) {
+                    val nested = KavaReflector.readField(field, listener) ?: continue
+                    conversationTalkerFromItem(nested)?.takeIf(String::isNotBlank)?.let(candidates::add)
                 }
-                .mapNotNull { field -> KavaReflector.readField(field, listener) as? String }
-                .map(String::trim)
-                .filter(String::isNotEmpty)
-                .distinct()
-                .firstOrNull { candidate ->
-                    database.queryFirstString(
-                        "SELECT username FROM rconversation WHERE username=? LIMIT 1",
-                        arrayOf(candidate),
-                        "username"
-                    ) == candidate
-                }
-            if (talker != null) return talker
+            }
             current = current.superclass
         }
-        return null
+        return candidates.firstOrNull { candidate ->
+            database.queryFirstString(
+                "SELECT username FROM rconversation WHERE username=? LIMIT 1",
+                arrayOf(candidate),
+                "username"
+            ) == candidate
+        }
     }
 
     private fun moveMenuItemToFront(menu: ContextMenu, item: MenuItem) {
@@ -1775,7 +1775,9 @@ object ConversationGroupRuntime {
                     (officialProjectionChanged || it.first.id in virtualRows.changedGroupIds)
             }
         )
-        if (officialProjectionChanged || homeProjectionChanged) {
+        if (officialProjectionChanged || homeProjectionChanged || virtualRows.changedGroupIds.isNotEmpty()) {
+            // 8.0.81 的首页 MVVM 分页对逐会话通知不一定会重新绑定虚拟分组行。
+            // 虚拟入口有写入/更新时主动走原生三参数刷新入口，避免只在重启后才显示。
             ConversationGroupHomeProjection.refresh()
         }
         // Never remove a parent row while a real conversation still needs recovery.
@@ -1852,6 +1854,9 @@ object ConversationGroupRuntime {
                 put("username", talker)
                 put("nickname", group.name)
                 put("encryptUsername", "")
+                put("conRemark", "")
+                put("pyInitial", "")
+                put("quanPin", "")
                 put("type", 0)
                 put("verifyFlag", 0)
             }
@@ -1885,6 +1890,8 @@ object ConversationGroupRuntime {
                     talker,
                     ContentValues().apply {
                         put("username", talker)
+                        put("imgflag", 3)
+                        put("lastupdatetime", System.currentTimeMillis() / 1000)
                         put("reserved1", latestAvatar.avatarUrl)
                         put("reserved2", latestAvatar.avatarBackupUrl)
                     }
@@ -1953,6 +1960,7 @@ object ConversationGroupRuntime {
                     }
                 )
                 put("hasTrunc", 0)
+                put("attrFlag", 0)
             }
             val conversationResult = upsertRow(database, "rconversation", talker, conversationValues)
             if (conversationResult.success) {
@@ -2687,14 +2695,19 @@ object ConversationGroupRuntime {
     }
 
     private fun virtualTalkerFromItem(item: Any): String? {
-        val direct = conversationTalkerFromItem(item)?.takeIf(::isVirtualTalker)
-        if (direct != null) return direct
+        conversationTalkerFromItem(item)?.takeIf(::isVirtualTalker)?.let { return it }
         var current: Class<*>? = item.javaClass
         while (current != null && current != Any::class.java) {
-            KavaReflector.declaredFields(current).forEach { field ->
+            for (field in KavaReflector.declaredFields(current)) {
+                if (Modifier.isStatic(field.modifiers)) continue
                 if (field.type == String::class.java) {
                     val value = KavaReflector.readField(field, item) as? String
                     if (isVirtualTalker(value)) return value
+                } else if (field.type.name.startsWith("com.tencent.mm.storage.")) {
+                    // 8.0.81 首页行对象把会话包在 storage 字段里（例如 zt5.a0.d），
+                    // 直接扫描字符串字段找不到虚拟 wxid，需要再读一层会话对象。
+                    val nested = KavaReflector.readField(field, item) ?: continue
+                    conversationTalkerFromItem(nested)?.takeIf(::isVirtualTalker)?.let { return it }
                 }
             }
             current = current.superclass

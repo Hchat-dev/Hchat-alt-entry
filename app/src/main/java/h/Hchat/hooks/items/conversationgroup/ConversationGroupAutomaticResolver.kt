@@ -50,19 +50,15 @@ internal object ConversationGroupAutomaticResolver {
             false
         }
         val contacts = WeChatApis.contacts()
-            ?: return ConversationGroupAutomaticResolution(
-                conversationIds = groups.associate { it.id to it.conversationIds },
-                observedConversationGroupIds = null,
-                newConversationGroupIds = emptySet(),
-                automaticNewGroupsEnabled = automaticNewGroupsEnabled,
-                baselineInitialized = baselineInitialized
-            )
 
         val chatGroups = if (needsChatGroups) {
-            contacts.getPickerGroups()
+            val fromApi = contacts?.getPickerGroups().orEmpty()
                 .map { it.wxId.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
+            // 8.0.81 的首页/联系人链路会切换新的存储结构。公共联系人 API 若暂时不可用，
+            // 直接回退到 rcontact 查询，避免“群聊归拢”因为角色列表为空而整项不生效。
+            fromApi.ifEmpty { queryChatGroupsFromDatabase() }
         } else {
             emptyList()
         }
@@ -83,11 +79,11 @@ internal object ConversationGroupAutomaticResolver {
             emptySet()
         }
         val officialIds = if (needsOfficialAccounts) {
-            contacts.getPickerOfficialAccounts()
+            val fromApi = contacts?.getPickerOfficialAccounts().orEmpty()
                 .map { it.wxId.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .toSet()
+            fromApi.ifEmpty { queryOfficialAccountsFromDatabase() }.toSet()
         } else {
             emptySet()
         }
@@ -162,6 +158,32 @@ internal object ConversationGroupAutomaticResolver {
             automaticNewGroupsEnabled = automaticNewGroupsEnabled,
             baselineInitialized = baselineInitialized
         )
+    }
+
+    private fun queryChatGroupsFromDatabase(): List<String> {
+        val database = WeChatApis.database() ?: return emptyList()
+        return runCatching {
+            database.query(
+                "SELECT username FROM rcontact WHERE username LIKE '%@chatroom' " +
+                    "OR username LIKE '%@im.chatroom'",
+                null
+            ).mapNotNull { row -> row["username"]?.toString()?.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun queryOfficialAccountsFromDatabase(): List<String> {
+        val database = WeChatApis.database() ?: return emptyList()
+        return runCatching {
+            database.query(
+                "SELECT username FROM rcontact WHERE username LIKE 'gh\\_%' ESCAPE '\\' " +
+                    "OR (verifyFlag IS NOT NULL AND verifyFlag!=0)",
+                null
+            ).mapNotNull { row -> row["username"]?.toString()?.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }.getOrDefault(emptyList())
     }
 
     /**

@@ -302,6 +302,8 @@ import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
+import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputSettings
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
@@ -3130,6 +3132,7 @@ internal fun practicalFeatureGroups(
                 AutoReplyFeature.ID,
                 MessageAffixFeature.ID,
                 LegacyChatInputFeature.ID,
+                LegacyServiceNotifyFeature.ID,
                 LinkParseFeature.ID,
                 TypingReportBlockFeature.ID,
                 PatBlockFeature.ID,
@@ -3205,6 +3208,7 @@ internal fun practicalFeatureGroups(
                 MessageBubbleFeature.ID,
                 MessageTextColorFeature.ID,
                 HomeTextColorFeature.ID,
+                HomeSidebarFeature.ID,
                 ChatTimeStyleFeature.ID,
                 InputHintFeature.ID,
                 HideChatAvatarFeature.ID,
@@ -3860,6 +3864,12 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         LegacyChatInputFeature.ID -> listOf(
             "恢复旧版聊天输入框", "旧版输入栏", "聊天输入栏样式", "输入栏长按语音"
+        )
+        LegacyServiceNotifyFeature.ID -> listOf(
+            "旧版服务号通知", "服务号入口", "服务号通知", "模板消息", "通知列表"
+        )
+        HomeSidebarFeature.ID -> listOf(
+            "主页侧滑栏", "侧滑栏", "侧边栏", "主页抽屉", "天气卡片", "一言", "钱包卡片", "卡片布局"
         )
         LinkParseFeature.ID -> listOf(
             "链接解析", "抖音", "小红书", "公开作品链接", "允许他人链接解析的聊天", "群聊仅@我触发"
@@ -4718,7 +4728,7 @@ internal fun FeatureSettingsPage(
             provider = provider,
             key = EmojiCollectionLimitFeature.KEY_ENABLED,
             defaultValue = EmojiCollectionLimitFeature.DEFAULT_ENABLED,
-            summary = "将本机收藏上限提高到 5000。仅支持微信 8.0.80（3220），云同步仍受微信限制。",
+            summary = "将本机收藏上限提高到 5000。支持微信 8.0.80/8.0.81，云同步仍受微信限制。",
             onBack = onBack,
             useFeaturePrefs = true
         )
@@ -4738,6 +4748,8 @@ internal fun FeatureSettingsPage(
         ChatTimeStyleFeature.ID -> ChatTimeStyleMiuixPage(context, provider, onBack)
         InputHintFeature.ID -> InputHintMiuixPage(context, provider, onBack)
         LegacyChatInputFeature.ID -> LegacyChatInputMiuixPage(context, provider, onBack)
+        LegacyServiceNotifyFeature.ID -> LegacyServiceNotifyMiuixPage(context, provider, onBack)
+        HomeSidebarFeature.ID -> HomeSidebarMiuixPage(context, provider, onBack)
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
         CustomBottomBarFeature.ID -> CustomBottomBarMiuixPage(context, provider, onBack)
@@ -4763,8 +4775,8 @@ internal fun FeatureSettingsPage(
         MomentsFakeCommentSettingsProvider.ID,
         MomentsFakeForwardSettingsProvider.ID -> MomentsFakeInteractionMiuixPage(context, provider, onBack)
         RemoveMomentsAdsFeature.ID -> RemoveMomentsAdsMiuixPage(context, provider, onBack)
-        RemoveSubscribeAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveSubscribeAdsFeature.KEY_ENABLE, RemoveSubscribeAdsFeature.DEFAULT_ENABLE, "仅支持微信 8.0.80，屏蔽公众号信息流广告，默认关闭", onBack, useFeaturePrefs = true)
-        RemoveArticleAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveArticleAdsFeature.KEY_ENABLE, RemoveArticleAdsFeature.DEFAULT_ENABLE, "屏蔽公众号文章页已识别的广告，默认关闭", onBack, useFeaturePrefs = true)
+        RemoveSubscribeAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveSubscribeAdsFeature.KEY_ENABLE, RemoveSubscribeAdsFeature.DEFAULT_ENABLE, "支持微信 8.0.80/8.0.81，屏蔽公众号信息流广告，默认关闭", onBack, useFeaturePrefs = true)
+        RemoveArticleAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveArticleAdsFeature.KEY_ENABLE, RemoveArticleAdsFeature.DEFAULT_ENABLE, "支持微信 8.0.80/8.0.81，屏蔽公众号文章页已识别的广告，默认关闭", onBack, useFeaturePrefs = true)
         EditMessageFeature.ID -> EditMessageMiuixPage(context, provider, onBack)
         VoiceForwardFeature.ID -> VoiceForwardMiuixPage(context, provider, onBack)
         ScheduledTaskFeature.ID -> ScheduledTaskMiuixPage(context, provider, onBack)
@@ -5890,7 +5902,7 @@ internal fun LegacyChatInputMiuixPage(
                         sp,
                         LegacyChatInputSettings.KEY_ENABLE,
                         provider.title(),
-                        "使用微信 8.0.80（3220）的原生旧版输入栏配置。此项独立于输入框提示；切换后重新打开会话以重建输入区。",
+                        "使用微信 8.0.80/8.0.81 的原生旧版输入栏配置。此项独立于输入框提示；切换后重新打开会话以重建输入区。",
                         LegacyChatInputSettings.DEFAULT_ENABLE
                     )
                 }

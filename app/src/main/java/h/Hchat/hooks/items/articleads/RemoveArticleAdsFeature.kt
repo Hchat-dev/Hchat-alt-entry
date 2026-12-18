@@ -30,7 +30,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(object : SimpleFeatureSettingsProvider(
-            ID, name(), "仅适配微信 8.0.80；拦截公众号文章页中已识别的广告，保留正文和正常评论",
+            ID, name(), "支持微信 8.0.80/8.0.81；拦截公众号文章页中已识别的广告，保留正文和正常评论",
             FeatureSettingsProvider.CATEGORY_PRACTICAL
         ) {})
     }
@@ -62,7 +62,6 @@ class RemoveArticleAdsFeature : BaseFeature() {
         const val ID = "remove_article_ads"
         const val KEY_ENABLE = "enabled"
         const val DEFAULT_ENABLE = false
-        const val SUPPORTED_WECHAT_VERSION = "8.0.80"
         private const val TAG = "[Hchat:ArticleAds]"
         @Volatile private var runtime: ArticleAdsRuntime? = null
         @Volatile private var mounted = false
@@ -108,10 +107,17 @@ class RemoveArticleAdsFeature : BaseFeature() {
             }
 
             fun install() {
-                val version = context.hostContext().packageManager
-                    .getPackageInfo(context.hostContext().packageName, 0).versionName.orEmpty()
-                    if (version != SUPPORTED_WECHAT_VERSION) {
-                    lastError = "当前仅核对微信 8.0.80，检测到 $version"
+                val packageInfo = context.hostContext().packageManager
+                    .getPackageInfo(context.hostContext().packageName, 0)
+                val version = packageInfo.versionName.orEmpty()
+                val target = ArticleAdsHostPolicy.target(
+                    context.hostContext().packageName,
+                    version,
+                    packageInfo.versionCode
+                )
+                if (target == null) {
+                    lastError = "当前仅核对微信 ${ArticleAdsHostPolicy.SUPPORTED_VERSIONS.joinToString("/")}，" +
+                        "检测到 $version (${packageInfo.versionCode})"
                     AdFeatureLog.e("$TAG $lastError")
                     return
                 }
@@ -120,7 +126,7 @@ class RemoveArticleAdsFeature : BaseFeature() {
                     ?: error("XWeb WebView 不存在")
                 val mmWeb = KavaReflector.loadClass("com.tencent.mm.ui.widget.MMWebView", loader)
                     ?: error("MMWebView 不存在")
-                val client = KavaReflector.loadClass("com.tencent.mm.plugin.webview.core.f3", loader)
+                val client = KavaReflector.loadClass(target.controllerClass, loader)
                     ?: error("文章控制器不存在")
                 val activity = KavaReflector.loadClass("com.tencent.mm.plugin.webview.ui.tools.WebViewUI", loader)
                     ?: error("网页容器不存在")
@@ -321,5 +327,26 @@ class RemoveArticleAdsFeature : BaseFeature() {
                 synchronized(pages) { pages.clear() }
             }
         }
+    }
+}
+
+internal data class ArticleAdsHostTarget(
+    val versionName: String,
+    val versionCode: Int,
+    val controllerClass: String
+)
+
+internal object ArticleAdsHostPolicy {
+    const val PACKAGE_NAME = "com.tencent.mm"
+    val SUPPORTED_VERSIONS = listOf("8.0.80", "8.0.81")
+
+    private val targets = listOf(
+        ArticleAdsHostTarget("8.0.80", 3220, "com.tencent.mm.plugin.webview.core.f3"),
+        ArticleAdsHostTarget("8.0.81", 3240, "y85.f3")
+    )
+
+    fun target(packageName: String?, versionName: String?, versionCode: Int): ArticleAdsHostTarget? {
+        if (packageName != PACKAGE_NAME) return null
+        return targets.firstOrNull { it.versionName == versionName && it.versionCode == versionCode }
     }
 }

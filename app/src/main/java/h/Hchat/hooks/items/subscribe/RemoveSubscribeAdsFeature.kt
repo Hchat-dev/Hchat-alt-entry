@@ -143,43 +143,31 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         const val ID = "remove_subscribe_ads"
         const val KEY_ENABLE = "enabled"
         const val DEFAULT_ENABLE = false
-        const val SUPPORTED_WECHAT_VERSION = "8.0.80"
+        val SUPPORTED_WECHAT_VERSIONS = listOf("8.0.80", "8.0.81")
 
         private const val TAG = "[Hchat:SubscribeAds]"
+        private const val WECHAT_PACKAGE_NAME = "com.tencent.mm"
 
-        /** 广告 native 桥，明文类名，跨版本稳定。 */
-        private const val JNI_CLASS = "com.tencent.wechat.mm.biz.m1"
+        /**
+         * 广告 native 桥方法名，8.0.80 / 8.0.81 未变；桥类本身随版本变化：
+         * 8.0.80 = `com.tencent.wechat.mm.biz.m1`，8.0.81 = `com.tencent.wechat.mm.biz.n1`。
+         * 8.0.81 的 `m1` 已被 protobuf 类占用，不能继续使用。
+         */
         private val JNI_METHODS = setOf("e", "f", "g", "h")
 
         /**
          * native → Java 的广告事件回调宿主（zidl 派发类，后缀随版本变化时退化为未挂载）。
          *
-         * 8.0.80 实测有**两个**模块都会调 `wx.p0.Xj` 推广告：
+         * 8.0.80 实测有**两个**模块都会推广告：
          * - `com.tencent.wechat.mm.biz.ZIDL_fvl8iIsEB`（公众号/订阅号）
          * - `com.tencent.wechat.mm.finder_box.ZIDL_ql26v1FcB`（视频号 finder_box）
-         * 只挂前一个是之前的漏点，两个都要挂。
+         * 8.0.81 两个类和方法签名均未变。
          */
         private val NATIVE_EVENT_CLASSES = listOf(
             "com.tencent.wechat.mm.biz.ZIDL_fvl8iIsEB",
             "com.tencent.wechat.mm.finder_box.ZIDL_ql26v1FcB"
         )
         private val NATIVE_AD_EVENTS = listOf("ZIDL_AV", "ZIDL_BV")
-
-        /**
-         * 广告卡专用事件出口（8.0.80 为 `wx.i1`）。
-         *
-         * 只有 `wx.b0` / `wx.c2` 两个子类，都由 `MagicAdBrandServiceFeatureService`
-         * 创建；`H1(key, value)` 只转调 `mu0.i.H1` 的 sendEvent。挂到它就等于把
-         * 广告卡发给 Flutter 的所有事件全部掐掉。
-         */
-        private const val AD_CARD_EVENT_CLASS = "wx.i1"
-
-        /**
-         * 广告事件下发出口的候选类，按优先级尝试：
-         * - `wx.i1` 是广告卡专用出口（范围最小、最准，命中即全量丢弃）
-         * - `mu0.i` 是 MagicBrush 运行时基类（兜底，只能按事件名精确匹配）
-         */
-        private val EVENT_GATE_CLASSES = listOf(AD_CARD_EVENT_CLASS, "mu0.i")
 
         /** 明文事件名，来自 MBJsEventOnXxxServerInfo 三个事件类的构造常量。 */
         private val AD_EVENTS = setOf(
@@ -189,71 +177,23 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         )
 
         /**
-         * 卡片列表接口（混淆类名，8.0.80 为 `px.b`）。
-         *
-         * `Fj(int cardType)` 返回该 cardType 下的全部动态卡片，是 Flutter 拿卡片的唯一入口。
-         */
-        private const val CARD_LIST_CLASS = "px.b"
-        private const val CARD_LIST_METHOD = "Fj"
-
-        /**
          * 广告卡片列表的 cardType。
          *
-         * 来源：`cy.b.t`（MBJsApiGetAllDynamicCardInfo）按 JSAPI 实例名映射
+         * 来源：`cy.b.t`（8.0.80）/ `py.b.t`（8.0.81）按 JSAPI 实例名映射
          * MagicAdBrandService → 1、MagicBrandService → 2、isRec → 3、isOftenRead → 5。
-         * `wx.m0` 统计 "MagicAdBrandServiceCardNum" 时也是取 `Fj(1)`。
          */
         private const val AD_CARD_TYPE = 1
 
         /**
-         * 广告卡片服务 `MagicAdBrandServiceFeatureService` = `wx.p0`（8.0.80 / 3220 实查）。
+         * 8.0.80 与 8.0.81 的混淆锚点差异（统一由 SubscribeAdsHostPolicy 选择）：
          *
-         * `wx.w1` 在 8.0.80 有两个子类，**必须分清，不能一起拦**：
-         * - `wx.p0` → 构造串 `MagicAdBrandService`，方法串 `MagicAdBrandServiceFeatureService`
-         *   → 广告卡服务，本功能的唯一目标；
-         * - `wx.g2` → 构造串 `MagicBrandService`，方法串 `MagicBrandServiceFeatureService`
-         *   → 正常品牌卡服务，动了它会顺手把正常卡片弄没。
-         *
-         * 上一版把两个都按 `Qj/Rj` 拦，结果是"该拦的没拦住、不该拦的被废掉"。
+         * 8.0.80: JNI=m1, 卡片列表=px.b#Fj, 服务=wx.p0(Qj/Rj/Xj/Zj),
+         *         基类=wx.w1(Oj/Ej), 事件=wx.i1#H1/兜底 mu0.i, 实例 P9,
+         *         任务 wx.m0 / wx.v1。
+         * 8.0.81: JNI=n1, 卡片列表=dy.e#Sj, 服务=ky.p0(jk/kk/qk/sk),
+         *         基类=ky.w1(hk/静态 Rj), 事件=ky.i1#G1/兜底 bw0.i, 实例 la,
+         *         任务 ky.m0 / ky.v1。
          */
-        private const val AD_CARD_SERVICE_CLASS = "wx.p0"
-
-        /** 广告卡服务的两个 MagicBrush 实例（都继承 `wx.i1`，都覆写了 `P9`）。 */
-        private val AD_CARD_INSTANCE_CLASSES = listOf("wx.b0", "wx.c2")
-
-        /** `Ej` 所在的基类（静态转发，把 frame 交给广告卡模型 `wx.i1`）。 */
-        private const val AD_CARD_BASE_CLASS = "wx.w1"
-
-        /**
-         * 广告卡拉取任务 `wx.m0`（8.0.80 / 3220 实查）。
-         *
-         * 唯一构造点是 `wx.p0.Sj(String)` —— 只有广告卡服务会创建它；
-         * `run()` 的全部动作就是 `px.b.Fj(1)` 取卡、`LinkedList.size()` 统计、
-         * 再打一条 magicbrush 监控。**它不经过 `Oj()`**，所以前 8 道服务门对它无效，
-         * 冷启动时照样能把 cardType=1 拉起来（日志里"卡片门命中、服务门零命中"
-         * 就是它造成的）。
-         *
-         * 直接丢弃这个任务等于"广告卡服务这次取数不执行"：没有返回值可填、没有
-         * 回调可炸，比拦 `Fj` 更靠上游，也不会让 native 侧留下缓存。
-         */
-        private const val AD_FETCH_TASK_CLASS = "wx.m0"
-
-        /**
-         * 广告卡帧任务 `wx.v1`（8.0.80 / 3220 实查）。
-         *
-         * `wx.m0` 只是"数卡片"的任务，真正取数并分发的是它：
-         * ```
-         * wx.v1.run()
-         *   → wx.w1.Nj()         取 cardType
-         *   → px.b.Fj(type)      取卡
-         *   → 逐条 wx.w1.Ej(...) 分发给渲染器
-         * ```
-         * 实例上持有发起方服务（字段 `d: Lwx/w1;`）：`wx.p0` = 广告卡服务，
-         * `wx.g2` = 正常品牌卡服务。**只丢 p0 的**，g2 必须放行。
-         *
-         * 6.7.7.4 的日志里，m0 被丢掉之后取数照样每 20~30 秒发生一次，调用方就是它。
-         */
-        private const val AD_FRAME_TASK_CLASS = "wx.v1"
 
         private val hits = AtomicInteger()
         private val dropped = AtomicInteger()
@@ -318,11 +258,14 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         }
 
         /** 供早期入口（Application.onCreate 之后）直接读配置，不依赖 FeatureContext。 */
-        fun isSupportedVersion(context: Context?): Boolean {
-            if (context == null) return false
+        fun isSupportedVersion(context: Context?): Boolean = hostProfile(context) != null
+
+        private fun hostProfile(context: Context?): SubscribeAdsHostProfile? {
+            if (context == null || context.packageName != WECHAT_PACKAGE_NAME) return null
             return runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName == SUPPORTED_WECHAT_VERSION
-            }.getOrDefault(false)
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                SubscribeAdsHostPolicy.profile(info.versionName, info.versionCode.toLong())
+            }.getOrNull()
         }
 
         @JvmStatic
@@ -342,7 +285,8 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             classLoader: ClassLoader?,
             enabledState: (() -> Boolean)? = null
         ): Boolean {
-            if (context == null || classLoader == null || !isSupportedVersion(context)) return false
+            if (context == null || classLoader == null) return false
+            val profile = hostProfile(context) ?: return false
             hostContext = context
             hostClassLoader = classLoader
             val loaderKey = classLoader.javaClass.name + "@" + System.identityHashCode(classLoader)
@@ -357,13 +301,13 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                     return mounted
                 }
                 val enabledFlag: () -> Boolean = enabledState ?: { isEnabled(context) }
-                val pullHooks = hookAdPullGate(classLoader, enabledFlag)
-                val cardGate = hookCardListGate(classLoader, enabledFlag)
-                val fetchTaskGate = hookAdFetchTaskGate(classLoader, enabledFlag)
-                val frameTaskGate = hookAdFrameTaskGate(classLoader, enabledFlag)
-                val serviceGate = hookAdCardServiceGate(classLoader, enabledFlag)
-                val frameGate = hookFrameSubmitGate(classLoader, enabledFlag)
-                val gateTarget = hookEventGate(classLoader, enabledFlag)
+                val pullHooks = hookAdPullGate(classLoader, enabledFlag, profile)
+                val cardGate = hookCardListGate(classLoader, enabledFlag, profile)
+                val fetchTaskGate = hookAdFetchTaskGate(classLoader, enabledFlag, profile)
+                val frameTaskGate = hookAdFrameTaskGate(classLoader, enabledFlag, profile)
+                val serviceGate = hookAdCardServiceGate(classLoader, enabledFlag, profile)
+                val frameGate = hookFrameSubmitGate(classLoader, enabledFlag, profile)
+                val gateTarget = hookEventGate(classLoader, enabledFlag, profile)
                 // 事件出口是混淆类，微信升级后可能定位不到；此时退回 native → Java
                 // 的广告事件回调（明文类名），保证仍有拦截能力。
                 val nativeHooks = if (gateTarget == null) {
@@ -373,7 +317,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 // 之后几百毫秒）Flutter 运行时类还没链接完，Class.forName 抛了
                 // NoClassDefFoundError。等宿主首页加载完再补几次，只在失败路径上花成本。
                 if (gateTarget == null && nativeHooks == 0 && pullHooks > 0) {
-                    scheduleGateRetry(classLoader, enabledFlag, 1)
+                    scheduleGateRetry(classLoader, enabledFlag, profile, 1)
                 }
                 val ok = pullHooks > 0 || cardGate || fetchTaskGate || frameTaskGate || serviceGate > 0 ||
                     frameGate || gateTarget != null || nativeHooks > 0
@@ -399,8 +343,12 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
         }
 
         /** 通路一：JSAPI 拉取参数入口。返回 false = 微信官方的"广告拉取失败"。 */
-        private fun hookAdPullGate(loader: ClassLoader, enabled: () -> Boolean): Int {
-            val methods = locateJniMethods(loader)
+        private fun hookAdPullGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Int {
+            val methods = locateJniMethods(loader, profile)
             var installed = 0
             for (method in methods) {
                 val ok = runCatching {
@@ -423,7 +371,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 if (ok) installed++
             }
             if (installed == 0 && methods.isEmpty()) {
-                AdFeatureLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
+                AdFeatureLog.e("$TAG 未找到广告 native 桥 ${profile.jniClass}（微信 ${wechatVersion()}）", null)
             }
             return installed
         }
@@ -438,14 +386,23 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          *
          * 其它 cardType（2=品牌 3=推荐 5=常读）原样放行，正常文章卡不受影响。
          */
-        private fun hookCardListGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
-            val method = exactMethod(CARD_LIST_CLASS, loader, CARD_LIST_METHOD, Integer.TYPE)
+        private fun hookCardListGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Boolean {
+            val method = exactMethod(profile.cardListClass, loader, profile.cardListMethod, Integer.TYPE)
                 ?: run {
-                    AdFeatureLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 不存在（微信 ${wechatVersion()}）")
+                    AdFeatureLog.event(
+                        "$TAG 卡片列表接口 ${profile.cardListClass}#${profile.cardListMethod} 不存在" +
+                            "（微信 ${wechatVersion()}）"
+                    )
                     return false
                 }
             if (method.returnType != java.util.List::class.java) {
-                AdFeatureLog.event("$TAG 卡片列表接口 $CARD_LIST_CLASS#$CARD_LIST_METHOD 签名不匹配")
+                AdFeatureLog.event(
+                    "$TAG 卡片列表接口 ${profile.cardListClass}#${profile.cardListMethod} 签名不匹配"
+                )
                 return false
             }
             return runCatching {
@@ -467,7 +424,8 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                                     "挂载：$mountSummary"
                             )
                             AdFeatureLog.boot(
-                                "$TAG Fj($type) 调用方（${param.method.declaringClass.name}#${param.method.name}）" +
+                                "$TAG ${profile.cardListMethod}($type) 调用方" +
+                                    "（${param.method.declaringClass.name}#${param.method.name}）" +
                                     "：${callerTrace(param.method)}"
                             )
                         } else {
@@ -480,7 +438,10 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 })
                 true
             }.onFailure {
-                AdFeatureLog.e("$TAG hook $CARD_LIST_CLASS#$CARD_LIST_METHOD 失败: ${it.message}", it)
+                AdFeatureLog.e(
+                    "$TAG hook ${profile.cardListClass}#${profile.cardListMethod} 失败: ${it.message}",
+                    it
+                )
             }.getOrDefault(false)
         }
 
@@ -496,20 +457,26 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 统计、上报都会发生，等于每次冷启动白跑一趟。这里直接在任务入口丢掉，
          * 比拦 `Fj` 更省（少一次跨语言调用 + 少一次监控上报）。
          */
-        private fun hookAdFetchTaskGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
-            val method = exactMethod(AD_FETCH_TASK_CLASS, loader, "run") ?: run {
-                AdFeatureLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
+        private fun hookAdFetchTaskGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Boolean {
+            val method = exactMethod(profile.adFetchTaskClass, loader, "run") ?: run {
+                AdFeatureLog.event(
+                    "$TAG 广告卡拉取任务 ${profile.adFetchTaskClass}#run 未命中（微信 ${wechatVersion()}）"
+                )
                 return false
             }
             if (method.parameterCount != 0 || method.returnType != java.lang.Void.TYPE) {
-                AdFeatureLog.event("$TAG 广告卡拉取任务 $AD_FETCH_TASK_CLASS#run 签名不匹配")
+                AdFeatureLog.event("$TAG 广告卡拉取任务 ${profile.adFetchTaskClass}#run 签名不匹配")
                 return false
             }
             // void 方法：setResult(null) 即"整个 run() 不执行"。
             return hookFirstHit(
                 method,
                 enabled,
-                "$AD_FETCH_TASK_CLASS#run",
+                "${profile.adFetchTaskClass}#run",
                 "丢弃广告卡拉取任务"
             )
         }
@@ -520,23 +487,29 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 与上面 m0 门的区别：m0 只做统计，v1 才是真正的"取数 + 分发"。两者实例上都
          * 挂着发起方服务，**必须按服务类型区分**，否则会把 `wx.g2`（正常品牌卡）一起干掉。
          */
-        private fun hookAdFrameTaskGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
-            val method = exactMethod(AD_FRAME_TASK_CLASS, loader, "run") ?: run {
-                AdFeatureLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 未命中（微信 ${wechatVersion()}）")
+        private fun hookAdFrameTaskGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Boolean {
+            val method = exactMethod(profile.adFrameTaskClass, loader, "run") ?: run {
+                AdFeatureLog.event(
+                    "$TAG 广告卡帧任务 ${profile.adFrameTaskClass}#run 未命中（微信 ${wechatVersion()}）"
+                )
                 return false
             }
             if (method.parameterCount != 0 || method.returnType != java.lang.Void.TYPE) {
-                AdFeatureLog.event("$TAG 广告卡帧任务 $AD_FRAME_TASK_CLASS#run 签名不匹配")
+                AdFeatureLog.event("$TAG 广告卡帧任务 ${profile.adFrameTaskClass}#run 签名不匹配")
                 return false
             }
-            // 实例字段 d: Lwx/w1;（按类型找，不写死混淆字段名）。
+            // 实例字段 d 按基类类型查找，不写死混淆字段名。
             val serviceField = runCatching {
-                val serviceType = Class.forName(AD_CARD_BASE_CLASS, false, loader)
-                Class.forName(AD_FRAME_TASK_CLASS, false, loader).declaredFields
+                val serviceType = Class.forName(profile.adCardBaseClass, false, loader)
+                Class.forName(profile.adFrameTaskClass, false, loader).declaredFields
                     .firstOrNull { it.type == serviceType }?.also { it.isAccessible = true }
             }.getOrNull()
             val adServiceType = runCatching {
-                Class.forName(AD_CARD_SERVICE_CLASS, false, loader)
+                Class.forName(profile.adCardServiceClass, false, loader)
             }.getOrNull()
             if (serviceField == null || adServiceType == null) {
                 // 拿不到服务字段就无法区分广告与正常品牌卡，宁可放行也不误杀。
@@ -553,7 +526,8 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                         dropped.incrementAndGet()
                         if (frameLogged.compareAndSet(false, true)) {
                             AdFeatureLog.boot(
-                                "$TAG 丢弃广告卡帧任务 $AD_FRAME_TASK_CLASS#run（服务 $AD_CARD_SERVICE_CLASS）"
+                                "$TAG 丢弃广告卡帧任务 ${profile.adFrameTaskClass}#run" +
+                                    "（服务 ${profile.adCardServiceClass}）"
                             )
                         }
                         param.setResult(null)
@@ -561,7 +535,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 })
                 true
             }.onFailure {
-                AdFeatureLog.e("$TAG hook $AD_FRAME_TASK_CLASS#run 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook ${profile.adFrameTaskClass}#run 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
@@ -587,13 +561,17 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * "openAdBrandServiceCard" 日志），所以帧照样通过。这里改成拦
          * `Oj()` —— native 进门第一件事就是查它。
          */
-        private fun hookAdCardServiceGate(loader: ClassLoader, enabled: () -> Boolean): Int {
+        private fun hookAdCardServiceGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Int {
             var installed = 0
-            val service = AD_CARD_SERVICE_CLASS
+            val service = profile.adCardServiceClass
+            val baseClass = profile.adCardBaseClass
 
-            // ① 总开关：wx.w1.Oj()Z（public final，p0/g2 共用）。native 的 ZIDL_CV / ZIDL_DV /
-            //    ZIDL_EV 进门先查它；Xj / Rj / Zj 三个 Java 回调里也各自再查一遍。
-            val masterSwitch = exactMethod(AD_CARD_BASE_CLASS, loader, "Oj")
+            // ① 总开关：基类的配置 getter（8.0.80=Oj，8.0.81=hk），p0/g2 共用。
+            val masterSwitch = exactMethod(baseClass, loader, profile.baseMasterSwitchMethod)
             if (masterSwitch != null && masterSwitch.parameterCount == 0 &&
                 masterSwitch.returnType == java.lang.Boolean.TYPE
             ) {
@@ -603,55 +581,90 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             if (!enabled()) return
                             dropped.incrementAndGet()
                             if (switchLogged.compareAndSet(false, true)) {
-                                AdFeatureLog.boot("$TAG 关闭广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj")
+                                AdFeatureLog.boot(
+                                    "$TAG 关闭广告卡服务总开关 $baseClass#${profile.baseMasterSwitchMethod}"
+                                )
                             }
                             param.setResult(false)
                         }
                     })
                     true
                 }.onFailure {
-                    AdFeatureLog.e("$TAG hook $AD_CARD_BASE_CLASS#Oj 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook $baseClass#${profile.baseMasterSwitchMethod} 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) installed++
             } else {
-                AdFeatureLog.boot("$TAG 广告卡服务总开关 $AD_CARD_BASE_CLASS#Oj 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.boot(
+                    "$TAG 广告卡服务总开关 $baseClass#${profile.baseMasterSwitchMethod} 未命中" +
+                        "（微信 ${wechatVersion()}）"
+                )
             }
 
-            // ② 广告服务（只挂 wx.p0，正常品牌卡 wx.g2 一律不碰）的四个出口。
-            //    Qj()                            配置开关 openAdBrandServiceCard
-            //    Rj(long,String,String)          native 推广告帧
-            //    Xj(int,String)                  native 推广告信息 → 组 onAdServerInfo 事件（本版新增）
-            //    Zj(String,String)               常读广告会话事件（本版新增）
-            val toggle = exactMethod(service, loader, "Qj")
+            // ② 广告服务（只挂广告服务类，正常品牌卡服务一律不碰）的四个出口。
+            val toggle = exactMethod(service, loader, profile.serviceConfigMethod)
             if (toggle != null && toggle.parameterCount == 0 && toggle.returnType == java.lang.Boolean.TYPE) {
                 // 返回 boolean 的方法必须给 false，给 null 会在调用方拆箱时炸。
-                if (hookFirstHit(toggle, enabled, "$service#Qj", "关闭广告卡片开关", false)) installed++
+                if (hookFirstHit(
+                        toggle,
+                        enabled,
+                        "$service#${profile.serviceConfigMethod}",
+                        "关闭广告卡片开关",
+                        false
+                    )
+                ) installed++
             }
             val notify = exactMethod(
-                service, loader, "Rj", java.lang.Long.TYPE, String::class.java, String::class.java
+                service,
+                loader,
+                profile.serviceFrameMethod,
+                java.lang.Long.TYPE,
+                String::class.java,
+                String::class.java
             )
             if (notify != null && notify.returnType == java.lang.Void.TYPE) {
-                if (hookFirstHit(notify, enabled, "$service#Rj", "拦下广告帧 Rj")) installed++
+                if (hookFirstHit(
+                        notify,
+                        enabled,
+                        "$service#${profile.serviceFrameMethod}",
+                        "拦下广告帧 ${profile.serviceFrameMethod}"
+                    )
+                ) installed++
             }
-            // Xj(int feedsType, String adInfo)：native 唯一的广告信息落地口。
-            // 上一版只靠 Oj() 间接挡，Oj 被子类/换版本绕开时这条就漏了，这里直接掐。
-            val adInfo = exactMethod(service, loader, "Xj", Integer.TYPE, String::class.java)
+            // adInfo(int feedsType, String adInfo)：native 唯一的广告信息落地口。
+            val adInfo = exactMethod(service, loader, profile.serviceAdInfoMethod, Integer.TYPE, String::class.java)
             if (adInfo != null && adInfo.returnType == java.lang.Void.TYPE) {
-                if (hookFirstHit(adInfo, enabled, "$service#Xj", "拦下广告信息推送")) installed++
+                if (hookFirstHit(
+                        adInfo,
+                        enabled,
+                        "$service#${profile.serviceAdInfoMethod}",
+                        "拦下广告信息推送"
+                    )
+                ) installed++
             }
-            // Zj(String,String)：常读栏广告会话事件（同样先查 Oj，再发给渲染器）。
-            val oftenRead = exactMethod(service, loader, "Zj", String::class.java, String::class.java)
+            // oftenRead(String,String)：常读栏广告会话事件。
+            val oftenRead = exactMethod(
+                service,
+                loader,
+                profile.serviceOftenReadMethod,
+                String::class.java,
+                String::class.java
+            )
             if (oftenRead != null && oftenRead.returnType == java.lang.Void.TYPE) {
-                if (hookFirstHit(oftenRead, enabled, "$service#Zj", "拦下常读广告事件")) installed++
+                if (hookFirstHit(
+                        oftenRead,
+                        enabled,
+                        "$service#${profile.serviceOftenReadMethod}",
+                        "拦下常读广告事件"
+                    )
+                ) installed++
             }
 
-            // ③ 帧→渲染器的静态转发 Ej(w1 self, int, String, String)。
-            //    第 1 个参数就是发起帧的服务实例：**只丢 wx.p0 的广告帧**，
-            //    wx.g2（正常品牌卡）原样放行 —— 上一版无差别丢弃，把正常卡片也一起干掉了。
+            // ③ 帧→渲染器的静态转发（8.0.80=Ej，8.0.81=静态 Rj）。
+            //    第 1 个参数就是发起帧的服务实例：只丢广告服务的帧，正常品牌卡服务原样放行。
             val dispatch = runCatching {
-                val cls = Class.forName(AD_CARD_BASE_CLASS, false, loader)
+                val cls = Class.forName(baseClass, false, loader)
                 cls.declaredMethods.firstOrNull { method ->
-                    method.name == "Ej" && Modifier.isStatic(method.modifiers) &&
+                    method.name == profile.baseStaticFrameDispatchMethod && Modifier.isStatic(method.modifiers) &&
                         method.parameterTypes.size == 4 && method.returnType == java.lang.Void.TYPE
                 }?.also { it.isAccessible = true }
             }.getOrNull()
@@ -665,26 +678,43 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                             if (!adServiceClass.isInstance(param.args.getOrNull(0))) return
                             dropped.incrementAndGet()
                             if (ejLogged.compareAndSet(false, true)) {
-                                AdFeatureLog.boot("$TAG 拦下广告帧 Ej（实例 ${service}）")
+                                AdFeatureLog.boot("$TAG 拦下广告帧 ${profile.baseStaticFrameDispatchMethod}（实例 $service）")
                             }
                             param.setResult(null)
                         }
                     })
                     true
                 }.onFailure {
-                    AdFeatureLog.e("$TAG hook $AD_CARD_BASE_CLASS#Ej 失败: ${it.message}", it)
+                    AdFeatureLog.e(
+                        "$TAG hook $baseClass#${profile.baseStaticFrameDispatchMethod} 失败: ${it.message}",
+                        it
+                    )
                 }.getOrDefault(false)
                 if (ok) installed++
             } else {
-                AdFeatureLog.boot("$TAG 广告帧转发点 $AD_CARD_BASE_CLASS#Ej 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.boot(
+                    "$TAG 广告帧转发点 $baseClass#${profile.baseStaticFrameDispatchMethod} 未命中" +
+                        "（微信 ${wechatVersion()}）"
+                )
             }
 
-            // ④ 事件发送 P9(key,value)：wx.b0 / wx.c2 各自**覆写**了它（内部转 mu0.i#P9），
-            //    是广告卡实例往 JS 推数据的另一条出口，只走 H1 会漏。
-            for (className in AD_CARD_INSTANCE_CLASSES) {
-                val send = exactMethod(className, loader, "P9", String::class.java, String::class.java)
+            // ④ 实例事件发送（8.0.80=P9，8.0.81=la）：广告卡实例往 JS 推数据的另一条出口。
+            for (className in profile.adCardInstanceClasses) {
+                val send = exactMethod(
+                    className,
+                    loader,
+                    profile.instanceSendMethod,
+                    String::class.java,
+                    String::class.java
+                )
                 if (send != null && send.returnType == java.lang.Void.TYPE) {
-                    if (hookFirstHit(send, enabled, "$className#P9", "丢弃广告事件 P9")) installed++
+                    if (hookFirstHit(
+                            send,
+                            enabled,
+                            "$className#${profile.instanceSendMethod}",
+                            "丢弃广告事件 ${profile.instanceSendMethod}"
+                        )
+                    ) installed++
                 }
             }
 
@@ -704,13 +734,19 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 因此这里按 cardType 精确过滤：只丢 1（广告服务实例），
          * 2/3/5（品牌 / 推荐 / 常读）原样放行。
          */
-        private fun hookFrameSubmitGate(loader: ClassLoader, enabled: () -> Boolean): Boolean {
+        private fun hookFrameSubmitGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): Boolean {
             val method = runCatching {
-                val cls = Class.forName(JNI_CLASS, false, loader)
+                val cls = Class.forName(profile.jniClass, false, loader)
                 cls.getDeclaredMethod("d", Integer.TYPE, String::class.java, String::class.java)
                     .also { it.isAccessible = true }
             }.getOrNull() ?: run {
-                AdFeatureLog.event("$TAG 广告帧提交 $JNI_CLASS#d 未命中（微信 ${wechatVersion()}）")
+                AdFeatureLog.event(
+                    "$TAG 广告帧提交 ${profile.jniClass}#d 未命中（微信 ${wechatVersion()}）"
+                )
                 return false
             }
             if (method.returnType != java.lang.Void.TYPE) return false
@@ -731,7 +767,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 })
                 true
             }.onFailure {
-                AdFeatureLog.e("$TAG hook $JNI_CLASS#d 失败: ${it.message}", it)
+                AdFeatureLog.e("$TAG hook ${profile.jniClass}#d 失败: ${it.message}", it)
             }.getOrDefault(false)
         }
 
@@ -830,15 +866,22 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          *
          * @return 命中的类名；全部定位失败返回 null
          */
-        private fun hookEventGate(loader: ClassLoader, enabled: () -> Boolean): String? {
-            for (className in EVENT_GATE_CLASSES) {
-                val method = lookupSendEvent(className, loader)
+        private fun hookEventGate(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile
+        ): String? {
+            val classes = listOf(profile.adCardEventClass, profile.eventGateFallbackClass)
+            for (className in classes) {
+                val method = lookupSendEvent(className, loader, profile.eventMethodName)
                 if (method == null) {
-                    AdFeatureLog.event("$TAG 下发出口 $className#H1 不存在（微信 ${wechatVersion()}）")
+                    AdFeatureLog.event(
+                        "$TAG 下发出口 $className#${profile.eventMethodName} 不存在（微信 ${wechatVersion()}）"
+                    )
                     continue
                 }
                 if (method.returnType != java.lang.Void.TYPE) {
-                    AdFeatureLog.event("$TAG 下发出口 $className#H1 签名不匹配")
+                    AdFeatureLog.event("$TAG 下发出口 $className#${profile.eventMethodName} 签名不匹配")
                     continue
                 }
                 // wx.i1 是广告卡专用基类（只有 wx.b0 / wx.c2 两个子类，都由
@@ -846,7 +889,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 // super.sendEvent，发给 Flutter 的全是广告内容 —— 全量丢弃，不认名字。
                 // 广告帧用的 key 并不是那三个 onXxxAdServerInfo，这也是之前只按名字
                 // 丢弃却拦不住的原因。
-                val dropAll = className == AD_CARD_EVENT_CLASS
+                val dropAll = className == profile.adCardEventClass
                 val ok = runCatching {
                     HookRegistry.get().hook(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
@@ -864,7 +907,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                     })
                     true
                 }.onFailure {
-                    AdFeatureLog.e("$TAG hook $className#H1 失败: ${it.message}", it)
+                    AdFeatureLog.e("$TAG hook $className#${profile.eventMethodName} 失败: ${it.message}", it)
                 }.getOrDefault(false)
                 if (ok) return className
             }
@@ -877,15 +920,15 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 先按 (String, String) 精确取；签名对不上时只在**这个类**内部扫一遍方法表兜底。
          * 不做递归/父类查找——`H1` 就在出口类自己身上，扫父类会把 Flutter 基类整条链拉进来。
          */
-        private fun lookupSendEvent(className: String, loader: ClassLoader): Method? {
+        private fun lookupSendEvent(className: String, loader: ClassLoader, methodName: String): Method? {
             val cls = runCatching { Class.forName(className, false, loader) }.getOrNull() ?: return null
             runCatching {
-                cls.getDeclaredMethod("H1", String::class.java, String::class.java)
+                cls.getDeclaredMethod(methodName, String::class.java, String::class.java)
                     .also { it.isAccessible = true }
             }.getOrNull()?.let { return it }
             return runCatching {
                 cls.declaredMethods.firstOrNull { m ->
-                    m.name == "H1" && m.returnType == java.lang.Void.TYPE && m.parameterTypes.size == 2
+                    m.name == methodName && m.returnType == java.lang.Void.TYPE && m.parameterTypes.size == 2
                 }?.also { it.isAccessible = true }
             }.getOrNull()
         }
@@ -931,8 +974,9 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             return installed
         }
 
-        /** m1 的 4 个 boolean 广告方法；明文类优先，签名严格校验。 */
-        private fun locateJniMethods(loader: ClassLoader): List<Method> {            val cls = runCatching { Class.forName(JNI_CLASS, false, loader) }
+        /** 广告 native 桥的 4 个 boolean 广告方法；类名按版本选择，签名严格校验。 */
+        private fun locateJniMethods(loader: ClassLoader, profile: SubscribeAdsHostProfile): List<Method> {
+            val cls = runCatching { Class.forName(profile.jniClass, false, loader) }
                 .onFailure { AdFeatureLog.e("$TAG 加载广告 native 桥失败: ${it.message}", it) }
                 .getOrNull() ?: return emptyList()
             val result = ArrayList<Method>(JNI_METHODS.size)
@@ -950,7 +994,7 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
                 result.add(method)
             }
             if (result.isEmpty()) {
-                AdFeatureLog.e("$TAG 未找到广告 native 桥 m1（微信 ${wechatVersion()}）", null)
+                AdFeatureLog.e("$TAG 未找到广告 native 桥 ${profile.jniClass}（微信 ${wechatVersion()}）", null)
             }
             return result
         }
@@ -962,7 +1006,12 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
          * 可能还没完成链接，Class.forName 会抛 NoClassDefFoundError。重试只在失败路径上
          * 发生，最多 3 次，成功即停；不会重复挂拉取门，也不会重复加载已命中的出口。
          */
-        private fun scheduleGateRetry(loader: ClassLoader, enabled: () -> Boolean, attempt: Int) {
+        private fun scheduleGateRetry(
+            loader: ClassLoader,
+            enabled: () -> Boolean,
+            profile: SubscribeAdsHostProfile,
+            attempt: Int
+        ) {
             if (attempt > 3) {
                 AdFeatureLog.boot("$TAG 下发事件门三次重试仍未命中，本进程仅保留 JSAPI 拉取门")
                 return
@@ -975,14 +1024,14 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             runCatching {
                 retryExecutor.schedule({
                     try {
-                        val gate = hookEventGate(loader, enabled)
+                        val gate = hookEventGate(loader, enabled, profile)
                         val target = gate
                             ?: if (hookNativeAdEvents(loader, enabled) > 0) "native回调" else null
                         if (target != null) {
                             mounted = true
                             AdFeatureLog.boot("$TAG 下发事件门延迟命中：$target（第 $attempt 次重试）")
                         } else {
-                            scheduleGateRetry(loader, enabled, attempt + 1)
+                            scheduleGateRetry(loader, enabled, profile, attempt + 1)
                         }
                     } catch (t: Throwable) {
                         AdFeatureLog.e("$TAG 事件门重试异常: ${t.message}", t)
@@ -1030,4 +1079,85 @@ class RemoveSubscribeAdsFeature : BaseFeature() {
             }.getOrDefault("未知")
         }
     }
+}
+
+internal data class SubscribeAdsHostProfile(
+    val versionName: String,
+    val versionCode: Long,
+    val jniClass: String,
+    val cardListClass: String,
+    val cardListMethod: String,
+    val adCardServiceClass: String,
+    val adCardBaseClass: String,
+    val adCardEventClass: String,
+    val eventGateFallbackClass: String,
+    val eventMethodName: String,
+    val adCardInstanceClasses: List<String>,
+    val instanceSendMethod: String,
+    val adFetchTaskClass: String,
+    val adFrameTaskClass: String,
+    val serviceConfigMethod: String,
+    val serviceFrameMethod: String,
+    val serviceAdInfoMethod: String,
+    val serviceOftenReadMethod: String,
+    val baseMasterSwitchMethod: String,
+    val baseStaticFrameDispatchMethod: String
+)
+
+internal object SubscribeAdsHostPolicy {
+    const val PACKAGE_NAME = "com.tencent.mm"
+    val SUPPORTED_VERSIONS = listOf("8.0.80", "8.0.81")
+
+    private val profiles = listOf(
+        SubscribeAdsHostProfile(
+            versionName = "8.0.80",
+            versionCode = 3220L,
+            jniClass = "com.tencent.wechat.mm.biz.m1",
+            cardListClass = "px.b",
+            cardListMethod = "Fj",
+            adCardServiceClass = "wx.p0",
+            adCardBaseClass = "wx.w1",
+            adCardEventClass = "wx.i1",
+            eventGateFallbackClass = "mu0.i",
+            eventMethodName = "H1",
+            adCardInstanceClasses = listOf("wx.b0", "wx.c2"),
+            instanceSendMethod = "P9",
+            adFetchTaskClass = "wx.m0",
+            adFrameTaskClass = "wx.v1",
+            serviceConfigMethod = "Qj",
+            serviceFrameMethod = "Rj",
+            serviceAdInfoMethod = "Xj",
+            serviceOftenReadMethod = "Zj",
+            baseMasterSwitchMethod = "Oj",
+            baseStaticFrameDispatchMethod = "Ej"
+        ),
+        SubscribeAdsHostProfile(
+            versionName = "8.0.81",
+            versionCode = 3240L,
+            jniClass = "com.tencent.wechat.mm.biz.n1",
+            cardListClass = "dy.e",
+            cardListMethod = "Sj",
+            adCardServiceClass = "ky.p0",
+            adCardBaseClass = "ky.w1",
+            adCardEventClass = "ky.i1",
+            eventGateFallbackClass = "bw0.i",
+            eventMethodName = "G1",
+            adCardInstanceClasses = listOf("ky.b0", "ky.c2"),
+            instanceSendMethod = "la",
+            adFetchTaskClass = "ky.m0",
+            adFrameTaskClass = "ky.v1",
+            serviceConfigMethod = "jk",
+            serviceFrameMethod = "kk",
+            serviceAdInfoMethod = "qk",
+            serviceOftenReadMethod = "sk",
+            baseMasterSwitchMethod = "hk",
+            baseStaticFrameDispatchMethod = "Rj"
+        )
+    )
+
+    fun profile(versionName: String?, versionCode: Long): SubscribeAdsHostProfile? =
+        profiles.firstOrNull { it.versionName == versionName && it.versionCode == versionCode }
+
+    fun isSupported(versionName: String?, versionCode: Long): Boolean =
+        profile(versionName, versionCode) != null
 }

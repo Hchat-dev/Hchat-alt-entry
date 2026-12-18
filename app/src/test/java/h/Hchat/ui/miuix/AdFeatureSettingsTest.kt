@@ -1,6 +1,7 @@
 package h.Hchat.ui.miuix
 
 import h.Hchat.hooks.core.FeatureRegistry
+import h.Hchat.hooks.items.articleads.ArticleAdsHostPolicy
 import h.Hchat.hooks.items.articleads.RemoveArticleAdsFeature
 import h.Hchat.hooks.items.subscribe.RemoveSubscribeAdsFeature
 import h.Hchat.ui.FeatureSettingsProvider
@@ -20,7 +21,8 @@ class AdFeatureSettingsTest {
     fun adFeaturesAreRegisteredOptInAndTheirPreferencesAreBackedUp() {
         assertFalse(RemoveSubscribeAdsFeature.DEFAULT_ENABLE)
         assertFalse(RemoveArticleAdsFeature.DEFAULT_ENABLE)
-        assertEquals(RemoveSubscribeAdsFeature.SUPPORTED_WECHAT_VERSION, RemoveArticleAdsFeature.SUPPORTED_WECHAT_VERSION)
+        assertEquals(listOf("8.0.80", "8.0.81"), RemoveSubscribeAdsFeature.SUPPORTED_WECHAT_VERSIONS)
+        assertEquals(listOf("8.0.80", "8.0.81"), ArticleAdsHostPolicy.SUPPORTED_VERSIONS)
         val ids = FeatureRegistry.createDefaultManager().features().map { it.featureId() }.toSet()
         assertTrue(ids.contains(RemoveSubscribeAdsFeature.ID))
         assertTrue(ids.contains(RemoveArticleAdsFeature.ID))

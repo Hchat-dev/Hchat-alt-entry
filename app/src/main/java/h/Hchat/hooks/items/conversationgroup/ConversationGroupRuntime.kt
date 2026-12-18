@@ -56,6 +56,7 @@ object ConversationGroupRuntime {
     private const val CACHE_SHARE_RECENT_ADAPTER_RESET = "share_recent_adapter_reset"
     private const val CACHE_SHARE_RECENT_FORWARD_QUERY = "share_recent_forward_query"
     private const val CACHE_PARENT_UPDATE = "conversation_parent_update"
+    private const val CACHE_CLICK_HELPER = "conversation_click_helper"
     private const val CACHE_NATIVE_SET_PINNED = "conversation_set_placed_top"
     private const val CACHE_NATIVE_UNSET_PINNED = "conversation_unset_placed_top"
     private const val CACHE_NATIVE_HIDE_CONVERSATION = "hide_conversation"
@@ -165,6 +166,7 @@ object ConversationGroupRuntime {
         val nativeUnsetPinned = locateNativeUnsetPinnedMethod(context) ?: return false
         val nativeHideConversation = locateNativeHideConversationMethod(context) ?: return false
         val click = locateClickMethod(context) ?: return false
+        val clickHelper = locateConversationClickHelperMethod(context)
         val nativeGroupQuery = locateNativeGroupQueryMethod(context) ?: return false
         val nativeGroupClick = locateNativeGroupClickMethod(context) ?: return false
         val nativeGroupRefresh = locateNativeGroupRefreshMethod(context) ?: return false
@@ -236,6 +238,9 @@ object ConversationGroupRuntime {
             }
         )
         val clickInstalled = hook(click, groupClickHook())
+        val clickHelperInstalled = clickHelper?.let { method ->
+            hook(method, conversationClickHelperHook(context.hostContext()))
+        } ?: true
         val nativeGroupQueryInstalled = hook(nativeGroupQuery, object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val parent = nativeGroupQueryParent.get()?.takeIf(::isVirtualTalker) ?: return
@@ -328,7 +333,7 @@ object ConversationGroupRuntime {
             }
         })
         return homeProjectionInstalled && queryInstalled && shareRecentAdapterInstalled &&
-            shareRecentForwardQueryInstalled && clickInstalled &&
+            shareRecentForwardQueryInstalled && clickInstalled && clickHelperInstalled &&
             nativeGroupQueryInstalled && nativeGroupClickInstalled && nativeGroupRefreshInstalled &&
             nativeGroupMarkReadInstalled && nativeSetPinnedInstalled && nativeUnsetPinnedInstalled &&
             nativeHideConversationInstalled && nativeGroupStatusInstalled && nativePageInstalled &&
@@ -512,6 +517,27 @@ object ConversationGroupRuntime {
                         ?.id ?: return@post
                     showGroup(activity, groupId)
                 }
+            }
+        }
+    }
+
+    /**
+     * 8.0.81 首页改走 RecyclerView，旧 ListView 的 b3#onItemClick 不再处理首页点击。
+     * 新的 eu5.k0#t3 会在真正打开会话前调用公共 ConversationClickHelper
+     * (8.0.81: z2#b(Activity,View,Conversation,int,callback))；在这里拦截虚拟分组，
+     * 避免原生聊天链路把 wxid_hchat_group_* 当成普通联系人打开。
+     */
+    private fun conversationClickHelperHook(context: Context): XC_MethodHook {
+        return object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val conversation = param.args?.getOrNull(2) ?: return
+                val talker = conversationTalkerFromItem(conversation) ?: return
+                if (!isVirtualTalker(talker)) return
+                val activity = param.args?.getOrNull(0) as? Activity ?: return
+                val groupId = ConversationGroupStore.load(context)
+                    .firstOrNull { virtualTalker(it.id) == talker }?.id ?: return
+                param.result = true
+                main.post { showGroup(activity, groupId) }
             }
         }
     }
@@ -2316,6 +2342,27 @@ object ConversationGroupRuntime {
             )
     }
 
+    private fun locateConversationClickHelperMethod(context: FeatureContext): Method? {
+        return loadCached(context, CACHE_CLICK_HELPER, ::isConversationClickHelperMethod)
+            ?: locateAndCache(
+                context,
+                CACHE_CLICK_HELPER,
+                FindMethod().apply {
+                    matcher(MethodMatcher().apply {
+                        declaredClass("com.tencent.mm.ui.conversation.", StringMatchType.Contains, false)
+                        returnType("boolean")
+                        usingStrings(
+                            listOf(
+                                "MicroMsg.ConversationClickHelper",
+                                "null user at position = "
+                            )
+                        )
+                    })
+                },
+                ::isConversationClickHelperMethod
+            )
+    }
+
     private fun locateClickMethod(context: FeatureContext): Method? {
         return loadCached(context, CACHE_CLICK, ::isClickMethod) ?: locateAndCache(
             context,
@@ -2668,6 +2715,17 @@ object ConversationGroupRuntime {
         return Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) &&
             method.returnType == Void.TYPE && types.size == 2 &&
             types[0] == String::class.java && types[1] == Integer.TYPE
+    }
+
+    private fun isConversationClickHelperMethod(method: Method): Boolean {
+        val types = method.parameterTypes
+        return Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) &&
+            method.returnType == Boolean::class.javaPrimitiveType &&
+            types.size == 5 &&
+            Activity::class.java.isAssignableFrom(types[0]) &&
+            View::class.java.isAssignableFrom(types[1]) &&
+            types[2].name.startsWith("com.tencent.mm.storage.") &&
+            types[3] == Integer.TYPE
     }
 
     private fun isClickMethod(method: Method): Boolean {

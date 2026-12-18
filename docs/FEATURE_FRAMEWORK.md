@@ -533,6 +533,8 @@ String avatar = getAvatarUrl("wxid_xxx", true);
 
 - `旧版服务号通知` 属于实用功能，设置页放在 `聊天` 分组，默认开启；目标入口是对话首页的「服务号」会话，不是通讯录里的服务号索引列表。开启后在 Android `Activity` / `ContextWrapper` 的 `startActivity` 前把组件类名为 `com.tencent.mm.ui.brandservice.BrandServiceTimelineUI` 的 Intent 原地改写为 `com.tencent.mm.ui.chatting.ChattingUI`，并设置 `Chat_User=BrandEcsTemplateMsg@fakeuser`、`finish_direct=true` 和 8.0.81 原生入口使用的 `key_is_jump_from_brs_box=true`，直接进入微信原生的模板消息「通知」列表；关闭后完全放行，不影响公众号及其它入口。开关实时读取，修改后重新进入服务号入口生效。
 
+- `主页侧滑栏` 属于实用功能，设置页放在 `美化` 分组，默认开启。功能移植自 ImmX `HomeSidebar`：只 Hook `LauncherUI` 的生命周期、`Activity.dispatchTouchEvent`、`dispatchKeyEvent` 和 `onActivityResult`，在 decorView 上挂载 84% 宽抽屉，不消费微信主页原有点击手势；从左侧 80dp 以内起手向右横滑超过 34dp 且横向明显大于纵向时打开，返回键/点击遮罩关闭。面板卡片通过 `SidebarStore` 持久化到 `Hchat_home_sidebar`，默认包含文字签名、日期时间（含农历）、天气（小米天气）、零钱余额、实时黄金、纵向动作和一言；长按卡片进入编辑，支持上下移动、设置、删除、添加卡片，修改只有点击保存才落盘。天气按城市自动定位或 12 个预设城市；钱包余额走 `wallet_core.model.j1/m1` 反射链，失败时显示“余额读取不到”并提供收付款入口；清零未读直接更新 `rconversation.unReadCount/unReadMuteCount`；图片卡通过系统选择器导入到 `filesDir/hchat_home_sidebar/images`。`HomeSidebar` 只在微信主进程安装，设置开关在运行时读取；微信 8.0.81 真机已验证从主页左边缘横滑可打开抽屉并显示资料、时间、天气、余额、黄金和动作卡片。
+
 聊天分组：
 
 - 原生二级页右上角设置中的 `分组排序` 调整当前分组内每条直属会话的位置，首次调整会保存当前完整顺序，之后新消息不会改变已固定会话的位置，自动归拢产生的新会话稳定追加到对应区域末尾；`恢复默认排序` 会清除固定顺序并重新跟随微信原生时间排序。固定排序保留置顶、普通、置底三区域语义，各区域内部按用户顺序显示。原来调整同级分组顺序的入口统一改名为 `分组位置`，避免与会话排序混淆。

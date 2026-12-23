@@ -299,6 +299,7 @@ import h.Hchat.hooks.items.hotupdate.DisableHotUpdateSettings
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorFeature
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorSettings
 import h.Hchat.hooks.items.inputhint.InputHintFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
@@ -3215,6 +3216,7 @@ internal fun practicalFeatureGroups(
                 HomeSidebarFeature.ID,
                 ChatTimeStyleFeature.ID,
                 InputHintFeature.ID,
+                QuickToolbarFeature.ID,
                 HideChatAvatarFeature.ID,
                 RoundAvatarFeature.ID,
                 CustomFriendAvatarFeature.ID,
@@ -3997,6 +3999,10 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         FloatingBottomBarSettings.FEATURE_ID -> listOf(
             "悬浮底栏", "底部导航", "微信首页", "液态玻璃", "模糊半径", "隐藏标签", "显示角标", "振动反馈", "振动强度"
         )
+        QuickToolbarFeature.ID -> listOf(
+            "快捷工具栏", "聊天工具栏", "输入框上方", "液态玻璃", "加号面板", "原生图标", "模糊半径", "折射强度",
+            "边缘色散", "图标大小", "工具栏高度", "圆角半径", "显隐", "排序"
+        )
         RoundAvatarFeature.ID -> listOf("圆角头像", "圆形头像", "头像圆角", "头像弧度", "朋友圈头像", "公众号头像", "通知头像")
         SettingsFeature.ID -> listOf(
             "设置入口",
@@ -4774,6 +4780,7 @@ internal fun FeatureSettingsPage(
         SecretFriendFeature.ID -> SecretFriendMiuixPage(context, provider, onBack)
         ScreenShotMenuBlockFeature.ID -> ScreenShotMenuBlockMiuixPage(context, provider, onBack)
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
+        QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
         CustomBottomBarFeature.ID -> CustomBottomBarMiuixPage(context, provider, onBack)
         FloatingBottomBarSettings.FEATURE_ID -> FloatingBottomBarMiuixPage(context, provider, onBack)

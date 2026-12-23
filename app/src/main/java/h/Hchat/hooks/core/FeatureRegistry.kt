@@ -79,6 +79,7 @@ import h.Hchat.hooks.items.quickcontactedit.QuickContactEditFeature
 import h.Hchat.hooks.items.quickmoments.QuickMomentsFeature
 import h.Hchat.hooks.items.quickread.QuickMarkReadFeature
 import h.Hchat.hooks.items.quickterminate.QuickTerminateFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.realtail.RealNameTailFeature
 import h.Hchat.hooks.items.roundavatar.RoundAvatarFeature
 
@@ -161,6 +162,7 @@ object FeatureRegistry {
             .register(SecretFriendFeature())
             .register(ScreenShotMenuBlockFeature())
             .register(LinkParseFeature())
+            .register(QuickToolbarFeature())
             .register(MessageBubbleFeature())
             .register(MessageTextColorFeature())
             .register(HomeTextColorFeature())

@@ -20,11 +20,11 @@ import android.widget.ScrollView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,13 +32,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,26 +175,66 @@ internal class QuickToolbarOverlay(
             )
         }
 
+        private var trackingTouchGesture = false
+
         override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-            if (ev == null ||
-                visibility != View.VISIBLE ||
-                windowVisibility != View.VISIBLE ||
-                alpha <= 0.01f ||
-                cachedVisibleCount <= 0 ||
-                width <= 0 ||
-                height <= 0
-            ) {
-                return false
-            }
+            if (ev == null) return false
+            val action = ev.actionMasked
             val maxHostHeightPx = (MAX_HOST_HEIGHT_DP * resources.displayMetrics.density).roundToInt()
-            if (height > maxHostHeightPx) {
+            val canAcceptNewTouch = visibility == View.VISIBLE &&
+                windowVisibility == View.VISIBLE &&
+                alpha > 0.01f &&
+                cachedVisibleCount > 0 &&
+                width > 0 &&
+                height > 0 &&
+                height <= maxHostHeightPx
+
+            if (action == MotionEvent.ACTION_DOWN) {
+                trackingTouchGesture = false
+                if (!canAcceptNewTouch) return false
+                val x = ev.x
+                val y = ev.y
+                if (x < 0f || x > width.toFloat() || y < 0f || y > height.toFloat()) {
+                    return false
+                }
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val handled = super.dispatchTouchEvent(ev)
+                if (handled) {
+                    trackingTouchGesture = true
+                } else {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                return handled
+            }
+
+            if (!trackingTouchGesture) {
                 return false
             }
-            val x = ev.x
-            val y = ev.y
-            if (x < 0f || x > width.toFloat() || y < 0f || y > height.toFloat()) {
+
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                trackingTouchGesture = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return super.dispatchTouchEvent(ev)
+            }
+
+            if (!canAcceptNewTouch) {
+                trackingTouchGesture = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val cancel = MotionEvent.obtain(ev).apply {
+                    this.action = MotionEvent.ACTION_CANCEL
+                }
+                try {
+                    super.dispatchTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
                 return false
             }
+
+            // Keep parent containers (e.g. WeChat SwipeBackLayout) from hijacking an active
+            // horizontal toolbar drag, and do NOT drop ACTION_MOVE when the finger drifts
+            // vertically outside this thin bar.
+            parent?.requestDisallowInterceptTouchEvent(true)
             return super.dispatchTouchEvent(ev)
         }
 
@@ -884,41 +924,47 @@ private fun QuickToolbarBarContent(
     )
     val clampedIconSizeDp = config.iconSize.coerceAtMost((pillHeightDp - 10).coerceAtLeast(12))
 
+    val scrollState = rememberScrollState()
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalMargin),
         contentAlignment = Alignment.CenterStart
     ) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(
-                start = 10.dp,
-                end = 10.dp,
-                top = SHADOW_PAD_TOP_DP.dp,
-                bottom = SHADOW_PAD_BOTTOM_DP.dp
-            ),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .padding(
+                    start = 10.dp,
+                    end = 10.dp,
+                    top = SHADOW_PAD_TOP_DP.dp,
+                    bottom = SHADOW_PAD_BOTTOM_DP.dp
+                ),
             horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.Start),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(items, key = { it.key }) { item ->
-                QuickToolbarChip(
-                    item = item,
-                    chipShape = chipShape,
-                    pillHeightDp = pillHeightDp,
-                    iconSizeDp = clampedIconSizeDp,
-                    showLabel = config.showLabels,
-                    backdrop = backdrop,
-                    highlight = highlight,
-                    glassParams = glassParams,
-                    hapticEnabled = config.hapticEnabled,
-                    surfaceBrush = surfaceBrush,
-                    fallbackSurfaceBrush = fallbackSurfaceBrush,
-                    pressedSurfaceColor = pressedSurfaceColor,
-                    rimBrush = rimBrush,
-                    labelColor = labelColor,
-                    isDark = isDark
-                )
+            items.forEach { item ->
+                key(item.key) {
+                    QuickToolbarChip(
+                        item = item,
+                        chipShape = chipShape,
+                        pillHeightDp = pillHeightDp,
+                        iconSizeDp = clampedIconSizeDp,
+                        showLabel = config.showLabels,
+                        backdrop = backdrop,
+                        highlight = highlight,
+                        glassParams = glassParams,
+                        hapticEnabled = config.hapticEnabled,
+                        surfaceBrush = surfaceBrush,
+                        fallbackSurfaceBrush = fallbackSurfaceBrush,
+                        pressedSurfaceColor = pressedSurfaceColor,
+                        rimBrush = rimBrush,
+                        labelColor = labelColor,
+                        isDark = isDark
+                    )
+                }
             }
         }
     }

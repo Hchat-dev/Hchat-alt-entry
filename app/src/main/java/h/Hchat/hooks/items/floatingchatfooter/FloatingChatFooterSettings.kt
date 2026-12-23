@@ -7,6 +7,8 @@ import h.Hchat.preferences.HchatStorage
 data class FloatingChatFooterConfig(
     val enabled: Boolean,
     val unifiedBar: Boolean,
+    val plusPanelGlass: Boolean,
+    val emojiPanelGlass: Boolean,
     val glassEnabled: Boolean,
     val blurRadius: Int,
     val glassAlpha: Int,
@@ -23,6 +25,8 @@ object FloatingChatFooterSettings {
 
     const val KEY_ENABLE = "enable"
     const val KEY_UNIFIED_BAR = "unified_bar"
+    const val KEY_PLUS_PANEL_GLASS = "plus_panel_glass"
+    const val KEY_EMOJI_PANEL_GLASS = "emoji_panel_glass"
     const val KEY_GLASS = "glass_enabled"
     const val KEY_BLUR_RADIUS = "blur_radius"
     const val KEY_GLASS_ALPHA = "glass_alpha"
@@ -37,6 +41,8 @@ object FloatingChatFooterSettings {
 
     const val DEFAULT_ENABLE = false
     const val DEFAULT_UNIFIED_BAR = true
+    const val DEFAULT_PLUS_PANEL_GLASS = true
+    const val DEFAULT_EMOJI_PANEL_GLASS = true
     const val DEFAULT_GLASS = true
     const val DEFAULT_BLUR_RADIUS = 6
     const val DEFAULT_GLASS_ALPHA = 24
@@ -69,6 +75,8 @@ object FloatingChatFooterSettings {
         return FloatingChatFooterConfig(
             enabled = prefs.getBoolean(KEY_ENABLE, DEFAULT_ENABLE),
             unifiedBar = prefs.getBoolean(KEY_UNIFIED_BAR, DEFAULT_UNIFIED_BAR),
+            plusPanelGlass = prefs.getBoolean(KEY_PLUS_PANEL_GLASS, DEFAULT_PLUS_PANEL_GLASS),
+            emojiPanelGlass = prefs.getBoolean(KEY_EMOJI_PANEL_GLASS, DEFAULT_EMOJI_PANEL_GLASS),
             glassEnabled = prefs.getBoolean(KEY_GLASS, DEFAULT_GLASS),
             blurRadius = normalizeBlurRadius(prefs.getInt(KEY_BLUR_RADIUS, DEFAULT_BLUR_RADIUS)),
             glassAlpha = normalizeGlassAlpha(prefs.getInt(KEY_GLASS_ALPHA, DEFAULT_GLASS_ALPHA)),
@@ -84,6 +92,8 @@ object FloatingChatFooterSettings {
         prefs.edit()
             .putInt(KEY_STYLE_VERSION, CURRENT_STYLE_VERSION)
             .putBoolean(KEY_UNIFIED_BAR, DEFAULT_UNIFIED_BAR)
+            .putBoolean(KEY_PLUS_PANEL_GLASS, DEFAULT_PLUS_PANEL_GLASS)
+            .putBoolean(KEY_EMOJI_PANEL_GLASS, DEFAULT_EMOJI_PANEL_GLASS)
             .putBoolean(KEY_GLASS, DEFAULT_GLASS)
             .putInt(KEY_BLUR_RADIUS, DEFAULT_BLUR_RADIUS)
             .putInt(KEY_GLASS_ALPHA, DEFAULT_GLASS_ALPHA)
@@ -98,6 +108,8 @@ object FloatingChatFooterSettings {
     fun isLayoutPreferenceKey(key: String?): Boolean {
         return key == KEY_ENABLE ||
             key == KEY_UNIFIED_BAR ||
+            key == KEY_PLUS_PANEL_GLASS ||
+            key == KEY_EMOJI_PANEL_GLASS ||
             key == KEY_GLASS ||
             key == KEY_BLUR_RADIUS ||
             key == KEY_GLASS_ALPHA ||

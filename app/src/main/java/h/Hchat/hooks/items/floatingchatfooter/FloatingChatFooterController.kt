@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,7 +96,9 @@ private data class ChatFooterViewRefs(
     val inputEditText: View?,
     val voiceRecordButton: Button?,
     val voiceButton: View?,
+    val emojiContainer: View?,
     val emojiButton: View?,
+    val plusContainer: View?,
     val plusButton: View?,
     val sendButton: Button?,
     val bottomSpacer: View?,
@@ -103,8 +106,9 @@ private data class ChatFooterViewRefs(
 )
 
 /**
- * Turns WeChat's native [ChatFooter] input bar into transparent floating rounded
- * Liquid Glass capsules (unified capsule by default, or separated voice / input / emoji+ capsules)
+ * Turns WeChat's native [ChatFooter] input bar (and optionally its expanded `+` `AppPanel`
+ * and emoji `SmileyPanel`) into transparent floating rounded Liquid Glass capsules
+ * (unified capsule by default, or separated voice / input / emoji / plus capsules)
  * backed by the real `ChattingContent` wallpaper and scrolling message list.
  *
  * Structural view resolution only — verified on WeChat 8.0.49 and 8.0.81 layout trees.
@@ -119,6 +123,7 @@ internal class FloatingChatFooterController(
 
     private var configState by mutableStateOf(initialConfig)
     private var capsulesState by mutableStateOf<List<FooterGlassCapsule>>(emptyList())
+    private var panelGlassActiveState by mutableStateOf(false)
     private var isDarkState by mutableStateOf(false)
     private var sourceViewState by mutableStateOf<View?>(null)
     private var scrollTrackState by mutableStateOf<View?>(null)
@@ -147,6 +152,7 @@ internal class FloatingChatFooterController(
     private var lastSpacerH = -1
     private var lastPanelVis = -1
     private var lastPanelH = -1
+    private var lastPanelKind = 0
     private var lastScrollLayoutH = -1
     private var lastVoiceBtnVis = -1
     private var lastEmojiBtnVis = -1
@@ -156,6 +162,8 @@ internal class FloatingChatFooterController(
     private var lastInputPillH = -1
 
     private val savedBackgrounds = WeakHashMap<View, SavedBackground>()
+    private val savedPanelBackgrounds = WeakHashMap<View, SavedBackground>()
+    private val hiddenPanelDividers = WeakHashMap<View, Int>()
     private val savedPaddings = WeakHashMap<View, SavedPadding>()
     private val savedMargins = WeakHashMap<View, SavedMargin>()
     private val savedHeights = WeakHashMap<View, Int>()
@@ -381,6 +389,7 @@ internal class FloatingChatFooterController(
             (refs.bottomSpacer?.height ?: 0) == lastSpacerH &&
             (refs.chatFooterBottom?.visibility ?: -1) == lastPanelVis &&
             (refs.chatFooterBottom?.height ?: 0) == lastPanelH &&
+            detectExpandedPanelKind(refs.chatFooterBottom) == lastPanelKind &&
             (refs.chattingScrollLayout?.height ?: 0) == lastScrollLayoutH &&
             (refs.voiceButton?.visibility ?: -1) == lastVoiceBtnVis &&
             (refs.emojiButton?.visibility ?: -1) == lastEmojiBtnVis &&
@@ -393,7 +402,8 @@ internal class FloatingChatFooterController(
     private fun recordFastPathSnapshot(
         footerGroup: ViewGroup,
         refs: ChatFooterViewRefs,
-        config: FloatingChatFooterConfig
+        config: FloatingChatFooterConfig,
+        panelKind: Int
     ) {
         lastAppliedConfig = config
         lastFooterW = footerGroup.width
@@ -408,6 +418,7 @@ internal class FloatingChatFooterController(
         lastSpacerH = refs.bottomSpacer?.height ?: 0
         lastPanelVis = refs.chatFooterBottom?.visibility ?: -1
         lastPanelH = refs.chatFooterBottom?.height ?: 0
+        lastPanelKind = panelKind
         lastScrollLayoutH = refs.chattingScrollLayout?.height ?: 0
         lastVoiceBtnVis = refs.voiceButton?.visibility ?: -1
         lastEmojiBtnVis = refs.emojiButton?.visibility ?: -1
@@ -474,10 +485,20 @@ internal class FloatingChatFooterController(
             host.removeCallbacks(resumeRefreshRunnable)
             host.postOnAnimation(resumeRefreshRunnable)
         }
-        applyVisualMutations(refs, config)
+        val panelKind = detectExpandedPanelKind(refs.chatFooterBottom)
+        val panelGlassActive = when (panelKind) {
+            PANEL_KIND_PLUS -> config.plusPanelGlass
+            PANEL_KIND_EMOJI -> config.emojiPanelGlass
+            else -> false
+        }
+        if (panelGlassActiveState != panelGlassActive) {
+            panelGlassActiveState = panelGlassActive
+            backdropRefreshToken++
+        }
+        applyVisualMutations(refs, config, panelGlassActive)
         hideFooterTopDividerIfPresent(footerGroup)
         bindComposeContentIfNeeded(refs)
-        val capsuleLayout = updateCapsules(refs, config)
+        val capsuleLayout = updateCapsules(refs, config, panelGlassActive)
         val overlapPx = applyScrollOverlap(refs)
         val footerCoverPx = (overlapPx - capsuleLayout.coverTopLocal).coerceAtLeast(0)
         ChatFooterChromeCoordinator.updateFooter(
@@ -489,13 +510,14 @@ internal class FloatingChatFooterController(
             scrollList = refs.scrollList
         )
         active = true
-        recordFastPathSnapshot(footerGroup, refs, config)
+        recordFastPathSnapshot(footerGroup, refs, config, panelKind)
     }
 
     private fun restore() {
         fastPathValid = false
         host.removeCallbacks(resumeRefreshRunnable)
         val hadMutations = active || host.parent != null || savedBackgrounds.isNotEmpty() ||
+            savedPanelBackgrounds.isNotEmpty() || hiddenPanelDividers.isNotEmpty() ||
             savedMargins.isNotEmpty() || savedPaddings.isNotEmpty() || savedHeights.isNotEmpty() ||
             savedClipChildren.isNotEmpty() || savedClipToPadding.isNotEmpty() ||
             hiddenFooterDividerRef != null
@@ -503,11 +525,13 @@ internal class FloatingChatFooterController(
         if (!hadMutations) return
 
         active = false
+        panelGlassActiveState = false
         capsulesState = emptyList()
         if (host.visibility != View.GONE) {
             host.visibility = View.GONE
         }
         restoreFooterDivider()
+        restorePanelGlassMutations()
 
         savedBackgrounds.forEach { (view, saved) ->
             view.background = saved.drawable
@@ -589,6 +613,7 @@ internal class FloatingChatFooterController(
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
                 val cfg = configState
                 val capsules = capsulesState
+                val panelGlassActive = panelGlassActiveState
                 val isDark = isDarkState
                 val currentSource = sourceViewState ?: return@CompositionLocalProvider
                 val currentScroll = scrollTrackState
@@ -609,6 +634,7 @@ internal class FloatingChatFooterController(
                         opaqueBackgroundColor = fallbackBg,
                         refreshToken = refreshToken,
                         capsules = capsules,
+                        panelGlassActive = panelGlassActive,
                         config = cfg,
                         isDark = isDark
                     )
@@ -617,7 +643,11 @@ internal class FloatingChatFooterController(
         }
     }
 
-    private fun applyVisualMutations(refs: ChatFooterViewRefs, config: FloatingChatFooterConfig) {
+    private fun applyVisualMutations(
+        refs: ChatFooterViewRefs,
+        config: FloatingChatFooterConfig,
+        panelGlassActive: Boolean
+    ) {
         val density = context.resources.displayMetrics.density
         setClipDisabled(refs.chatFooter)
         refs.rootContainer?.let(::setClipDisabled)
@@ -638,27 +668,42 @@ internal class FloatingChatFooterController(
 
         val bottomPanel = refs.chatFooterBottom
         if (bottomPanel != null && isBottomPanelExpanded(bottomPanel)) {
-            val panelHasOwnBg = bottomPanel.background != null ||
-                (0 until bottomPanel.childCount).any { idx ->
-                    val child = bottomPanel.getChildAt(idx)
-                    child.visibility == View.VISIBLE && child.background != null
+            if (panelGlassActive) {
+                if (appliedPanelFallbackBg[bottomPanel] == true) {
+                    savedBackgrounds[bottomPanel]?.let { saved ->
+                        bottomPanel.background = saved.drawable
+                        bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+                    }
+                    appliedPanelFallbackBg.remove(bottomPanel)
                 }
-            if (!panelHasOwnBg) {
-                saveBackgroundIfNeeded(bottomPanel)
-                val bgColor = if (isDarkState) {
-                    AndroidColor.rgb(30, 30, 30)
-                } else {
-                    AndroidColor.rgb(247, 247, 247)
+                applyPanelGlassMutations(bottomPanel)
+            } else {
+                restorePanelGlassMutations()
+                val panelHasOwnBg = bottomPanel.background != null ||
+                    (0 until bottomPanel.childCount).any { idx ->
+                        val child = bottomPanel.getChildAt(idx)
+                        child.visibility == View.VISIBLE && child.background != null
+                    }
+                if (!panelHasOwnBg) {
+                    saveBackgroundIfNeeded(bottomPanel)
+                    val bgColor = if (isDarkState) {
+                        AndroidColor.rgb(30, 30, 30)
+                    } else {
+                        AndroidColor.rgb(247, 247, 247)
+                    }
+                    bottomPanel.background = ColorDrawable(bgColor)
+                    appliedPanelFallbackBg[bottomPanel] = true
                 }
-                bottomPanel.background = ColorDrawable(bgColor)
-                appliedPanelFallbackBg[bottomPanel] = true
             }
-        } else if (bottomPanel != null && appliedPanelFallbackBg[bottomPanel] == true) {
-            savedBackgrounds[bottomPanel]?.let { saved ->
-                bottomPanel.background = saved.drawable
-                bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+        } else {
+            restorePanelGlassMutations()
+            if (bottomPanel != null && appliedPanelFallbackBg[bottomPanel] == true) {
+                savedBackgrounds[bottomPanel]?.let { saved ->
+                    bottomPanel.background = saved.drawable
+                    bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+                }
+                appliedPanelFallbackBg.remove(bottomPanel)
             }
-            appliedPanelFallbackBg.remove(bottomPanel)
         }
 
         refs.inputRowBar?.let { row ->
@@ -723,6 +768,34 @@ internal class FloatingChatFooterController(
                 btn.layoutParams = lp
             }
         }
+        // Give emoji and plus buttons distinct horizontal breathing room when separated into
+        // independent capsules so the two circular pills never collide or merge visually.
+        refs.emojiContainer?.let { emojiSlot ->
+            val lp = emojiSlot.layoutParams as? ViewGroup.MarginLayoutParams ?: return@let
+            val saved = saveMarginIfNeeded(emojiSlot, lp, restoreRight = true)
+            val desiredRight = if (!config.unifiedBar) {
+                maxOf(saved.right, (6f * density).roundToInt())
+            } else {
+                saved.right
+            }
+            if (lp.rightMargin != desiredRight) {
+                lp.rightMargin = desiredRight
+                emojiSlot.layoutParams = lp
+            }
+        }
+        refs.plusContainer?.let { plusSlot ->
+            val lp = plusSlot.layoutParams as? ViewGroup.MarginLayoutParams ?: return@let
+            val saved = saveMarginIfNeeded(plusSlot, lp, restoreLeft = true)
+            val desiredLeft = if (!config.unifiedBar) {
+                maxOf(saved.left, (2f * density).roundToInt())
+            } else {
+                saved.left
+            }
+            if (lp.leftMargin != desiredLeft) {
+                lp.leftMargin = desiredLeft
+                plusSlot.layoutParams = lp
+            }
+        }
 
         val desiredLiftPx = (config.bottomMargin * density).roundToInt()
         val spacer = refs.bottomSpacer
@@ -751,7 +824,8 @@ internal class FloatingChatFooterController(
 
     private fun updateCapsules(
         refs: ChatFooterViewRefs,
-        config: FloatingChatFooterConfig
+        config: FloatingChatFooterConfig,
+        panelGlassActive: Boolean
     ): CapsuleLayoutResult {
         val footer = refs.chatFooter
         val rowBar = refs.inputRowBar
@@ -781,24 +855,52 @@ internal class FloatingChatFooterController(
         }
 
         val centerRect = centerTarget?.let { localBoundsInFooter(it, footerLeft, footerTop) }
-        val rowBottom = centerRect?.bottom
-            ?: voiceBtn?.let { localBoundsInFooter(it, footerLeft, footerTop).bottom + (4f * density).roundToInt() }
-            ?: localBoundsInFooter(rowBar, footerLeft, footerTop).bottom
+        val centerSlotRect = refs.centerSlot?.takeIf(::isVisibleOnScreen)?.let {
+            localBoundsInFooter(it, footerLeft, footerTop)
+        }
+        val voiceBounds = voiceBtn?.let { localBoundsInFooter(it, footerLeft, footerTop) }
+        val emojiBounds = emojiBtn?.let { localBoundsInFooter(it, footerLeft, footerTop) }
+        val plusBounds = plusBtn?.let { localBoundsInFooter(it, footerLeft, footerTop) }
+        val sendBounds = sendBtn?.let { localBoundsInFooter(it, footerLeft, footerTop) }
+
         val pillHeight = when {
             centerRect != null && centerRect.height in (32f * density).roundToInt()..(48f * density).roundToInt() ->
                 centerRect.height
             else -> basePillHeightPx
         }
-        val pillTop = rowBottom - pillHeight
         val halfPill = pillHeight / 2f
         val pillCorner = configuredCornerPx.coerceAtMost(halfPill)
 
-        val nextCapsules = ArrayList<FooterGlassCapsule>(3)
+        fun circleVerticalBounds(bounds: SimpleRect): Pair<Int, Int> {
+            val cy = (bounds.top + bounds.bottom) / 2f
+            val top = (cy - halfPill).roundToInt()
+            return top to (top + pillHeight)
+        }
+
+        val fallbackRowBottom = centerRect?.bottom
+            ?: voiceBounds?.let { it.bottom + (4f * density).roundToInt() }
+            ?: localBoundsInFooter(rowBar, footerLeft, footerTop).bottom
+        val fallbackPillTop = fallbackRowBottom - pillHeight
+
+        val nextCapsules = ArrayList<FooterGlassCapsule>(5)
+        var effectiveRowBottom = fallbackRowBottom
 
         if (config.unifiedBar) {
             val vPad = (4f * density).roundToInt()
-            val top = (centerRect?.top ?: pillTop) - vPad
-            val bottom = rowBottom + vPad
+            var contentTop = centerRect?.top ?: fallbackPillTop
+            var contentBottom = centerRect?.bottom ?: fallbackRowBottom
+            centerSlotRect?.let {
+                contentTop = minOf(contentTop, it.top)
+                contentBottom = maxOf(contentBottom, it.bottom)
+            }
+            listOfNotNull(voiceBounds, emojiBounds, plusBounds, sendBounds).forEach { b ->
+                val (bt, bb) = circleVerticalBounds(b)
+                contentTop = minOf(contentTop, bt)
+                contentBottom = maxOf(contentBottom, bb)
+            }
+            val top = contentTop - vPad
+            val bottom = contentBottom + vPad
+            effectiveRowBottom = maxOf(effectiveRowBottom, bottom)
             val h = (bottom - top).toFloat()
             val left = edgeInsetPx
             val right = (footerWidth - edgeInsetPx).coerceAtLeast(left + (40f * density).roundToInt())
@@ -813,81 +915,84 @@ internal class FloatingChatFooterController(
             )
         } else {
             var voiceCircle: FooterGlassCapsule? = null
-            if (voiceBtn != null) {
-                val vb = localBoundsInFooter(voiceBtn, footerLeft, footerTop)
-                val cx = (vb.left + vb.right) / 2f
+            if (voiceBounds != null) {
+                val cx = (voiceBounds.left + voiceBounds.right) / 2f
                 var left = (cx - halfPill).roundToInt()
                 if (left < edgeInsetPx) left = edgeInsetPx
+                val (btnTop, btnBottom) = circleVerticalBounds(voiceBounds)
+                effectiveRowBottom = maxOf(effectiveRowBottom, btnBottom)
                 voiceCircle = FooterGlassCapsule(
                     left = left,
-                    top = pillTop,
+                    top = btnTop,
                     right = left + pillHeight,
-                    bottom = rowBottom,
+                    bottom = btnBottom,
                     cornerRadiusPx = pillCorner
                 )
                 nextCapsules.add(voiceCircle)
             }
 
-            var rightCapsule: FooterGlassCapsule? = null
-            if (emojiBtn != null && plusBtn != null && sendBtn == null) {
-                val eb = localBoundsInFooter(emojiBtn, footerLeft, footerTop)
-                val pb = localBoundsInFooter(plusBtn, footerLeft, footerTop)
-                val emojiCx = (eb.left + eb.right) / 2f
-                val plusCx = (pb.left + pb.right) / 2f
-                val padSide = (pillHeight * 0.50f).roundToInt()
-                var left = (emojiCx - padSide).roundToInt()
-                var right = (plusCx + padSide).roundToInt()
-                if (right > footerWidth - edgeInsetPx) {
-                    val shift = right - (footerWidth - edgeInsetPx)
-                    right -= shift
-                    left -= shift
-                }
-                rightCapsule = FooterGlassCapsule(
-                    left = left,
-                    top = pillTop,
-                    right = right,
-                    bottom = rowBottom,
-                    cornerRadiusPx = pillCorner
-                )
-                nextCapsules.add(rightCapsule)
-            } else if (emojiBtn != null) {
-                val eb = localBoundsInFooter(emojiBtn, footerLeft, footerTop)
-                val cx = (eb.left + eb.right) / 2f
-                val left = (cx - halfPill).roundToInt().coerceAtLeast(edgeInsetPx)
-                rightCapsule = FooterGlassCapsule(
-                    left = left,
-                    top = pillTop,
-                    right = left + pillHeight,
-                    bottom = rowBottom,
-                    cornerRadiusPx = pillCorner
-                )
-                nextCapsules.add(rightCapsule)
-            } else if (plusBtn != null && sendBtn == null) {
-                val pb = localBoundsInFooter(plusBtn, footerLeft, footerTop)
-                val cx = (pb.left + pb.right) / 2f
+            // Always keep plus button and emoji button in two separate circular capsules.
+            var plusCircle: FooterGlassCapsule? = null
+            if (plusBounds != null && sendBounds == null) {
+                val cx = (plusBounds.left + plusBounds.right) / 2f
                 val right = (cx + halfPill).roundToInt().coerceAtMost(footerWidth - edgeInsetPx)
-                rightCapsule = FooterGlassCapsule(
-                    left = right - pillHeight,
-                    top = pillTop,
-                    right = right,
-                    bottom = rowBottom,
+                val left = (right - pillHeight).coerceAtLeast(edgeInsetPx)
+                val (btnTop, btnBottom) = circleVerticalBounds(plusBounds)
+                effectiveRowBottom = maxOf(effectiveRowBottom, btnBottom)
+                plusCircle = FooterGlassCapsule(
+                    left = left,
+                    top = btnTop,
+                    right = left + pillHeight,
+                    bottom = btnBottom,
                     cornerRadiusPx = pillCorner
                 )
-                nextCapsules.add(rightCapsule)
+                nextCapsules.add(plusCircle)
             }
 
+            var emojiCircle: FooterGlassCapsule? = null
+            if (emojiBounds != null) {
+                val cx = (emojiBounds.left + emojiBounds.right) / 2f
+                val maxEmojiRight = when {
+                    plusCircle != null -> plusCircle.left - gapPx
+                    sendBounds != null -> sendBounds.left - gapPx
+                    else -> footerWidth - edgeInsetPx
+                }
+                var right = (cx + halfPill).roundToInt().coerceAtMost(maxEmojiRight)
+                var left = right - pillHeight
+                if (left < edgeInsetPx) {
+                    left = edgeInsetPx
+                    right = (left + pillHeight).coerceAtMost(maxEmojiRight)
+                }
+                if (right > left + (24f * density).roundToInt()) {
+                    val (btnTop, btnBottom) = circleVerticalBounds(emojiBounds)
+                    effectiveRowBottom = maxOf(effectiveRowBottom, btnBottom)
+                    emojiCircle = FooterGlassCapsule(
+                        left = left,
+                        top = btnTop,
+                        right = right,
+                        bottom = btnBottom,
+                        cornerRadiusPx = pillCorner
+                    )
+                    nextCapsules.add(emojiCircle)
+                }
+            }
+
+            val leftmostRightEdge = emojiCircle?.left
+                ?: plusCircle?.left
+                ?: sendBounds?.left
             if (centerRect != null) {
                 val minLeft = if (voiceCircle != null) voiceCircle.right + gapPx else edgeInsetPx
-                val maxRight = when {
-                    rightCapsule != null -> rightCapsule.left - gapPx
-                    sendBtn != null -> localBoundsInFooter(sendBtn, footerLeft, footerTop).left - gapPx
-                    else -> footerWidth - edgeInsetPx
+                val maxRight = if (leftmostRightEdge != null) {
+                    leftmostRightEdge - gapPx
+                } else {
+                    footerWidth - edgeInsetPx
                 }
                 val left = centerRect.left.coerceAtLeast(minLeft)
                 val right = centerRect.right.coerceAtMost(maxRight)
                 if (right > left + (24f * density).roundToInt()) {
-                    val top = centerRect.top.coerceAtMost(pillTop)
-                    val bottom = centerRect.bottom.coerceAtLeast(rowBottom)
+                    val top = centerRect.top
+                    val bottom = centerRect.bottom
+                    effectiveRowBottom = maxOf(effectiveRowBottom, bottom, centerSlotRect?.bottom ?: bottom)
                     val h = (bottom - top).toFloat()
                     nextCapsules.add(
                         FooterGlassCapsule(
@@ -900,6 +1005,29 @@ internal class FloatingChatFooterController(
                     )
                 }
             }
+        }
+
+        // Expanded plus (`AppPanel`) or emoji (`SmileyPanel`) liquid glass sheet.
+        val bottomPanel = refs.chatFooterBottom
+        if (panelGlassActive && bottomPanel != null && isBottomPanelExpanded(bottomPanel)) {
+            val panelRect = localBoundsInFooter(bottomPanel, footerLeft, footerTop)
+            val panelTopInset = (4f * density).roundToInt()
+            val panelBottomInset = (config.bottomMargin.coerceAtMost(10) * density).roundToInt()
+                .coerceAtLeast((4f * density).roundToInt())
+            val pLeft = edgeInsetPx
+            val pRight = (footerWidth - edgeInsetPx).coerceAtLeast(pLeft + (64f * density).roundToInt())
+            val pTop = (panelRect.top + panelTopInset).coerceAtLeast(effectiveRowBottom + (2f * density).roundToInt())
+            val pBottom = (panelRect.bottom - panelBottomInset).coerceAtLeast(pTop + (48f * density).roundToInt())
+            val panelCorner = configuredCornerPx.coerceIn(14f * density, 24f * density)
+            nextCapsules.add(
+                FooterGlassCapsule(
+                    left = pLeft,
+                    top = pTop,
+                    right = pRight,
+                    bottom = pBottom,
+                    cornerRadiusPx = panelCorner
+                )
+            )
         }
 
         if (nextCapsules != capsulesState) {
@@ -943,21 +1071,23 @@ internal class FloatingChatFooterController(
         }
         val topAreaHeight = refs.topAreaView?.takeIf { it.visibility == View.VISIBLE && it.height > 0 }?.height ?: 0
         val measuredChromeHeight = topAreaHeight + mainChromeHeight
-        val maxAllowedOverlap = minOf(
+        val maxChromeOverlap = minOf(
             (220f * density).roundToInt(),
             (scrollLayout.height * 0.35f).roundToInt()
         )
+        // WeChat's ChattingScrollLayout already slides ChatFooter upward via translationY (-f)
+        // over full-height ChattingContent when ChatFooterBottom expands. Never include panel.height
+        // in topMargin here, otherwise ChatFooter is shifted up twice and leaves a giant bottom gap.
         val floatingHeight = if (measuredChromeHeight > 0) {
-            measuredChromeHeight.coerceIn(0, maxAllowedOverlap)
+            measuredChromeHeight.coerceIn(0, maxChromeOverlap)
         } else {
-            // Fallback only if structural containers haven't measured yet.
             val panelOccupiedHeight = if (panel != null && panel.visibility != View.GONE && panel.height > 0) {
                 panel.height
             } else {
                 0
             }
             val nativeFooterHeight = refs.rootContainer?.height?.takeIf { it > 0 } ?: footer.height
-            (nativeFooterHeight - panelOccupiedHeight).coerceIn(0, maxAllowedOverlap)
+            (nativeFooterHeight - panelOccupiedHeight).coerceIn(0, maxChromeOverlap)
         }
         val lp = footer.layoutParams as? ViewGroup.MarginLayoutParams ?: return 0
         saveMarginIfNeeded(footer, lp, restoreTop = true)
@@ -1015,6 +1145,121 @@ internal class FloatingChatFooterController(
 
     private fun isBottomPanelExpanded(panel: View): Boolean =
         panel.visibility == View.VISIBLE && panel.height > 0
+
+    private fun detectExpandedPanelKind(bottomPanel: ViewGroup?): Int {
+        if (bottomPanel == null || !isBottomPanelExpanded(bottomPanel)) return PANEL_KIND_NONE
+        var kind = PANEL_KIND_NONE
+        fun walk(group: ViewGroup, depth: Int) {
+            if (depth > 3 || kind != PANEL_KIND_NONE) return
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child.visibility != View.VISIBLE || child.height <= 0) continue
+                val name = child.javaClass.name
+                when {
+                    name.endsWith(".AppPanel") -> {
+                        kind = PANEL_KIND_PLUS
+                        return
+                    }
+                    name.endsWith(".SmileyPanelImpl") ||
+                        name.endsWith(".SmileyPanel") ||
+                        name.endsWith(".SmileyPanelView") ||
+                        name.endsWith(".ChatFooterPanel") -> {
+                        kind = PANEL_KIND_EMOJI
+                        return
+                    }
+                    child is ViewGroup -> walk(child, depth + 1)
+                }
+            }
+        }
+        walk(bottomPanel, 0)
+        return kind
+    }
+
+    private fun applyPanelGlassMutations(bottomPanel: ViewGroup) {
+        val density = context.resources.displayMetrics.density
+        val panelWidth = bottomPanel.width
+        setClipDisabled(bottomPanel)
+        makePanelBackgroundTransparent(bottomPanel)
+        val minWideWidth = if (panelWidth > 0) (panelWidth * 0.68f).roundToInt() else 0
+        val minDividerWidth = if (panelWidth > 0) (panelWidth * 0.78f).roundToInt() else 0
+        val minBgStripHeight = (18f * density).roundToInt()
+
+        fun walk(group: ViewGroup, depth: Int) {
+            if (depth > 12) return
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child === host || child.visibility != View.VISIBLE) continue
+                if (child !is ViewGroup) {
+                    // Hide thin horizontal separator lines inside plus/emoji panels.
+                    if (minDividerWidth > 0 && child.height in 1..4 && child.width >= minDividerWidth) {
+                        if (!hiddenPanelDividers.containsKey(child)) {
+                            hiddenPanelDividers[child] = child.visibility
+                        }
+                        child.visibility = View.INVISIBLE
+                    } else if (child !is ImageView &&
+                        child !is Button &&
+                        child !is EditText &&
+                        child !is android.widget.TextView &&
+                        minWideWidth > 0 &&
+                        child.width >= minWideWidth &&
+                        child.height >= minBgStripHeight
+                    ) {
+                        // Clear wide opaque background filler views (e.g. SmileyPanel tab bar backdrop).
+                        makePanelBackgroundTransparent(child)
+                    }
+                    continue
+                }
+                val isWideContainer = minWideWidth <= 0 || child.width >= minWideWidth
+                val clsName = child.javaClass.name
+                val isKnownPanelContainer = clsName.endsWith(".AppPanel") ||
+                    clsName.endsWith(".SmileyPanelImpl") ||
+                    clsName.endsWith(".SmileyPanel") ||
+                    clsName.endsWith(".SmileyPanelView") ||
+                    clsName.endsWith(".ChatFooterPanel") ||
+                    clsName.endsWith("NestedBounceView") ||
+                    clsName.endsWith("WeUIBounceViewV2")
+                if (isWideContainer || isKnownPanelContainer) {
+                    makePanelBackgroundTransparent(child)
+                }
+                walk(child, depth + 1)
+            }
+        }
+        walk(bottomPanel, 0)
+    }
+
+    private fun makePanelBackgroundTransparent(view: View) {
+        val bg = view.background ?: return
+        if (bg is ColorDrawable && bg.color == AndroidColor.TRANSPARENT) return
+        val saved = savedPanelBackgrounds.getOrPut(view) {
+            SavedBackground(
+                drawable = bg,
+                left = view.paddingLeft,
+                top = view.paddingTop,
+                right = view.paddingRight,
+                bottom = view.paddingBottom
+            )
+        }
+        view.background = null
+        view.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+    }
+
+    private fun restorePanelGlassMutations() {
+        if (savedPanelBackgrounds.isNotEmpty()) {
+            savedPanelBackgrounds.forEach { (view, saved) ->
+                view.background = saved.drawable
+                if (!savedPaddings.containsKey(view)) {
+                    view.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+                }
+            }
+            savedPanelBackgrounds.clear()
+        }
+        if (hiddenPanelDividers.isNotEmpty()) {
+            hiddenPanelDividers.forEach { (view, vis) ->
+                view.visibility = vis
+            }
+            hiddenPanelDividers.clear()
+        }
+    }
 
     private fun isVisibleOnScreen(view: View): Boolean =
         view.isShown && view.visibility == View.VISIBLE && view.width > 0 && view.height > 0
@@ -1082,7 +1327,9 @@ internal class FloatingChatFooterController(
         var centerSlot: View? = null
         var voiceRecordButton: Button? = null
         var voiceButton: View? = null
+        var emojiContainer: View? = null
         var emojiButton: View? = null
+        var plusContainer: View? = null
         var plusButton: View? = null
         var sendButton: Button? = null
 
@@ -1092,6 +1339,8 @@ internal class FloatingChatFooterController(
             val emojiChild = inputRowBar.getChildAt(childCount - 2)
             val leftChild = inputRowBar.getChildAt(0)
 
+            emojiContainer = emojiChild
+            plusContainer = lastChild
             voiceButton = findFirstDescendant(leftChild) { it is ImageButton && it.isShown }
                 ?: findFirstDescendant(leftChild) { it is ImageButton }
             emojiButton = findFirstDescendant(emojiChild) { it is ImageButton && it.isShown }
@@ -1145,7 +1394,9 @@ internal class FloatingChatFooterController(
             inputEditText = inputEditText,
             voiceRecordButton = voiceRecordButton,
             voiceButton = voiceButton,
+            emojiContainer = emojiContainer,
             emojiButton = emojiButton,
+            plusContainer = plusContainer,
             plusButton = plusButton,
             sendButton = sendButton,
             bottomSpacer = bottomSpacer,
@@ -1339,6 +1590,9 @@ internal class FloatingChatFooterController(
 
     companion object {
         const val FOOTER_GLASS_HOST_TAG = "Hchat_FloatingChatFooterGlassHost"
+        private const val PANEL_KIND_NONE = 0
+        private const val PANEL_KIND_PLUS = 1
+        private const val PANEL_KIND_EMOJI = 2
     }
 }
 
@@ -1349,6 +1603,7 @@ private fun FloatingChatFooterGlassContent(
     opaqueBackgroundColor: Color,
     refreshToken: Int,
     capsules: List<FooterGlassCapsule>,
+    panelGlassActive: Boolean,
     config: FloatingChatFooterConfig,
     isDark: Boolean
 ) {
@@ -1376,13 +1631,14 @@ private fun FloatingChatFooterGlassContent(
             dispersion = config.dispersion
         )
     }
+    val backdropBand = if (panelGlassActive) ChatBackdropBand.BOTTOM_PANEL else ChatBackdropBand.BOTTOM
     val backdrop = if (effectiveGlass) {
         rememberOpaqueViewBackdrop(
             sourceView = sourceView,
             scrollTrackView = scrollTrackView,
             fillColorArgb = opaqueBackgroundColor.toArgb(),
             blurRadiusDp = config.blurRadius,
-            band = ChatBackdropBand.BOTTOM,
+            band = backdropBand,
             refreshToken = refreshToken
         )
     } else {

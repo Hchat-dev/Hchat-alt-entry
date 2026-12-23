@@ -39,6 +39,8 @@ internal fun FloatingChatFooterMiuixPage(
 
     var enabled by remember { mutableStateOf(initial.enabled) }
     var unifiedBar by remember { mutableStateOf(initial.unifiedBar) }
+    var plusPanelGlass by remember { mutableStateOf(initial.plusPanelGlass) }
+    var emojiPanelGlass by remember { mutableStateOf(initial.emojiPanelGlass) }
     var glassEnabled by remember { mutableStateOf(initial.glassEnabled) }
     var blurRadius by remember { mutableIntStateOf(initial.blurRadius) }
     var glassAlpha by remember { mutableIntStateOf(initial.glassAlpha) }
@@ -84,10 +86,30 @@ internal fun FloatingChatFooterMiuixPage(
                         SwitchRow(
                             checked = unifiedBar,
                             title = "合并为整条胶囊",
-                            summary = "开启后整排按钮连成一条，关闭后分开显示",
+                            summary = "开启后整排按钮连成一条，关闭后语音、输入框、表情、加号各自分离成独立胶囊",
                             onCheckedChange = {
                                 unifiedBar = it
                                 sp.edit().putBoolean(FloatingChatFooterSettings.KEY_UNIFIED_BAR, it).apply()
+                            }
+                        )
+                        InsetDivider()
+                        SwitchRow(
+                            checked = plusPanelGlass,
+                            title = "加号面板液态玻璃",
+                            summary = "展开「+」功能面板时使用悬浮液态玻璃卡片，透出聊天背景",
+                            onCheckedChange = {
+                                plusPanelGlass = it
+                                sp.edit().putBoolean(FloatingChatFooterSettings.KEY_PLUS_PANEL_GLASS, it).apply()
+                            }
+                        )
+                        InsetDivider()
+                        SwitchRow(
+                            checked = emojiPanelGlass,
+                            title = "表情面板液态玻璃",
+                            summary = "展开表情面板时使用悬浮液态玻璃卡片，透出聊天背景",
+                            onCheckedChange = {
+                                emojiPanelGlass = it
+                                sp.edit().putBoolean(FloatingChatFooterSettings.KEY_EMOJI_PANEL_GLASS, it).apply()
                             }
                         )
                     }
@@ -227,6 +249,8 @@ internal fun FloatingChatFooterMiuixPage(
                             onClick = {
                                 FloatingChatFooterSettings.resetVisualStyle(sp)
                                 unifiedBar = FloatingChatFooterSettings.DEFAULT_UNIFIED_BAR
+                                plusPanelGlass = FloatingChatFooterSettings.DEFAULT_PLUS_PANEL_GLASS
+                                emojiPanelGlass = FloatingChatFooterSettings.DEFAULT_EMOJI_PANEL_GLASS
                                 glassEnabled = FloatingChatFooterSettings.DEFAULT_GLASS
                                 blurRadius = FloatingChatFooterSettings.DEFAULT_BLUR_RADIUS
                                 glassAlpha = FloatingChatFooterSettings.DEFAULT_GLASS_ALPHA

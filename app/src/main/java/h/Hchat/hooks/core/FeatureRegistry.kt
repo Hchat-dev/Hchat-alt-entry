@@ -35,6 +35,7 @@ import h.Hchat.hooks.items.hometextcolor.HomeTextColorFeature
 import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.keepalive.WeChatKeepAliveFeature
 import h.Hchat.hooks.items.keywordnotify.KeywordNotificationFeature
+import h.Hchat.hooks.items.liquidglassmenu.LiquidGlassMenuFeature
 import h.Hchat.hooks.items.membertitle.MemberTitleFeature
 import h.Hchat.hooks.items.messageaffix.MessageAffixFeature
 import h.Hchat.hooks.items.messagebubble.MessageBubbleFeature
@@ -152,6 +153,7 @@ object FeatureRegistry {
             .register(QuickToolbarFeature())
             .register(FloatingChatFooterFeature())
             .register(FloatingChatTopBarFeature())
+            .register(LiquidGlassMenuFeature())
             .register(MessageBubbleFeature())
             .register(MessageTextColorFeature())
             .register(HomeTextColorFeature())

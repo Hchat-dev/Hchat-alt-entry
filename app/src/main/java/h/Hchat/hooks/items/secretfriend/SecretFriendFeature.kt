@@ -41,7 +41,7 @@ class SecretFriendFeature : BaseFeature() {
             .onSuccess { channels++ }
             .onFailure { logError("密友页面拦截安装失败", it) }
 
-        runCatching { SecretFriendCallBlock.install(classLoader) }
+        runCatching { SecretFriendCallBlock.install(context) }
             .onSuccess { channels++ }
             .onFailure { logError("密友语音视频通话拦截安装失败", it) }
 

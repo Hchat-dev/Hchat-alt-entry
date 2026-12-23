@@ -305,6 +305,7 @@ import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
 import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
 import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendState
 import h.Hchat.hooks.items.screenshotmenu.ScreenShotMenuBlockFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputSettings
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
@@ -2935,7 +2936,8 @@ internal fun MainSettingsPage(
         it.category() == FeatureSettingsProvider.CATEGORY_ENHANCE &&
             it.featureId() != ScriptPluginFeature.ID
     }
-    val practicalGroups = remember(practicalProviders, enhanceProviders) {
+    val secretFriendHidden = SecretFriendState.active()
+    val practicalGroups = remember(practicalProviders, enhanceProviders, secretFriendHidden) {
         practicalFeatureGroups(practicalProviders, enhanceProviders)
     }
     val entertainmentGroups = remember(entertainmentProviders) {
@@ -3256,7 +3258,10 @@ internal fun practicalFeatureGroups(
                 SkipWebRiskSettingsProvider.FEATURE_ID
             )
         )
-    ).filter { it.providers.isNotEmpty() }
+    ).filter {
+        it.providers.isNotEmpty() &&
+            !(SecretFriendState.active() && it.providers.any { p -> p.featureId() == SecretFriendFeature.ID })
+    }
 }
 
 internal fun entertainmentFeatureGroups(
@@ -3324,11 +3329,12 @@ internal fun SettingsSearchPage(
         it.category() == FeatureSettingsProvider.CATEGORY_ENHANCE &&
             it.featureId() != ScriptPluginFeature.ID
     }
-    val groups = remember(practicalProviders, enhanceProviders, entertainmentProviders) {
+    val secretFriendHidden = SecretFriendState.active()
+    val groups = remember(practicalProviders, enhanceProviders, entertainmentProviders, secretFriendHidden) {
         practicalFeatureGroups(practicalProviders, enhanceProviders) +
             entertainmentFeatureGroups(entertainmentProviders)
     }
-    val featureResults = remember(query, groups, providers) {
+    val featureResults = remember(query, groups, providers, secretFriendHidden) {
         filterFeatureSearchResults(query, groups, providers)
     }
     val plugins = remember(pluginListVersion) {
@@ -3779,6 +3785,7 @@ internal fun filterFeatureSearchResults(
     val results = ArrayList<FeatureSearchResult>()
     groups.forEach { group ->
         group.providers.forEach { provider ->
+            if (SecretFriendState.active() && provider.featureId() == SecretFriendFeature.ID) return@forEach
             val matchedTerms = matchedFeatureSubTerms(keyword, provider)
             if (matchesFeature(keyword, provider, group.title) || matchedTerms.isNotEmpty()) {
                 grouped.add(provider.featureId())
@@ -3791,6 +3798,7 @@ internal fun filterFeatureSearchResults(
         }
     }
     allProviders.forEach { provider ->
+        if (SecretFriendState.active() && provider.featureId() == SecretFriendFeature.ID) return@forEach
         val matchedTerms = matchedFeatureSubTerms(keyword, provider)
         if (provider.featureId() !in grouped && (matchesFeature(keyword, provider, null) || matchedTerms.isNotEmpty())) {
             results += FeatureSearchResult(

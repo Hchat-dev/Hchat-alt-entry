@@ -41,6 +41,10 @@ class SecretFriendFeature : BaseFeature() {
             .onSuccess { channels++ }
             .onFailure { logError("密友页面拦截安装失败", it) }
 
+        runCatching { SecretFriendCallBlock.install(classLoader) }
+            .onSuccess { channels++ }
+            .onFailure { logError("密友语音视频通话拦截安装失败", it) }
+
         runCatching { SecretFriendGesture.install(classLoader) }
             .onSuccess { channels++ }
             .onFailure { logError("密友三击手势安装失败", it) }

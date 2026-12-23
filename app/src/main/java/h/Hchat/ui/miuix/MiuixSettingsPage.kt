@@ -305,6 +305,7 @@ import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
 import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
 import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
+import h.Hchat.hooks.items.screenshotmenu.ScreenShotMenuBlockFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputSettings
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
@@ -3229,6 +3230,7 @@ internal fun practicalFeatureGroups(
                 SettingsFeature.ID,
                 PluginAgentEntryProvider.ID,
                 FloatingShortcutFeature.ID,
+                ScreenShotMenuBlockFeature.ID,
                 ProfileIdFeature.ID,
                 GroupMemberHistorySettingsProvider.FEATURE_ID,
                 QuickContactEditFeature.ID,
@@ -3878,6 +3880,9 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         SecretFriendFeature.ID -> listOf(
             "密友", "密友功能", "隐身", "隐藏联系人", "隐藏会话", "隐藏聊天", "secret friend"
+        )
+        ScreenShotMenuBlockFeature.ID -> listOf(
+            "屏蔽截图悬浮菜单", "截图悬浮条", "转发截图", "AI处理", "screenshot menu"
         )
         LinkParseFeature.ID -> listOf(
             "链接解析", "抖音", "小红书", "公开作品链接", "允许他人链接解析的聊天", "群聊仅@我触发"
@@ -4759,6 +4764,7 @@ internal fun FeatureSettingsPage(
         LegacyServiceNotifyFeature.ID -> LegacyServiceNotifyMiuixPage(context, provider, onBack)
         HomeSidebarFeature.ID -> HomeSidebarMiuixPage(context, provider, onBack)
         SecretFriendFeature.ID -> SecretFriendMiuixPage(context, provider, onBack)
+        ScreenShotMenuBlockFeature.ID -> ScreenShotMenuBlockMiuixPage(context, provider, onBack)
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
         CustomBottomBarFeature.ID -> CustomBottomBarMiuixPage(context, provider, onBack)

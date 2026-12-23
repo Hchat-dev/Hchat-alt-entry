@@ -38,6 +38,7 @@ object SecretFriendState {
         const val NOTIFY = "notify"
         const val BLOCK_CHAT = "block_chat"
         const val BLOCK_PROFILE = "block_profile"
+        const val CALL = "call"
 
         /** 设置页顺序 + 中文名 + 默认值（与 [defaultOn] 必须成对一致） */
         val all: List<Triple<String, String, Boolean>> = listOf(
@@ -51,6 +52,7 @@ object SecretFriendState {
             Triple(NOTIFY, "消息通知隐藏", true),
             Triple(BLOCK_CHAT, "禁止进入聊天", false),
             Triple(BLOCK_PROFILE, "禁止查看资料", false),
+            Triple(CALL, "拦截语音/视频通话", true),
         )
 
         /** 总闸关闭时一律 false */

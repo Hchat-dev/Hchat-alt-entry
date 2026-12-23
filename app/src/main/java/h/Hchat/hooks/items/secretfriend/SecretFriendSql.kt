@@ -66,6 +66,8 @@ object SecretFriendSql {
             { l ->
                 l.contains("select") && l.contains("from rconversation") &&
                     l.contains("conversationtime") && l.contains("unreadcount") && l.contains("digestuser") &&
+                    !l.contains("username = ?") && !l.contains("username=?") &&
+                    !l.contains("username = '") && !l.contains("username='") &&
                     !l.contains("username not in")
             },
         ) { "rconversation.username NOT IN (${it.toSqlList()})" },
@@ -75,6 +77,8 @@ object SecretFriendSql {
             { l ->
                 l.contains("select") && l.contains("from rconversation") &&
                     l.contains(" like ") && l.contains(" where ") &&
+                    !l.contains(" join ") && !l.contains("parentref") &&
+                    !l.contains("from rconversation c") &&
                     !l.contains("username = ?") && !l.contains("username=?") &&
                     !l.contains("username='") && !l.contains("username = '") &&
                     !l.contains("username not in")

@@ -131,9 +131,9 @@ internal fun SecretFriendMiuixPage(
                     SwitchRow(
                         sp,
                         SecretFriendKeys.SF_TRIPLE_TAP,
-                        "三击标题切换显隐",
-                        "连续三击主页顶部标题栏，临时显示或恢复隐藏联系人。",
-                        false
+                        "双击/长按标题切换显隐",
+                        "在主页顶部标题“微信”上 500ms 内双击，或长按 2 秒，临时显示或恢复隐藏联系人。",
+                        SecretFriendKeys.DEFAULT_TRIPLE_TAP
                     )
                 }
             }
@@ -163,5 +163,6 @@ private fun surfaceHint(name: String): String = when (name) {
     SecretFriendState.Surface.NOTIFY -> "来消息不弹通知、不响铃（需重启微信后生效）"
     SecretFriendState.Surface.BLOCK_CHAT -> "点名单内会话直接退回（默认关）"
     SecretFriendState.Surface.BLOCK_PROFILE -> "点名单内资料页直接退回（默认关）"
+    SecretFriendState.Surface.CALL -> "拦截名单内联系人的语音/视频通话请求"
     else -> ""
 }

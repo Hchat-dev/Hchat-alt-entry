@@ -85,20 +85,20 @@ val LocalFloatingBottomBarTabScale = staticCompositionLocalOf { { 1f } }
 private val LocalFloatingBottomBarItemClickable = staticCompositionLocalOf { true }
 
 private val iosIndicatorSpecular: Highlight = Highlight(
-    width = 1.dp,
+    width = 0.75.dp,
     alpha = 1f,
     style = BloomStroke(
-        color = Color.White.copy(alpha = 0.12f),
-        innerBlurRadius = 2.0.dp,
+        color = Color.White.copy(alpha = 0.05f),
+        innerBlurRadius = 1.2.dp,
         primaryLight = LightSource(
             position = LightPosition(0.5f, -0.3f, -0.05f),
             color = Color.White,
-            intensity = 1f,
+            intensity = 0.55f,
         ),
         secondaryLight = LightSource(
             position = LightPosition(0.5f, 0.8f, -0.5f),
             color = Color.White,
-            intensity = 0.4f,
+            intensity = 0.22f,
         ),
         dualPeak = true,
     ),

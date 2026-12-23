@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 密友的 L3：禁止进入聊天 / 禁止查看资料（默认关）。
  *
- * 两道，照 WCX 的范式：
+ * 两道统一拦截：
  *  1. `startActivity` 前置取消：Intent 里带 `Chat_User` / `Contact_User` 且命中名单 → 页面根本不创建；
  *  2. `Activity.onCreate` 的 **after** 里 finish()：兜内部跳转/参数改名绕过。
  *

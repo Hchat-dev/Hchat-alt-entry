@@ -12,9 +12,9 @@ import h.Hchat.utils.KavaReflector
 import java.lang.ref.WeakReference
 
 /**
- * 密友顶部标题手势，按 XChat 8.0.81 的实现照抄：
- *  - Hook `com.tencent.mm.ui.HomeUI#A(Z)V`（XChat config: setTitleMethodName=A）
- *  - 读取标题字段 `e`（tvTitleFieldName=e）的 TextView
+ * 密友顶部标题手势，适配 8.0.81：
+ *  - Hook `com.tencent.mm.ui.HomeUI#A(Z)V`
+ *  - 读取标题字段 `e` 的 TextView
  *  - 长按 2 秒 / 500ms 内双击标题，切换密友的临时显示与隐藏
  *
  * 长按监听返回 true，吃掉微信标题栏自己的长按菜单；触摸监听返回 false，不改变微信原始点击。

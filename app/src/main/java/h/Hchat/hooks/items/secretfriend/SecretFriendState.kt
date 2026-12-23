@@ -7,7 +7,7 @@ import java.io.File
 /**
  * 密友（隐身名单）状态。
  *
- * 设计的三个要点（照 WCX 的哲学，但按 ImmX 的约束重写）：
+ * 设计的三个要点：
  *
  *  1. **名单唯一来源是文件** `filesDir/Hchat/secret_friends.json`。
  *     不用 SharedPreferences：`Prefs` 没有 StringSet；而且 `:push` 进程自己缓存 SP 实例，

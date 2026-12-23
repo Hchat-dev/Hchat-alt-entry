@@ -25,7 +25,7 @@ import h.Hchat.hooks.items.secretfriend.SecretFriendSql
 /**
  * 密友名单编辑面板（纯代码 UI，不引第三方库、不读微信资源）。
  *
- * 为什么自己写多选控件：整个 ImmX 没有现成的联系人多选器，也没有 CheckBox 用例。
+ * 名单管理面板自行实现联系人多选控件。
  * 这里用 `ListView + BaseAdapter` 而不是 ScrollView 堆行——通讯录动辄几百人，
  * 堆行会在低端机上卡；ListView 只渲染可见行，且能自带过滤。
  *

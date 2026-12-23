@@ -14,7 +14,7 @@ import java.lang.reflect.Method
  * 密友语音/视频通话请求拦截。
  *
  * 8.0.7x 正常通话走 VoIPMP / ILink native 栈，旧的 VoipServiceEx / h2 路径并不触发；
- * 这里按 WeKit `HideContactsVoip.kt` 的顺序：
+ * 这里按 8.0.81 VoIPMP 调用顺序处理：
  *   1. `m26.m3.R6(...)` 拦截 VoIPMP launcher 的横幅/通知/铃声分发；
  *   2. `v36.e.a(username, ...)` 拦截 VoIPMP 来电铃声；
  *   3. `f36.b.d(username, ...)` 阻止 VoIPMP 前台服务；

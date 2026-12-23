@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 密友的 L1：SQL 查询期改写。
  *
- * 为什么在 SQL 层做（照 WCX 的结论）：
+ * 为什么在 SQL 层做：
  *  微信的会话/通讯录/搜索列表几乎全部从 SQLite 读，而且读请求大多收敛到同一个 wrapper
  *  `(String sql, String[] args) -> Cursor` 上。在那里注入 `username NOT IN (...)`，
  *  上层无论怎么拼 UI 都查不出这个人——而且不改数据、不删会话、随时可逆。
@@ -183,7 +183,7 @@ object SecretFriendSql {
             val ps = m.parameterTypes
             if (!Cursor::class.java.isAssignableFrom(m.returnType)) continue
             val sqlQuery = ps.size == 2 && ps[0] == String::class.java && ps[1] == Array<String>::class.java
-            // WCX 的咽喉点是 `g(String sql, String[] args, int)`；HostDb 用的是 2 参 `B/t`。两种都要挂。
+            // 查询入口是 `g(String sql, String[] args, int)`；HostDb 用的是 2 参 `B/t`。两种都要挂。
             val sqlQueryWithFlag = ps.size == 3 && ps[0] == String::class.java &&
                 ps[1] == Array<String>::class.java &&
                 (ps[2] == Int::class.javaPrimitiveType || ps[2] == Integer::class.java)

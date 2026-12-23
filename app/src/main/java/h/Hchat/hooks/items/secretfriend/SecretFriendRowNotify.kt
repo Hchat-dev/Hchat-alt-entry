@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *  插进/更新到适配器里 —— 整个链路根本不查库，所以查询期注入的 `username NOT IN (...)` 完全没机会生效，
  *  SQL 过滤掉的人会以「来消息 → 顶到第一条」的方式重新出现。
  *
- * 做法（照 WCX 的结论，锚点按 8.0.79 重新验证）：
+ * 做法（按 8.0.79 重新验证的锚点）：
  *  只拦 `eventType == 3`（单行更新：新消息/置顶/未读变化），并且 `talker` 在名单里才 cancel。
  *  `eventType == 5` 是「整体重载」，必须放行——`notifyHome`/重进首页走的是这条路，
  *  放行后微信会重新查库，SQL 那个通道就能把人滤掉。

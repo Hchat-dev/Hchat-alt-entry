@@ -12,8 +12,8 @@ import java.lang.reflect.Modifier
 
 internal object SnsContextMenuLocator {
     private const val PREFS_NAME = "Hchat_sns_context_menu_method_cache"
-    private const val CACHE_CREATE = "menu_create_v1"
-    private const val CACHE_CLICK = "menu_click_v1"
+    private const val CACHE_CREATE = "menu_create_v2"
+    private const val CACHE_CLICK = "menu_click_v2"
     private const val CACHE_FOLD_BIND = "fold_menu_bind_v1"
     private const val SNS_PACKAGE = "com.tencent.mm.plugin.sns."
 
@@ -30,7 +30,8 @@ internal object SnsContextMenuLocator {
         cachedMethods(context, CACHE_CREATE, ::isMenuCreateMethod)
             .takeIf { it.isNotEmpty() }
             ?.let { return it }
-        val methods = findMethods(
+        val methods = linkedSetOf<Method>()
+        findMethods(
             context,
             MethodMatcher().apply {
                 usingStrings(
@@ -42,8 +43,20 @@ internal object SnsContextMenuLocator {
             },
             "定位朋友圈菜单创建方法失败",
             logger
-        ).filter(::isMenuCreateMethod)
-        return saveMethods(context, CACHE_CREATE, methods)
+        ).filterTo(methods, ::isMenuCreateMethod)
+        // 8.0.81 新版 improve 时间线使用自己的 onCreateContextMenu，没有旧日志锚点；
+        // 按方法形状兜底，覆盖 gp4/h 等新监听器。
+        findMethods(
+            context,
+            MethodMatcher().apply {
+                name("onCreateContextMenu")
+                returnType("void")
+                paramCount(3)
+            },
+            "定位朋友圈新版菜单创建方法失败",
+            logger
+        ).filterTo(methods, ::isMenuCreateMethod)
+        return saveMethods(context, CACHE_CREATE, methods.toList())
     }
 
     fun menuClickMethods(
@@ -79,6 +92,18 @@ internal object SnsContextMenuLocator {
                 logger
             ).filterTo(methods, ::isMenuClickMethod)
         }
+        // 8.0.81 新版菜单点击分派器不再使用旧 BaseImproveClick 锚点字符串。
+        findMethods(
+            context,
+            MethodMatcher().apply {
+                name("onMMMenuItemSelected")
+                returnType("void")
+                paramCount(2)
+            },
+            "定位朋友圈新版菜单点击方法失败",
+            logger
+        ).filter { it.declaringClass.name.startsWith(SNS_PACKAGE) }
+            .filterTo(methods, ::isMenuClickMethod)
         return saveMethods(context, CACHE_CLICK, methods.toList())
     }
 

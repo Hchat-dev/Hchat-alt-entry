@@ -1,13 +1,89 @@
 package h.Hchat.hooks.items.messagebubble
 
+import android.content.SharedPreferences
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterSettings
+
 object MessageBubbleSettings {
     const val PREFS_NAME = "Hchat_message_bubble_config"
 
     const val KEY_ENABLE = "message_bubble_enable"
     const val KEY_SEPARATE_DARK_MODE = "message_bubble_separate_dark_mode"
 
+    const val KEY_LIQUID_ENABLE = "message_bubble_liquid_enable"
+    const val KEY_LIQUID_GLASS = "message_bubble_liquid_glass"
+    const val KEY_LIQUID_CORNER_RADIUS = "message_bubble_liquid_corner_radius"
+    const val KEY_LIQUID_BLUR_RADIUS = "message_bubble_liquid_blur_radius"
+    const val KEY_LIQUID_REFRACTION = "message_bubble_liquid_refraction"
+    const val KEY_LIQUID_DISPERSION = "message_bubble_liquid_dispersion"
+    const val KEY_LIQUID_BG_ALPHA = "message_bubble_liquid_bg_alpha"
+    const val KEY_LIQUID_TEXT_COLOR = "message_bubble_liquid_text_color"
+    const val KEY_LIQUID_VERTICAL_GAP = "message_bubble_liquid_vertical_gap"
+    const val KEY_LIQUID_VERTICAL_PADDING = "message_bubble_liquid_vertical_padding"
+
     const val DEFAULT_ENABLE = false
     const val DEFAULT_SEPARATE_DARK_MODE = false
+
+    const val DEFAULT_LIQUID_ENABLE = false
+    const val DEFAULT_LIQUID_GLASS = true
+    const val DEFAULT_LIQUID_CORNER_RADIUS = 24
+    const val DEFAULT_LIQUID_BLUR_RADIUS = 6
+    const val DEFAULT_LIQUID_REFRACTION = 14
+    const val DEFAULT_LIQUID_DISPERSION = false
+    const val DEFAULT_LIQUID_BG_ALPHA = 24
+    const val DEFAULT_LIQUID_TEXT_COLOR = ""
+    const val DEFAULT_LIQUID_VERTICAL_GAP = 0
+    const val DEFAULT_LIQUID_VERTICAL_PADDING = 5
+
+    const val MIN_LIQUID_CORNER_RADIUS = 6
+    const val MAX_LIQUID_CORNER_RADIUS = 32
+    const val MIN_LIQUID_BLUR_RADIUS = 0
+    const val MAX_LIQUID_BLUR_RADIUS = 40
+    const val MIN_LIQUID_REFRACTION = 0
+    const val MAX_LIQUID_REFRACTION = 36
+    const val MIN_LIQUID_BG_ALPHA = 0
+    const val MAX_LIQUID_BG_ALPHA = 100
+    const val MIN_LIQUID_VERTICAL_GAP = -8
+    const val MAX_LIQUID_VERTICAL_GAP = 16
+    const val MIN_LIQUID_VERTICAL_PADDING = 2
+    const val MAX_LIQUID_VERTICAL_PADDING = 14
+
+    fun normalizeLiquidCornerRadius(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_CORNER_RADIUS, MAX_LIQUID_CORNER_RADIUS)
+
+    fun normalizeLiquidBlurRadius(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_BLUR_RADIUS, MAX_LIQUID_BLUR_RADIUS)
+
+    fun normalizeLiquidRefraction(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_REFRACTION, MAX_LIQUID_REFRACTION)
+
+    fun normalizeLiquidBgAlpha(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_BG_ALPHA, MAX_LIQUID_BG_ALPHA)
+
+    fun normalizeLiquidVerticalGap(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_VERTICAL_GAP, MAX_LIQUID_VERTICAL_GAP)
+
+    fun normalizeLiquidVerticalPadding(value: Int): Int =
+        value.coerceIn(MIN_LIQUID_VERTICAL_PADDING, MAX_LIQUID_VERTICAL_PADDING)
+
+    fun cleanLiquidTextColor(raw: String?): String =
+        FloatingChatFooterSettings.cleanMenuTextColor(raw)
+
+    fun parseLiquidTextColorOrNull(raw: String?): Int? =
+        FloatingChatFooterSettings.parseMenuTextColorOrNull(raw)
+
+    fun resetLiquidStyle(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_LIQUID_GLASS, DEFAULT_LIQUID_GLASS)
+            .putInt(KEY_LIQUID_CORNER_RADIUS, DEFAULT_LIQUID_CORNER_RADIUS)
+            .putInt(KEY_LIQUID_BLUR_RADIUS, DEFAULT_LIQUID_BLUR_RADIUS)
+            .putInt(KEY_LIQUID_REFRACTION, DEFAULT_LIQUID_REFRACTION)
+            .putBoolean(KEY_LIQUID_DISPERSION, DEFAULT_LIQUID_DISPERSION)
+            .putInt(KEY_LIQUID_BG_ALPHA, DEFAULT_LIQUID_BG_ALPHA)
+            .putString(KEY_LIQUID_TEXT_COLOR, DEFAULT_LIQUID_TEXT_COLOR)
+            .putInt(KEY_LIQUID_VERTICAL_GAP, DEFAULT_LIQUID_VERTICAL_GAP)
+            .putInt(KEY_LIQUID_VERTICAL_PADDING, DEFAULT_LIQUID_VERTICAL_PADDING)
+            .apply()
+    }
 }
 
 enum class MessageBubbleSlot(

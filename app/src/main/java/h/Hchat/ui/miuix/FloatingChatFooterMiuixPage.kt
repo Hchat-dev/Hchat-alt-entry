@@ -47,6 +47,14 @@ internal fun FloatingChatFooterMiuixPage(
     var cornerRadius by remember { mutableIntStateOf(initial.cornerRadius) }
     var bottomMargin by remember { mutableIntStateOf(initial.bottomMargin) }
     var sideMargin by remember { mutableIntStateOf(initial.sideMargin) }
+    var menuGlassEnabled by remember { mutableStateOf(initial.menuGlassEnabled) }
+    var menuLiquidGlass by remember { mutableStateOf(initial.menuLiquidGlass) }
+    var menuCornerRadius by remember { mutableIntStateOf(initial.menuCornerRadius) }
+    var menuBlurRadius by remember { mutableIntStateOf(initial.menuBlurRadius) }
+    var menuRefraction by remember { mutableIntStateOf(initial.menuRefraction) }
+    var menuDispersion by remember { mutableStateOf(initial.menuDispersion) }
+    var menuBgAlpha by remember { mutableIntStateOf(initial.menuBgAlpha) }
+    var menuTextColor by remember { mutableStateOf(initial.menuTextColor) }
 
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -235,6 +243,154 @@ internal fun FloatingChatFooterMiuixPage(
                                 cornerRadius = FloatingChatFooterSettings.DEFAULT_CORNER_RADIUS
                                 bottomMargin = FloatingChatFooterSettings.DEFAULT_BOTTOM_MARGIN
                                 sideMargin = FloatingChatFooterSettings.DEFAULT_SIDE_MARGIN
+                            }
+                        )
+                    }
+                }
+            }
+
+            item { SmallTitle(text = "长按菜单") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = menuGlassEnabled,
+                        title = "长按菜单毛玻璃",
+                        summary = "将聊天长按菜单背景改成与底栏一致的毛玻璃圆角样式",
+                        onCheckedChange = {
+                            menuGlassEnabled = it
+                            sp.edit().putBoolean(FloatingChatFooterSettings.KEY_MENU_GLASS_ENABLE, it).apply()
+                        }
+                    )
+                    if (menuGlassEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = menuLiquidGlass,
+                            title = "液态玻璃",
+                            summary = if (glassSupported) {
+                                "开启背景模糊和折射，关闭后改用半透明底色"
+                            } else {
+                                "当前系统不支持实时模糊，将使用半透明底色"
+                            },
+                            onCheckedChange = {
+                                menuLiquidGlass = it
+                                sp.edit().putBoolean(FloatingChatFooterSettings.KEY_MENU_LIQUID_GLASS, it).apply()
+                            }
+                        )
+                        if (menuLiquidGlass) {
+                            InsetDivider()
+                            FloatingFooterSliderRow(
+                                label = "模糊强度 ${menuBlurRadius}dp",
+                                value = menuBlurRadius,
+                                valueRange = FloatingChatFooterSettings.MIN_MENU_BLUR_RADIUS..FloatingChatFooterSettings.MAX_MENU_BLUR_RADIUS,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    menuBlurRadius = FloatingChatFooterSettings.normalizeMenuBlurRadius(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(FloatingChatFooterSettings.KEY_MENU_BLUR_RADIUS, menuBlurRadius).apply()
+                                }
+                            )
+                            InsetDivider()
+                            FloatingFooterSliderRow(
+                                label = "边缘折射 ${menuRefraction}dp",
+                                value = menuRefraction,
+                                valueRange = FloatingChatFooterSettings.MIN_REFRACTION..FloatingChatFooterSettings.MAX_REFRACTION,
+                                keyPoints = listOf(0f, 9f, 18f, 27f, 36f),
+                                onValueChange = {
+                                    menuRefraction = FloatingChatFooterSettings.normalizeRefraction(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(FloatingChatFooterSettings.KEY_MENU_REFRACTION, menuRefraction).apply()
+                                }
+                            )
+                            InsetDivider()
+                            FloatingFooterSliderRow(
+                                label = "表面不透明度 ${menuBgAlpha}%",
+                                value = menuBgAlpha,
+                                valueRange = FloatingChatFooterSettings.MIN_MENU_BG_ALPHA..FloatingChatFooterSettings.MAX_MENU_BG_ALPHA,
+                                keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                                onValueChange = {
+                                    menuBgAlpha = FloatingChatFooterSettings.normalizeMenuBgAlpha(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(FloatingChatFooterSettings.KEY_MENU_BG_ALPHA, menuBgAlpha).apply()
+                                }
+                            )
+                            InsetDivider()
+                            SwitchRow(
+                                checked = menuDispersion,
+                                title = "边缘色散",
+                                summary = "给玻璃边缘加上细微彩边，会略微增加耗电",
+                                onCheckedChange = {
+                                    menuDispersion = it
+                                    sp.edit().putBoolean(FloatingChatFooterSettings.KEY_MENU_DISPERSION, it).apply()
+                                }
+                            )
+                        } else {
+                            InsetDivider()
+                            FloatingFooterSliderRow(
+                                label = "背景不透明度 ${menuBgAlpha}%",
+                                value = menuBgAlpha,
+                                valueRange = FloatingChatFooterSettings.MIN_MENU_BG_ALPHA..FloatingChatFooterSettings.MAX_MENU_BG_ALPHA,
+                                keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                                onValueChange = {
+                                    menuBgAlpha = FloatingChatFooterSettings.normalizeMenuBgAlpha(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(FloatingChatFooterSettings.KEY_MENU_BG_ALPHA, menuBgAlpha).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "菜单圆角 ${menuCornerRadius}dp",
+                            value = menuCornerRadius,
+                            valueRange = FloatingChatFooterSettings.MIN_MENU_CORNER_RADIUS..FloatingChatFooterSettings.MAX_MENU_CORNER_RADIUS,
+                            keyPoints = listOf(8f, 14f, 20f, 26f, 32f),
+                            onValueChange = {
+                                menuCornerRadius = FloatingChatFooterSettings.normalizeMenuCornerRadius(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_MENU_CORNER_RADIUS, menuCornerRadius).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ColorPickerRow(
+                            title = "字体颜色",
+                            summary = "留空自动适配深浅色，图标同步着色",
+                            value = menuTextColor,
+                            allowGradient = false,
+                            onReset = {
+                                menuTextColor = FloatingChatFooterSettings.DEFAULT_MENU_TEXT_COLOR
+                                sp.edit().putString(
+                                    FloatingChatFooterSettings.KEY_MENU_TEXT_COLOR,
+                                    FloatingChatFooterSettings.DEFAULT_MENU_TEXT_COLOR
+                                ).apply()
+                            }
+                        ) { input ->
+                            val limited = input.take(9)
+                            menuTextColor = limited
+                            val cleaned = FloatingChatFooterSettings.cleanMenuTextColor(limited)
+                            if (limited.isBlank() || cleaned.isNotEmpty()) {
+                                sp.edit().putString(
+                                    FloatingChatFooterSettings.KEY_MENU_TEXT_COLOR,
+                                    cleaned
+                                ).apply()
+                            }
+                        }
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复长按菜单默认样式",
+                            summary = "还原玻璃效果、圆角与字体颜色",
+                            onClick = {
+                                FloatingChatFooterSettings.resetMenuStyle(sp)
+                                menuLiquidGlass = FloatingChatFooterSettings.DEFAULT_MENU_LIQUID_GLASS
+                                menuCornerRadius = FloatingChatFooterSettings.DEFAULT_MENU_CORNER_RADIUS
+                                menuBlurRadius = FloatingChatFooterSettings.DEFAULT_MENU_BLUR_RADIUS
+                                menuRefraction = FloatingChatFooterSettings.DEFAULT_MENU_REFRACTION
+                                menuDispersion = FloatingChatFooterSettings.DEFAULT_MENU_DISPERSION
+                                menuBgAlpha = FloatingChatFooterSettings.DEFAULT_MENU_BG_ALPHA
+                                menuTextColor = FloatingChatFooterSettings.DEFAULT_MENU_TEXT_COLOR
                             }
                         )
                     }

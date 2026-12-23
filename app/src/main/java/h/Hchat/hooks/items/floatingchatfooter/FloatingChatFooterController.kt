@@ -3,10 +3,16 @@ package h.Hchat.hooks.items.floatingchatfooter
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableContainer
+import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.NinePatchDrawable
 import android.os.Build
 import android.os.Looper
 import android.view.Gravity
@@ -19,7 +25,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -156,6 +164,9 @@ internal class FloatingChatFooterController(
     private var lastInputPillH = -1
 
     private val savedBackgrounds = WeakHashMap<View, SavedBackground>()
+    private val savedForegrounds = WeakHashMap<View, Drawable?>()
+    private val savedMaskVisibilities = WeakHashMap<View, Int>()
+    private val savedTextColors = WeakHashMap<TextView, ColorStateList>()
     private val savedPaddings = WeakHashMap<View, SavedPadding>()
     private val savedMargins = WeakHashMap<View, SavedMargin>()
     private val savedHeights = WeakHashMap<View, Int>()
@@ -387,7 +398,8 @@ internal class FloatingChatFooterController(
             (refs.plusButton?.visibility ?: -1) == lastPlusBtnVis &&
             (refs.sendButton?.visibility ?: -1) == lastSendBtnVis &&
             (refs.voiceRecordButton?.visibility ?: -1) == lastVoiceRecVis &&
-            (refs.inputEditPill?.height ?: 0) == lastInputPillH
+            (refs.inputEditPill?.height ?: 0) == lastInputPillH &&
+            !hasReappliedNativeInputBackground(refs)
     }
 
     private fun recordFastPathSnapshot(
@@ -496,6 +508,8 @@ internal class FloatingChatFooterController(
         fastPathValid = false
         host.removeCallbacks(resumeRefreshRunnable)
         val hadMutations = active || host.parent != null || savedBackgrounds.isNotEmpty() ||
+            savedForegrounds.isNotEmpty() || savedMaskVisibilities.isNotEmpty() ||
+            savedTextColors.isNotEmpty() ||
             savedMargins.isNotEmpty() || savedPaddings.isNotEmpty() || savedHeights.isNotEmpty() ||
             savedClipChildren.isNotEmpty() || savedClipToPadding.isNotEmpty() ||
             hiddenFooterDividerRef != null
@@ -517,6 +531,23 @@ internal class FloatingChatFooterController(
         }
         savedBackgrounds.clear()
         appliedPanelFallbackBg.clear()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            savedForegrounds.forEach { (view, fg) ->
+                view.foreground = fg
+            }
+        }
+        savedForegrounds.clear()
+
+        savedMaskVisibilities.forEach { (view, vis) ->
+            view.visibility = vis
+        }
+        savedMaskVisibilities.clear()
+
+        savedTextColors.forEach { (tv, colors) ->
+            tv.setTextColor(colors)
+        }
+        savedTextColors.clear()
 
         savedPaddings.forEach { (view, pad) ->
             view.setPadding(pad.left, pad.top, pad.right, pad.bottom)
@@ -635,6 +666,11 @@ internal class FloatingChatFooterController(
         refs.inputRowContainer?.let(::makeBackgroundTransparent)
         refs.inputEditPill?.let(::makeBackgroundTransparent)
         refs.voiceRecordButton?.let(::makeBackgroundTransparent)
+        refs.sendButton?.let { btn ->
+            makeBackgroundTransparent(btn)
+            applyGlassSendButtonStyle(btn)
+        }
+        clearInputRowNativeBackgrounds(refs)
 
         val bottomPanel = refs.chatFooterBottom
         if (bottomPanel != null && isBottomPanelExpanded(bottomPanel)) {
@@ -793,7 +829,7 @@ internal class FloatingChatFooterController(
         val halfPill = pillHeight / 2f
         val pillCorner = configuredCornerPx.coerceAtMost(halfPill)
 
-        val nextCapsules = ArrayList<FooterGlassCapsule>(3)
+        val nextCapsules = ArrayList<FooterGlassCapsule>(4)
 
         if (config.unifiedBar) {
             val vPad = (4f * density).roundToInt()
@@ -876,10 +912,44 @@ internal class FloatingChatFooterController(
                 nextCapsules.add(rightCapsule)
             }
 
+            var sendCapsule: FooterGlassCapsule? = null
+            if (sendBtn != null) {
+                val sb = localBoundsInFooter(sendBtn, footerLeft, footerTop)
+                val hPad = (2f * density).roundToInt()
+                var left = (sb.left - hPad).coerceAtLeast(edgeInsetPx)
+                var right = (sb.right + hPad).coerceAtMost(footerWidth - edgeInsetPx)
+                if (right - left < pillHeight) {
+                    val cx = (sb.left + sb.right) / 2f
+                    left = (cx - halfPill).roundToInt().coerceAtLeast(edgeInsetPx)
+                    right = (left + pillHeight).coerceAtMost(footerWidth - edgeInsetPx)
+                    left = (right - pillHeight).coerceAtLeast(edgeInsetPx)
+                }
+                if (rightCapsule != null && left < rightCapsule.right + gapPx) {
+                    val overlap = rightCapsule.right + gapPx - left
+                    val shiftRight = minOf(overlap, (footerWidth - edgeInsetPx - right).coerceAtLeast(0))
+                    left += shiftRight
+                    right += shiftRight
+                    if (left < rightCapsule.right + gapPx) {
+                        left = rightCapsule.right + gapPx
+                    }
+                }
+                if (right > left + (20f * density).roundToInt()) {
+                    sendCapsule = FooterGlassCapsule(
+                        left = left,
+                        top = pillTop,
+                        right = right,
+                        bottom = rowBottom,
+                        cornerRadiusPx = pillCorner
+                    )
+                    nextCapsules.add(sendCapsule)
+                }
+            }
+
             if (centerRect != null) {
                 val minLeft = if (voiceCircle != null) voiceCircle.right + gapPx else edgeInsetPx
                 val maxRight = when {
                     rightCapsule != null -> rightCapsule.left - gapPx
+                    sendCapsule != null -> sendCapsule.left - gapPx
                     sendBtn != null -> localBoundsInFooter(sendBtn, footerLeft, footerTop).left - gapPx
                     else -> footerWidth - edgeInsetPx
                 }
@@ -1239,10 +1309,169 @@ internal class FloatingChatFooterController(
 
     private fun makeBackgroundTransparent(view: View) {
         val bg = view.background ?: return
-        if (bg is ColorDrawable && bg.color == AndroidColor.TRANSPARENT) return
+        if (isTransparentDrawable(bg)) return
         val saved = saveBackgroundIfNeeded(view)
         view.background = null
         view.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+    }
+
+    private fun applyGlassSendButtonStyle(button: Button) {
+        if (!savedTextColors.containsKey(button)) {
+            savedTextColors[button] = button.textColors
+        }
+        val desiredColor = desiredSendButtonTextColor()
+        if (button.currentTextColor != desiredColor) {
+            button.setTextColor(desiredColor)
+        }
+    }
+
+    private fun desiredSendButtonTextColor(): Int =
+        if (isDarkState) AndroidColor.rgb(242, 242, 247) else AndroidColor.rgb(25, 25, 25)
+
+    private fun clearInputRowNativeBackgrounds(refs: ChatFooterViewRefs) {
+        val rowBar = refs.inputRowBar ?: return
+        makeBackgroundTransparent(rowBar)
+        val centerSlot = refs.centerSlot
+
+        fun walk(view: View, inCenterSlot: Boolean) {
+            if (view === host) return
+            val insideCenter = inCenterSlot || (centerSlot != null && view === centerSlot)
+            makeBackgroundTransparent(view)
+            if (view is Button && isSendButtonView(view, refs)) {
+                applyGlassSendButtonStyle(view)
+            }
+            if (insideCenter) {
+                clearDecorativeForegroundIfNeeded(view)
+                hideDecorativeMaskImageViewIfNeeded(view)
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index), insideCenter)
+                }
+            }
+        }
+
+        for (index in 0 until rowBar.childCount) {
+            walk(rowBar.getChildAt(index), false)
+        }
+    }
+
+    private fun hasReappliedNativeInputBackground(refs: ChatFooterViewRefs): Boolean {
+        for ((view, _) in savedBackgrounds) {
+            if (appliedPanelFallbackBg[view] == true) continue
+            if (!view.isAttachedToWindow) continue
+            val bg = view.background
+            if (bg != null && !isTransparentDrawable(bg)) {
+                return true
+            }
+        }
+        for ((view, _) in savedMaskVisibilities) {
+            if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+                return true
+            }
+        }
+        val sendBtn = refs.sendButton
+        if (sendBtn != null && sendBtn.isShown && sendBtn.currentTextColor != desiredSendButtonTextColor()) {
+            return true
+        }
+        val rowBar = refs.inputRowBar ?: return false
+        val rowBg = rowBar.background
+        if (rowBg != null && !isTransparentDrawable(rowBg)) return true
+        val centerSlot = refs.centerSlot
+
+        fun hasDirtyView(view: View, inCenterSlot: Boolean): Boolean {
+            if (view === host) return false
+            if (view.visibility != View.VISIBLE) return false
+            val insideCenter = inCenterSlot || (centerSlot != null && view === centerSlot)
+            val bg = view.background
+            if (bg != null && !isTransparentDrawable(bg)) return true
+            if (insideCenter) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    isDecorativeBackgroundDrawable(view.foreground)
+                ) {
+                    return true
+                }
+                if (view is ImageView && isDecorativeBackgroundDrawable(view.drawable)) {
+                    return true
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    if (hasDirtyView(view.getChildAt(index), insideCenter)) return true
+                }
+            }
+            return false
+        }
+
+        for (index in 0 until rowBar.childCount) {
+            if (hasDirtyView(rowBar.getChildAt(index), false)) return true
+        }
+        return false
+    }
+
+    private fun isSendButtonView(view: View, refs: ChatFooterViewRefs): Boolean {
+        val sendBtn = refs.sendButton
+        if (sendBtn != null && (view === sendBtn || isDescendant(sendBtn, view))) {
+            return true
+        }
+        val rowBar = refs.inputRowBar ?: return false
+        if (rowBar.childCount > 0 && view is Button && view !== refs.voiceRecordButton) {
+            val lastChild = rowBar.getChildAt(rowBar.childCount - 1)
+            if (view === lastChild || isDescendant(lastChild, view)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun clearDecorativeForegroundIfNeeded(view: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val fg = view.foreground ?: return
+        if (!isDecorativeBackgroundDrawable(fg)) return
+        if (!savedForegrounds.containsKey(view)) {
+            savedForegrounds[view] = fg
+        }
+        view.foreground = null
+    }
+
+    private fun hideDecorativeMaskImageViewIfNeeded(view: View) {
+        if (view !is ImageView) return
+        if (view.visibility != View.VISIBLE) return
+        if (!isDecorativeBackgroundDrawable(view.drawable)) return
+        if (!savedMaskVisibilities.containsKey(view)) {
+            savedMaskVisibilities[view] = view.visibility
+        }
+        view.visibility = View.INVISIBLE
+    }
+
+    private fun isTransparentDrawable(drawable: Drawable?): Boolean =
+        drawable is ColorDrawable && drawable.color == AndroidColor.TRANSPARENT
+
+    private fun isDecorativeBackgroundDrawable(drawable: Drawable?, depth: Int = 0): Boolean {
+        if (drawable == null || depth > 4) return false
+        if (isTransparentDrawable(drawable)) return false
+        if (drawable is ColorDrawable || drawable is GradientDrawable || drawable is NinePatchDrawable) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && drawable is DrawableWrapper) {
+            return isDecorativeBackgroundDrawable(drawable.drawable, depth + 1)
+        }
+        if (drawable is LayerDrawable) {
+            val count = drawable.numberOfLayers
+            if (count <= 0) return false
+            var hasVisibleDecoration = false
+            for (index in 0 until count) {
+                val layer = drawable.getDrawable(index)
+                if (layer == null || isTransparentDrawable(layer)) continue
+                if (!isDecorativeBackgroundDrawable(layer, depth + 1)) return false
+                hasVisibleDecoration = true
+            }
+            return hasVisibleDecoration
+        }
+        if (drawable is DrawableContainer) {
+            return isDecorativeBackgroundDrawable(drawable.current, depth + 1)
+        }
+        return false
     }
 
     private fun savePaddingIfNeeded(view: View): SavedPadding =

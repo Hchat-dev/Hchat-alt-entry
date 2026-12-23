@@ -70,6 +70,7 @@ private class FloatingChatFooterRuntime(
     private val controllers = Collections.synchronizedMap(
         WeakHashMap<View, FloatingChatFooterController>()
     )
+    private val contextMenuController = FloatingContextMenuController(context, prefs, logger)
     private val hooks = ArrayList<XC_MethodHook.Unhook>()
 
     @Volatile
@@ -118,10 +119,16 @@ private class FloatingChatFooterRuntime(
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (!active) return@OnSharedPreferenceChangeListener
-        if (!FloatingChatFooterSettings.isLayoutPreferenceKey(key)) return@OnSharedPreferenceChangeListener
+        val layoutChanged = FloatingChatFooterSettings.isLayoutPreferenceKey(key)
+        val menuChanged = FloatingChatFooterSettings.isMenuPreferenceKey(key)
+        if (!layoutChanged && !menuChanged) return@OnSharedPreferenceChangeListener
         mainHandler.post {
             if (!active) return@post
             val config = FloatingChatFooterSettings.read(prefs)
+            if (menuChanged) {
+                contextMenuController.updateConfig(config)
+            }
+            if (!layoutChanged) return@post
             if (!config.enabled) {
                 val snapshot = synchronized(controllers) {
                     controllers.values.toList().also { controllers.clear() }
@@ -150,6 +157,7 @@ private class FloatingChatFooterRuntime(
     @Synchronized
     fun install(): Boolean {
         if (!active) return false
+        contextMenuController.install()
         if (installed) {
             scanLiveFooters()
             return true
@@ -261,6 +269,7 @@ private class FloatingChatFooterRuntime(
         active = false
         application?.unregisterActivityLifecycleCallbacks(activityCallbacks)
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        contextMenuController.destroy()
         synchronized(this) {
             hooks.forEach { HookRegistry.get().unhook(it) }
             hooks.clear()

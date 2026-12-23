@@ -227,7 +227,7 @@ internal fun Modifier.chatLiquidGlassDropShadow(
 @Composable
 internal fun Modifier.chatLiquidGlassBackground(
     shape: Shape,
-    backdrop: OpaqueViewBackdrop?,
+    backdrop: Backdrop?,
     highlight: Highlight?,
     params: ChatLiquidGlassParams,
     surfaceBrush: Brush,

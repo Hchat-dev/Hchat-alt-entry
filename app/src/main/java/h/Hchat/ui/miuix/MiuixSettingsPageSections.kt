@@ -1979,6 +1979,100 @@ internal fun MessageBubbleMiuixPage(
             )
         )
     }
+    var liquidEnabled by remember {
+        mutableStateOf(
+            sp.getBoolean(
+                MessageBubbleSettings.KEY_LIQUID_ENABLE,
+                MessageBubbleSettings.DEFAULT_LIQUID_ENABLE
+            )
+        )
+    }
+    var liquidGlass by remember {
+        mutableStateOf(
+            sp.getBoolean(
+                MessageBubbleSettings.KEY_LIQUID_GLASS,
+                MessageBubbleSettings.DEFAULT_LIQUID_GLASS
+            )
+        )
+    }
+    var liquidCornerRadius by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidCornerRadius(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_CORNER_RADIUS,
+                    MessageBubbleSettings.DEFAULT_LIQUID_CORNER_RADIUS
+                )
+            )
+        )
+    }
+    var liquidBlurRadius by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidBlurRadius(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_BLUR_RADIUS,
+                    MessageBubbleSettings.DEFAULT_LIQUID_BLUR_RADIUS
+                )
+            )
+        )
+    }
+    var liquidRefraction by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidRefraction(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_REFRACTION,
+                    MessageBubbleSettings.DEFAULT_LIQUID_REFRACTION
+                )
+            )
+        )
+    }
+    var liquidDispersion by remember {
+        mutableStateOf(
+            sp.getBoolean(
+                MessageBubbleSettings.KEY_LIQUID_DISPERSION,
+                MessageBubbleSettings.DEFAULT_LIQUID_DISPERSION
+            )
+        )
+    }
+    var liquidBgAlpha by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidBgAlpha(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_BG_ALPHA,
+                    MessageBubbleSettings.DEFAULT_LIQUID_BG_ALPHA
+                )
+            )
+        )
+    }
+    var liquidTextColor by remember {
+        mutableStateOf(
+            MessageBubbleSettings.cleanLiquidTextColor(
+                sp.getString(
+                    MessageBubbleSettings.KEY_LIQUID_TEXT_COLOR,
+                    MessageBubbleSettings.DEFAULT_LIQUID_TEXT_COLOR
+                )
+            )
+        )
+    }
+    var liquidVerticalGap by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidVerticalGap(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_VERTICAL_GAP,
+                    MessageBubbleSettings.DEFAULT_LIQUID_VERTICAL_GAP
+                )
+            )
+        )
+    }
+    var liquidVerticalPadding by remember {
+        mutableStateOf(
+            MessageBubbleSettings.normalizeLiquidVerticalPadding(
+                sp.getInt(
+                    MessageBubbleSettings.KEY_LIQUID_VERTICAL_PADDING,
+                    MessageBubbleSettings.DEFAULT_LIQUID_VERTICAL_PADDING
+                )
+            )
+        )
+    }
     var revision by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -2020,6 +2114,190 @@ internal fun MessageBubbleMiuixPage(
                                 sp.edit()
                                     .putBoolean(MessageBubbleSettings.KEY_SEPARATE_DARK_MODE, it)
                                     .apply()
+                            }
+                        )
+                    }
+                }
+            }
+            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "液态气泡") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = liquidEnabled,
+                        title = "启用液态气泡",
+                        summary = "将聊天气泡改为与悬浮底栏一致的毛玻璃圆角样式（开启后优先于图片气泡）",
+                        onCheckedChange = {
+                            liquidEnabled = it
+                            sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_ENABLE, it).apply()
+                        }
+                    )
+                    if (liquidEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = liquidGlass,
+                            title = "液态玻璃",
+                            summary = "开启背景模糊和折射，关闭后改用半透明底色",
+                            onCheckedChange = {
+                                liquidGlass = it
+                                sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_GLASS, it).apply()
+                            }
+                        )
+                        if (liquidGlass) {
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "模糊强度 ${liquidBlurRadius}dp",
+                                value = liquidBlurRadius,
+                                valueRange = MessageBubbleSettings.MIN_LIQUID_BLUR_RADIUS..MessageBubbleSettings.MAX_LIQUID_BLUR_RADIUS,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    liquidBlurRadius = MessageBubbleSettings.normalizeLiquidBlurRadius(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit()
+                                        .putInt(MessageBubbleSettings.KEY_LIQUID_BLUR_RADIUS, liquidBlurRadius)
+                                        .apply()
+                                }
+                            )
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "边缘折射 ${liquidRefraction}dp",
+                                value = liquidRefraction,
+                                valueRange = MessageBubbleSettings.MIN_LIQUID_REFRACTION..MessageBubbleSettings.MAX_LIQUID_REFRACTION,
+                                keyPoints = listOf(0f, 9f, 18f, 27f, 36f),
+                                onValueChange = {
+                                    liquidRefraction = MessageBubbleSettings.normalizeLiquidRefraction(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit()
+                                        .putInt(MessageBubbleSettings.KEY_LIQUID_REFRACTION, liquidRefraction)
+                                        .apply()
+                                }
+                            )
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "表面不透明度 ${liquidBgAlpha}%",
+                                value = liquidBgAlpha,
+                                valueRange = MessageBubbleSettings.MIN_LIQUID_BG_ALPHA..MessageBubbleSettings.MAX_LIQUID_BG_ALPHA,
+                                keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                                onValueChange = {
+                                    liquidBgAlpha = MessageBubbleSettings.normalizeLiquidBgAlpha(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit()
+                                        .putInt(MessageBubbleSettings.KEY_LIQUID_BG_ALPHA, liquidBgAlpha)
+                                        .apply()
+                                }
+                            )
+                            InsetDivider()
+                            SwitchRow(
+                                checked = liquidDispersion,
+                                title = "边缘色散",
+                                summary = "给玻璃边缘加上细微彩边",
+                                onCheckedChange = {
+                                    liquidDispersion = it
+                                    sp.edit().putBoolean(MessageBubbleSettings.KEY_LIQUID_DISPERSION, it).apply()
+                                }
+                            )
+                        } else {
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "背景不透明度 ${liquidBgAlpha}%",
+                                value = liquidBgAlpha,
+                                valueRange = MessageBubbleSettings.MIN_LIQUID_BG_ALPHA..MessageBubbleSettings.MAX_LIQUID_BG_ALPHA,
+                                keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                                onValueChange = {
+                                    liquidBgAlpha = MessageBubbleSettings.normalizeLiquidBgAlpha(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit()
+                                        .putInt(MessageBubbleSettings.KEY_LIQUID_BG_ALPHA, liquidBgAlpha)
+                                        .apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "气泡圆角 ${liquidCornerRadius}dp",
+                            value = liquidCornerRadius,
+                            valueRange = MessageBubbleSettings.MIN_LIQUID_CORNER_RADIUS..MessageBubbleSettings.MAX_LIQUID_CORNER_RADIUS,
+                            keyPoints = listOf(6f, 12f, 18f, 24f, 32f),
+                            onValueChange = {
+                                liquidCornerRadius = MessageBubbleSettings.normalizeLiquidCornerRadius(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit()
+                                    .putInt(MessageBubbleSettings.KEY_LIQUID_CORNER_RADIUS, liquidCornerRadius)
+                                    .apply()
+                            }
+                        )
+                        InsetDivider()
+                        ColorPickerRow(
+                            title = "字体颜色",
+                            summary = "留空自动适配深浅色，支持自定义气泡文字颜色",
+                            value = liquidTextColor,
+                            allowGradient = false,
+                            onReset = {
+                                liquidTextColor = MessageBubbleSettings.DEFAULT_LIQUID_TEXT_COLOR
+                                sp.edit().putString(
+                                    MessageBubbleSettings.KEY_LIQUID_TEXT_COLOR,
+                                    MessageBubbleSettings.DEFAULT_LIQUID_TEXT_COLOR
+                                ).apply()
+                            }
+                        ) { input ->
+                            val limited = input.take(9)
+                            liquidTextColor = limited
+                            val cleaned = MessageBubbleSettings.cleanLiquidTextColor(limited)
+                            if (limited.isBlank() || cleaned.isNotEmpty()) {
+                                sp.edit().putString(
+                                    MessageBubbleSettings.KEY_LIQUID_TEXT_COLOR,
+                                    cleaned
+                                ).apply()
+                            }
+                        }
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "气泡上下内边距 ${liquidVerticalPadding}dp",
+                            value = liquidVerticalPadding,
+                            valueRange = MessageBubbleSettings.MIN_LIQUID_VERTICAL_PADDING..MessageBubbleSettings.MAX_LIQUID_VERTICAL_PADDING,
+                            keyPoints = listOf(2f, 5f, 8f, 11f, 14f),
+                            onValueChange = {
+                                liquidVerticalPadding = MessageBubbleSettings.normalizeLiquidVerticalPadding(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit()
+                                    .putInt(MessageBubbleSettings.KEY_LIQUID_VERTICAL_PADDING, liquidVerticalPadding)
+                                    .apply()
+                            }
+                        )
+                        GlassSliderRow(
+                            label = "上下间距 ${liquidVerticalGap}dp",
+                            value = liquidVerticalGap,
+                            valueRange = MessageBubbleSettings.MIN_LIQUID_VERTICAL_GAP..MessageBubbleSettings.MAX_LIQUID_VERTICAL_GAP,
+                            keyPoints = listOf(-8f, -4f, 0f, 8f, 16f),
+                            onValueChange = {
+                                liquidVerticalGap = MessageBubbleSettings.normalizeLiquidVerticalGap(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit()
+                                    .putInt(MessageBubbleSettings.KEY_LIQUID_VERTICAL_GAP, liquidVerticalGap)
+                                    .apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复液态气泡默认样式",
+                            summary = "还原玻璃效果、圆角、字体颜色与紧凑间距",
+                            onClick = {
+                                MessageBubbleSettings.resetLiquidStyle(sp)
+                                liquidGlass = MessageBubbleSettings.DEFAULT_LIQUID_GLASS
+                                liquidCornerRadius = MessageBubbleSettings.DEFAULT_LIQUID_CORNER_RADIUS
+                                liquidBlurRadius = MessageBubbleSettings.DEFAULT_LIQUID_BLUR_RADIUS
+                                liquidRefraction = MessageBubbleSettings.DEFAULT_LIQUID_REFRACTION
+                                liquidDispersion = MessageBubbleSettings.DEFAULT_LIQUID_DISPERSION
+                                liquidBgAlpha = MessageBubbleSettings.DEFAULT_LIQUID_BG_ALPHA
+                                liquidTextColor = MessageBubbleSettings.DEFAULT_LIQUID_TEXT_COLOR
+                                liquidVerticalGap = MessageBubbleSettings.DEFAULT_LIQUID_VERTICAL_GAP
+                                liquidVerticalPadding = MessageBubbleSettings.DEFAULT_LIQUID_VERTICAL_PADDING
                             }
                         )
                     }

@@ -87,8 +87,14 @@ private class FloatingChatTopBarRuntime(
                 val config = FloatingChatTopBarSettings.read(prefs)
                 if (!config.enabled) return@post
                 val cls = chatFooterClassRef ?: return@post
-                if (synchronized(attachedFooters) { attachedFooters.isEmpty() }) {
-                    discoverLiveFootersOnMain()
+                val decor = activity.window?.decorView
+                val hasTrackedInWindow = decor != null && synchronized(attachedFooters) {
+                    attachedFooters.keys.any {
+                        cls.isInstance(it) && it.isAttachedToWindow && it.rootView === decor
+                    }
+                }
+                if (!hasTrackedInWindow) {
+                    discoverLiveFootersInActivity(activity, cls)
                 }
                 val liveFooters = synchronized(attachedFooters) {
                     attachedFooters.keys.filter {
@@ -266,6 +272,10 @@ private class FloatingChatTopBarRuntime(
                 ?.also { chatFooterClassRef = it }
             ?: return
         val activity = WeChatApis.currentActivity()?.currentActivity() ?: return
+        discoverLiveFootersInActivity(activity, cls)
+    }
+
+    private fun discoverLiveFootersInActivity(activity: Activity, cls: Class<*>) {
         if (activity.isFinishing || activity.isDestroyed) return
         val decor = activity.window?.decorView ?: return
         fun walk(view: View) {

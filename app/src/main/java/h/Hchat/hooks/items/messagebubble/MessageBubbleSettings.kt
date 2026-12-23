@@ -27,12 +27,12 @@ object MessageBubbleSettings {
     const val DEFAULT_LIQUID_GLASS = true
     const val DEFAULT_LIQUID_CORNER_RADIUS = 24
     const val DEFAULT_LIQUID_BLUR_RADIUS = 6
-    const val DEFAULT_LIQUID_REFRACTION = 14
+    const val DEFAULT_LIQUID_REFRACTION = 0
     const val DEFAULT_LIQUID_DISPERSION = false
     const val DEFAULT_LIQUID_BG_ALPHA = 24
     const val DEFAULT_LIQUID_TEXT_COLOR = ""
-    const val DEFAULT_LIQUID_VERTICAL_GAP = 0
-    const val DEFAULT_LIQUID_VERTICAL_PADDING = 5
+    const val DEFAULT_LIQUID_VERTICAL_GAP = 2
+    const val DEFAULT_LIQUID_VERTICAL_PADDING = 7
 
     const val MIN_LIQUID_CORNER_RADIUS = 6
     const val MAX_LIQUID_CORNER_RADIUS = 32

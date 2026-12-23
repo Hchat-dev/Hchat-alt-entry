@@ -52,14 +52,14 @@ object HomeListCardSettings {
 
     const val DEFAULT_ENABLE = false
     const val DEFAULT_GLASS = true
-    const val DEFAULT_CORNER_RADIUS = 24
+    const val DEFAULT_CORNER_RADIUS = 48
     const val DEFAULT_BLUR_RADIUS = 6
-    const val DEFAULT_REFRACTION = 14
+    const val DEFAULT_REFRACTION = 0
     const val DEFAULT_DISPERSION = false
     const val DEFAULT_BG_ALPHA = 24
     const val DEFAULT_TEXT_COLOR = ""
     const val DEFAULT_SIDE_MARGIN = 10
-    const val DEFAULT_VERTICAL_GAP = 10
+    const val DEFAULT_VERTICAL_GAP = 6
 
     const val DEFAULT_MENU_ENABLE = false
     const val DEFAULT_MENU_GLASS = true

@@ -58,11 +58,11 @@ object FloatingChatFooterSettings {
     const val DEFAULT_GLASS = true
     const val DEFAULT_BLUR_RADIUS = 6
     const val DEFAULT_GLASS_ALPHA = 24
-    const val DEFAULT_REFRACTION = 14
+    const val DEFAULT_REFRACTION = 30
     const val DEFAULT_DISPERSION = false
     const val DEFAULT_CORNER_RADIUS = 24
     const val DEFAULT_BOTTOM_MARGIN = 8
-    const val DEFAULT_SIDE_MARGIN = 8
+    const val DEFAULT_SIDE_MARGIN = 14
 
     const val DEFAULT_MENU_GLASS_ENABLE = false
     const val DEFAULT_MENU_LIQUID_GLASS = true

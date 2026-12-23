@@ -87,8 +87,9 @@ import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
 
 internal enum class ChatBackdropBand(val maxHeightDp: Float) {
-    TOP(116f),
-    BOTTOM(156f)
+    TOP(240f),
+    BOTTOM(156f),
+    BOTTOM_PANEL(460f)
 }
 
 @Immutable
@@ -99,22 +100,22 @@ internal data class ChatLiquidGlassParams(
 )
 
 internal val chatLiquidGlassSpecular: Highlight = Highlight(
-    width = 1.dp,
+    width = 0.75.dp,
     alpha = 1f,
     style = BloomStroke(
-        color = Color.White.copy(alpha = 0.24f),
-        innerBlurRadius = 1.6.dp,
+        color = Color.White.copy(alpha = 0.04f),
+        innerBlurRadius = 1.0.dp,
         primaryLight = LightSource(
             position = LightPosition(0.5f, -0.3f, -0.05f),
             color = Color.White,
-            intensity = 1f
+            intensity = 0.45f
         ),
         secondaryLight = LightSource(
             position = LightPosition(0.5f, 0.8f, -0.5f),
             color = Color.White,
-            intensity = 0.42f
+            intensity = 0.18f
         ),
-        dualPeak = false
+        dualPeak = true
     )
 )
 
@@ -135,7 +136,8 @@ internal fun rememberChatLiquidGlassHighlight(
     extraDegrees: Float = -35f,
     alpha: Float = 1f
 ): Highlight = remember(base, extraDegrees, alpha) {
-    val baseStyle = base.style as? BloomStroke ?: return@remember base.copy(alpha = alpha)
+    val tunedAlpha = (alpha * 0.52f).coerceIn(0.15f, 0.58f)
+    val baseStyle = base.style as? BloomStroke ?: return@remember base.copy(alpha = tunedAlpha)
     val rad = extraDegrees * PI / 180.0
     val c = cos(rad).toFloat()
     val s = sin(rad).toFloat()
@@ -149,7 +151,7 @@ internal fun rememberChatLiquidGlassHighlight(
         )
     )
     base.copy(
-        alpha = alpha,
+        alpha = tunedAlpha,
         style = baseStyle.copy(primaryLight = rotatedPrimary)
     )
 }
@@ -159,17 +161,18 @@ internal fun rememberChatLiquidGlassRimBrush(isDark: Boolean): Brush = remember(
     if (isDark) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.36f),
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.07f),
+                Color.White.copy(alpha = 0.04f)
             )
         )
     } else {
+        // Subtle neutral glass contour with zero chalky white outline.
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.90f),
-                Color.White.copy(alpha = 0.32f),
-                Color.Black.copy(alpha = 0.13f)
+                Color.Black.copy(alpha = 0.04f),
+                Color.Black.copy(alpha = 0.06f),
+                Color.Black.copy(alpha = 0.10f)
             )
         )
     }
@@ -287,7 +290,7 @@ internal fun Modifier.chatLiquidGlassBackground(
     return this
         .graphicsLayer()
         .then(surfaceModifier)
-        .border(width = borderWidth, brush = rimBrush, shape = shape)
+        .border(width = borderWidth.coerceAtMost(0.5.dp), brush = rimBrush, shape = shape)
 }
 
 internal fun resolveOpaqueChatBackgroundColor(
@@ -1049,6 +1052,13 @@ private fun drawBandDirectly(
             if (child === wallpaperContainer || child === listBranch) continue
             if (child.visibility != View.VISIBLE || child.height <= 0 || child.alpha <= 0.01f) continue
             if ((child.tag as? String)?.startsWith("Hchat_") == true) continue
+            val childClassName = child.javaClass.name
+            if (childClassName.endsWith("ChatTipsBarGroup") ||
+                childClassName.endsWith("LiveTalkRoomTipsBar") ||
+                childClassName.endsWith("TalkRoomPopupNav")
+            ) {
+                continue
+            }
             val top = child.top + child.translationY
             val bottom = top + child.height
             if (bottom < minY || top > maxY) continue

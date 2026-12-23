@@ -295,6 +295,9 @@ import h.Hchat.hooks.items.hotupdate.DisableHotUpdateSettings
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorFeature
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorSettings
 import h.Hchat.hooks.items.inputhint.InputHintFeature
+import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
+import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
+import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
@@ -3177,6 +3180,9 @@ internal fun practicalFeatureGroups(
                 HomeTextColorFeature.ID,
                 ChatTimeStyleFeature.ID,
                 InputHintFeature.ID,
+                QuickToolbarFeature.ID,
+                FloatingChatFooterFeature.ID,
+                FloatingChatTopBarFeature.ID,
                 HideChatAvatarFeature.ID,
                 RoundAvatarFeature.ID,
                 CustomFriendAvatarFeature.ID,
@@ -3928,6 +3934,18 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         FloatingBottomBarSettings.FEATURE_ID -> listOf(
             "悬浮底栏", "底部导航", "微信首页", "液态玻璃", "模糊半径", "隐藏标签", "显示角标", "振动反馈", "振动强度"
+        )
+        QuickToolbarFeature.ID -> listOf(
+            "快捷工具栏", "输入框上方", "液态玻璃", "加号面板", "原生图标", "模糊半径", "折射强度",
+            "边缘色散", "图标大小", "工具栏高度", "圆角半径", "显隐", "排序"
+        )
+        FloatingChatFooterFeature.ID -> listOf(
+            "悬浮聊天底栏", "聊天底栏", "输入框", "液态玻璃", "悬浮", "圆角", "模糊半径",
+            "折射强度", "边缘色散", "悬浮间距", "语音按钮", "表情按钮", "加号按钮"
+        )
+        FloatingChatTopBarFeature.ID -> listOf(
+            "悬浮聊天顶栏", "聊天顶栏", "顶栏", "标题栏", "Telegram", "TG", "液态玻璃",
+            "悬浮", "分离胶囊", "状态栏穿透", "圆角", "模糊半径", "折射强度", "边缘色散"
         )
         RoundAvatarFeature.ID -> listOf("圆角头像", "圆形头像", "头像圆角", "头像弧度", "朋友圈头像", "公众号头像", "通知头像")
         SettingsFeature.ID -> listOf(
@@ -4689,6 +4707,9 @@ internal fun FeatureSettingsPage(
         HomeTextColorFeature.ID -> HomeTextColorMiuixPage(context, provider, onBack)
         ChatTimeStyleFeature.ID -> ChatTimeStyleMiuixPage(context, provider, onBack)
         InputHintFeature.ID -> InputHintMiuixPage(context, provider, onBack)
+        QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
+        FloatingChatFooterFeature.ID -> FloatingChatFooterMiuixPage(context, provider, onBack)
+        FloatingChatTopBarFeature.ID -> FloatingChatTopBarMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
         CustomBottomBarFeature.ID -> CustomBottomBarMiuixPage(context, provider, onBack)
         FloatingBottomBarSettings.FEATURE_ID -> FloatingBottomBarMiuixPage(context, provider, onBack)

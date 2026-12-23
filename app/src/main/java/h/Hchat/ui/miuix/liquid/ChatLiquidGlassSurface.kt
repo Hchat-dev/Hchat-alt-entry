@@ -87,7 +87,7 @@ import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
 
 internal enum class ChatBackdropBand(val maxHeightDp: Float) {
-    TOP(116f),
+    TOP(220f),
     BOTTOM(156f)
 }
 

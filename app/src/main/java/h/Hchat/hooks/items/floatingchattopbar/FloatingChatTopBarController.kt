@@ -109,9 +109,11 @@ internal class FloatingChatTopBarController(
     private val context: Context = chatFooter.context
     private val activity: Activity? = findActivity(context)
     private val owner = ChatEmbeddedComposeOwner()
+    private val bannerOwner = ChatEmbeddedComposeOwner()
 
     private var configState by mutableStateOf(initialConfig)
     private var capsulesState by mutableStateOf<List<TopBarGlassCapsule>>(emptyList())
+    private var bannerCapsulesState by mutableStateOf<List<TopBarGlassCapsule>>(emptyList())
     private var isDarkState by mutableStateOf(false)
     private var sourceViewState by mutableStateOf<View?>(null)
     private var scrollTrackState by mutableStateOf<View?>(null)
@@ -123,6 +125,7 @@ internal class FloatingChatTopBarController(
     private var active = false
     private var destroyed = false
     private var contentBound = false
+    private var bannerContentBound = false
     private var windowBackgrounded = false
     private var layoutSyncScheduled = false
 
@@ -162,10 +165,15 @@ internal class FloatingChatTopBarController(
     private val savedTranslationZ = WeakHashMap<View, Float>()
     private val savedOutlineProviders = WeakHashMap<View, ViewOutlineProvider?>()
     private val savedStatusBarLayouts = WeakHashMap<ViewGroup, Int>()
+    private val styledBannerCards = WeakHashMap<View, Boolean>()
+    private val savedCardBgColors = WeakHashMap<View, Any?>()
+    private val savedCardElevations = WeakHashMap<View, Float>()
+    private val hiddenBannerDividers = WeakHashMap<View, Int>()
     private var hiddenDividerRef: WeakReference<View>? = null
     private var originalDividerVisibility: Int? = null
 
     private val tmpBarLoc = IntArray(2)
+    private val tmpBannerHostLoc = IntArray(2)
     private val tmpLoc = IntArray(2)
 
     private val layoutSyncRunnable = Runnable {
@@ -194,6 +202,52 @@ internal class FloatingChatTopBarController(
         isFocusableInTouchMode = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+    }
+
+    private val bannerComposeView = ComposeView(context).apply {
+        bannerOwner.install(this)
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+    }
+
+    private val bannerHost = object : FrameLayout(context) {
+        init {
+            tag = TOPBAR_BANNER_GLASS_HOST_TAG
+            bannerOwner.install(this)
+            clipChildren = false
+            clipToPadding = false
+            isClickable = false
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(
+                bannerComposeView,
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.FILL)
+            )
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
+        override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+        override fun onTouchEvent(event: MotionEvent?): Boolean = false
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.EXACTLY) {
+                setMeasuredDimension(0, 0)
+                return
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            bannerOwner.install(this)
+            bannerOwner.install(bannerComposeView)
+            bannerOwner.installComposition(bannerComposeView)
+        }
     }
 
     private val host = object : FrameLayout(context) {
@@ -316,12 +370,16 @@ internal class FloatingChatTopBarController(
         attached = false
         restore()
         (host.parent as? ViewGroup)?.removeView(host)
+        (bannerHost.parent as? ViewGroup)?.removeView(bannerHost)
         refsCache = null
         sourceViewState = null
         scrollTrackState = null
         owner.clear(composeView)
         owner.clear(host)
         owner.destroy()
+        bannerOwner.clear(bannerComposeView)
+        bannerOwner.clear(bannerHost)
+        bannerOwner.destroy()
     }
 
     private fun scheduleLayoutSync() {
@@ -544,22 +602,30 @@ internal class FloatingChatTopBarController(
         fastPathValid = false
         host.removeCallbacks(resumeRefreshRunnable)
         detachObservedBarListeners()
-        val hadMutations = active || host.parent != null || savedBackgrounds.isNotEmpty() ||
+        val hadMutations = active || host.parent != null || bannerHost.parent != null ||
+            savedBackgrounds.isNotEmpty() ||
             savedMargins.isNotEmpty() || savedContentTopMargins.isNotEmpty() ||
             savedPaddings.isNotEmpty() || savedWidths.isNotEmpty() ||
             savedLinearGravities.isNotEmpty() || savedRelativeGravities.isNotEmpty() ||
             savedTextGravities.isNotEmpty() || savedClipChildren.isNotEmpty() ||
             savedClipToPadding.isNotEmpty() || savedElevation.isNotEmpty() ||
             savedTranslationZ.isNotEmpty() || savedOutlineProviders.isNotEmpty() ||
-            savedStatusBarLayouts.isNotEmpty() || hiddenDividerRef != null
+            savedStatusBarLayouts.isNotEmpty() || styledBannerCards.isNotEmpty() ||
+            savedCardBgColors.isNotEmpty() || savedCardElevations.isNotEmpty() ||
+            hiddenBannerDividers.isNotEmpty() || hiddenDividerRef != null
         ChatFooterChromeCoordinator.clearTopBar(chatFooter)
         if (!hadMutations) return
 
         active = false
         capsulesState = emptyList()
+        bannerCapsulesState = emptyList()
         if (host.visibility != View.GONE) {
             host.visibility = View.GONE
         }
+        if (bannerHost.visibility != View.GONE) {
+            bannerHost.visibility = View.GONE
+        }
+        restoreBannerDecorations()
         restoreDivider()
 
         savedStatusBarLayouts.forEach { (layout, color) ->
@@ -668,6 +734,42 @@ internal class FloatingChatTopBarController(
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
                 val cfg = configState
                 val capsules = capsulesState
+                val isDark = isDarkState
+                val currentSource = sourceViewState ?: return@CompositionLocalProvider
+                val currentScroll = scrollTrackState
+                val refreshToken = backdropRefreshToken
+                val fallbackBg = remember(isDark, currentSource) {
+                    resolveOpaqueChatBackgroundColor(
+                        currentSource,
+                        isDark = isDark,
+                        defaultColor = if (isDark) Color(0xFF111111) else Color(0xFFEDEDED)
+                    )
+                }
+                MiuixTheme(
+                    colors = if (isDark) darkColorScheme() else lightColorScheme()
+                ) {
+                    FloatingChatTopBarGlassContent(
+                        sourceView = currentSource,
+                        scrollTrackView = currentScroll,
+                        opaqueBackgroundColor = fallbackBg,
+                        refreshToken = refreshToken,
+                        capsules = capsules,
+                        config = cfg,
+                        isDark = isDark
+                    )
+                }
+            }
+        }
+    }
+
+    private fun bindBannerComposeContentIfNeeded() {
+        if (bannerContentBound) return
+        bannerContentBound = true
+        bannerOwner.attach()
+        bannerComposeView.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides bannerOwner) {
+                val cfg = configState
+                val capsules = bannerCapsulesState
                 val isDark = isDarkState
                 val currentSource = sourceViewState ?: return@CompositionLocalProvider
                 val currentScroll = scrollTrackState
@@ -847,6 +949,7 @@ internal class FloatingChatTopBarController(
                 }
                 if (pushedFirstBanner) {
                     restoreContentTopOverlays()
+                    hideBannerGlassOverlay()
                     // Content sits below the visible banner, so list does not need extra top padding.
                     return 0
                 }
@@ -857,6 +960,7 @@ internal class FloatingChatTopBarController(
                 content = refs.chattingContent,
                 scrollList = refs.scrollList,
                 barBottomPx = floatingBarBottomPx,
+                config = config,
                 density = density
             )
             return floatingBarBottomPx + extraPinnedHeight
@@ -877,6 +981,7 @@ internal class FloatingChatTopBarController(
             content = refs.chattingContent,
             scrollList = refs.scrollList,
             barBottomPx = floatingBarBottomPx,
+            config = config,
             density = density
         )
         return floatingBarBottomPx + extraPinnedHeight
@@ -887,17 +992,20 @@ internal class FloatingChatTopBarController(
      * `LiveTalkRoomTipsBar`, `TalkRoomPopupNav`) live directly inside `contentHost` (`FrameLayout`)
      * while top banners (`LinearLayout` at top=0) and top-right unread-jump pills live directly
      * inside `ChattingContent` (`FrameLayout`). Shift those top-anchored overlays below the
-     * floating top bar capsules so they are never covered or refracted inside the top glass pills.
+     * floating top bar capsules so they are never covered or refracted inside the top glass pills,
+     * and style wide pinned/notice banners with matching floating Liquid Glass capsules.
      */
     private fun offsetChattingContentTopOverlays(
         contentHost: ViewGroup?,
         content: ViewGroup?,
         scrollList: View?,
         barBottomPx: Int,
+        config: FloatingChatTopBarConfig,
         density: Float
     ): Int {
         if ((contentHost == null && content == null) || barBottomPx <= 0) {
             restoreContentTopOverlays()
+            hideBannerGlassOverlay()
             return 0
         }
         val gapPx = (6f * density).roundToInt()
@@ -905,6 +1013,7 @@ internal class FloatingChatTopBarController(
         val maxListCoverExtraPx = (140f * density).roundToInt()
         val maxNaturalTopPx = (64f * density).roundToInt()
         val matched = HashSet<View>()
+        val wideBanners = ArrayList<Pair<ViewGroup, ViewGroup>>(2)
 
         fun shiftContainer(container: ViewGroup?, baseOffsetPx: Int): Int {
             if (container == null) return 0
@@ -929,9 +1038,10 @@ internal class FloatingChatTopBarController(
                     lp.topMargin = desiredTop
                     child.layoutParams = lp
                 }
-                if (container.width > 0 && child.width >= (container.width * 0.55f).roundToInt()) {
+                if (child is ViewGroup && container.width > 0 && child.width >= (container.width * 0.55f).roundToInt()) {
                     val coverAddition = (child.height + gapPx).coerceAtMost(maxListCoverExtraPx)
                     extraWideBannerPx = maxOf(extraWideBannerPx, coverAddition)
+                    wideBanners.add(container to child)
                 }
             }
             return extraWideBannerPx
@@ -956,7 +1066,288 @@ internal class FloatingChatTopBarController(
                 iterator.remove()
             }
         }
+        updateTopBannerGlass(wideBanners, config, density)
         return hostWideBannerPx + contentWideBannerPx
+    }
+
+    private fun updateTopBannerGlass(
+        wideBanners: List<Pair<ViewGroup, ViewGroup>>,
+        config: FloatingChatTopBarConfig,
+        density: Float
+    ) {
+        if (wideBanners.isEmpty()) {
+            hideBannerGlassOverlay()
+            return
+        }
+        val targetParent = wideBanners.firstOrNull { (parent, _) ->
+            parent is FrameLayout || parent is RelativeLayout
+        }?.first
+        if (targetParent == null) {
+            hideBannerGlassOverlay()
+            return
+        }
+
+        val matchingBanners = wideBanners.filter { it.first === targetParent }.map { it.second }
+        val cardViews = ArrayList<View>(matchingBanners.size)
+        matchingBanners.forEach { bannerRoot ->
+            collectVisualBannerCards(bannerRoot, targetParent.width, density, cardViews)
+        }
+        if (cardViews.isEmpty()) {
+            hideBannerGlassOverlay()
+            return
+        }
+
+        // Mount bannerHost inside targetParent strictly below the earliest banner child so
+        // glass renders above scrolling chat messages and strictly behind banner text/icons.
+        val minBannerIdx = matchingBanners.mapNotNull { banner ->
+            targetParent.indexOfChild(banner).takeIf { it >= 0 }
+        }.minOrNull() ?: 0
+        ensureBannerHostMounted(targetParent, minBannerIdx)
+        bindBannerComposeContentIfNeeded()
+
+        // Use targetParent's window origin (bannerHost is MATCH_PARENT inside targetParent)
+        // so the very first frame after addView has exact coordinates with zero jump.
+        targetParent.getLocationInWindow(tmpBannerHostLoc)
+        val hostLeft = tmpBannerHostLoc[0]
+        val hostTop = tmpBannerHostLoc[1]
+        val configuredCornerPx = config.cornerRadius * density
+        val nextCapsules = ArrayList<TopBarGlassCapsule>(cardViews.size)
+
+        cardViews.forEach { card ->
+            styledBannerCards[card] = true
+            clearBannerCardSurface(card, density)
+            val rect = localBoundsIn(card, hostLeft, hostTop)
+            if (rect.width > 0 && rect.height > 0) {
+                val cornerPx = (rect.height / 2f).coerceAtMost(configuredCornerPx)
+                nextCapsules.add(
+                    TopBarGlassCapsule(
+                        left = rect.left,
+                        top = rect.top,
+                        right = rect.right,
+                        bottom = rect.bottom,
+                        cornerRadiusPx = cornerPx
+                    )
+                )
+            }
+        }
+
+        if (nextCapsules.isEmpty()) {
+            hideBannerGlassOverlay()
+            return
+        }
+        if (nextCapsules != bannerCapsulesState) {
+            bannerCapsulesState = nextCapsules
+        }
+    }
+
+    private fun ensureBannerHostMounted(parent: ViewGroup, beforeIndex: Int) {
+        val currentIdx = parent.indexOfChild(bannerHost)
+        if (currentIdx < 0) {
+            (bannerHost.parent as? ViewGroup)?.removeView(bannerHost)
+            val insertIdx = beforeIndex.coerceIn(0, parent.childCount)
+            val lp = when (parent) {
+                is RelativeLayout -> RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                else -> FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            parent.addView(bannerHost, insertIdx, lp)
+            bannerContentBound = false
+        } else if (currentIdx > beforeIndex) {
+            parent.removeView(bannerHost)
+            val insertIdx = beforeIndex.coerceIn(0, parent.childCount)
+            parent.addView(bannerHost, insertIdx)
+        }
+        if (bannerHost.visibility != View.VISIBLE) {
+            bannerHost.visibility = View.VISIBLE
+            backdropRefreshToken++
+        }
+    }
+
+    private fun hideBannerGlassOverlay() {
+        if (bannerCapsulesState.isNotEmpty()) {
+            bannerCapsulesState = emptyList()
+        }
+        if (bannerHost.visibility != View.GONE) {
+            bannerHost.visibility = View.GONE
+        }
+    }
+
+    private fun collectVisualBannerCards(
+        bannerRoot: ViewGroup,
+        containerWidth: Int,
+        density: Float,
+        out: MutableList<View>
+    ) {
+        val minW = (containerWidth * 0.50f).roundToInt().coerceAtLeast(1)
+        val minH = (26f * density).roundToInt()
+        val foundBefore = out.size
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 4) return
+            if (!isVisibleOnScreen(v) || v.width < minW || v.height < minH) return
+            if ((v.tag as? String)?.startsWith("Hchat_") == true) return
+            val hasVisibleSurface = styledBannerCards.containsKey(v) ||
+                isCardView(v) ||
+                hasOpaqueOrRoundedBackground(v)
+            if (hasVisibleSurface) {
+                out.add(v)
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        walk(bannerRoot, 0)
+        if (out.size == foundBefore && isVisibleOnScreen(bannerRoot) &&
+            bannerRoot.width >= minW && bannerRoot.height >= minH &&
+            hasAnyVisibleBannerText(bannerRoot)
+        ) {
+            out.add(bannerRoot)
+        }
+    }
+
+    private fun clearBannerCardSurface(card: View, density: Float) {
+        if (isCardView(card)) {
+            clearCardViewBackgroundAndElevation(card)
+        } else {
+            makeBackgroundTransparent(card)
+        }
+        if (!savedElevation.containsKey(card)) {
+            savedElevation[card] = card.elevation
+        }
+        if (card.elevation != 0f) {
+            card.elevation = 0f
+        }
+        if (!savedTranslationZ.containsKey(card)) {
+            savedTranslationZ[card] = card.translationZ
+        }
+        if (card.translationZ != 0f) {
+            card.translationZ = 0f
+        }
+        if (!savedOutlineProviders.containsKey(card)) {
+            savedOutlineProviders[card] = card.outlineProvider
+        }
+        if (card.outlineProvider != null) {
+            card.outlineProvider = null
+        }
+        if (card is ViewGroup) {
+            setClipDisabled(card)
+            val minInnerW = (card.width * 0.70f).roundToInt()
+            val minInnerH = (card.height * 0.65f).roundToInt()
+            val maxDividerH = (2.5f * density).roundToInt().coerceAtLeast(2)
+            fun cleanInner(group: ViewGroup, depth: Int) {
+                if (depth > 3) return
+                for (i in 0 until group.childCount) {
+                    val child = group.getChildAt(i)
+                    if (child.visibility != View.VISIBLE) continue
+                    if (child !is ViewGroup && child !is TextView && child !is ImageView &&
+                        child.height in 1..maxDividerH && child.width >= minInnerW
+                    ) {
+                        if (!hiddenBannerDividers.containsKey(child)) {
+                            hiddenBannerDividers[child] = child.visibility
+                        }
+                        child.visibility = View.INVISIBLE
+                        continue
+                    }
+                    if (child is ImageView && child.width >= (card.width * 0.80f).roundToInt() &&
+                        child.height >= minInnerH
+                    ) {
+                        if (!hiddenBannerDividers.containsKey(child)) {
+                            hiddenBannerDividers[child] = child.visibility
+                        }
+                        child.visibility = View.INVISIBLE
+                        continue
+                    }
+                    if (child is ViewGroup) {
+                        if (child.width >= minInnerW && child.height >= minInnerH) {
+                            if (isCardView(child)) {
+                                clearCardViewBackgroundAndElevation(child)
+                            } else if (hasOpaqueOrRoundedBackground(child)) {
+                                makeBackgroundTransparent(child)
+                            }
+                            if (!savedElevation.containsKey(child)) {
+                                savedElevation[child] = child.elevation
+                            }
+                            if (child.elevation != 0f) {
+                                child.elevation = 0f
+                            }
+                        }
+                        cleanInner(child, depth + 1)
+                    }
+                }
+            }
+            cleanInner(card, 0)
+        }
+    }
+
+    private fun clearCardViewBackgroundAndElevation(view: View) {
+        if (!savedCardBgColors.containsKey(view)) {
+            val origBg = KavaReflector.invokeMethod(view, "getCardBackgroundColor")
+            savedCardBgColors[view] = origBg
+        }
+        KavaReflector.invokeMethod(view, "setCardBackgroundColor", AndroidColor.TRANSPARENT)
+        if (!savedCardElevations.containsKey(view)) {
+            val origElev = (KavaReflector.invokeMethod(view, "getCardElevation") as? Float) ?: 0f
+            savedCardElevations[view] = origElev
+        }
+        KavaReflector.invokeMethod(view, "setCardElevation", 0f)
+        makeBackgroundTransparent(view)
+    }
+
+    private fun restoreBannerDecorations() {
+        styledBannerCards.clear()
+        savedCardBgColors.forEach { (view, origColor) ->
+            if (origColor != null) {
+                if (origColor is android.content.res.ColorStateList) {
+                    KavaReflector.invokeMethod(view, "setCardBackgroundColor", origColor)
+                } else if (origColor is Int) {
+                    KavaReflector.invokeMethod(view, "setCardBackgroundColor", origColor)
+                }
+            }
+        }
+        savedCardBgColors.clear()
+        savedCardElevations.forEach { (view, origElev) ->
+            KavaReflector.invokeMethod(view, "setCardElevation", origElev)
+        }
+        savedCardElevations.clear()
+        hiddenBannerDividers.forEach { (view, vis) ->
+            view.visibility = vis
+        }
+        hiddenBannerDividers.clear()
+    }
+
+    private fun isCardView(view: View): Boolean {
+        var cur: Class<*>? = view.javaClass
+        while (cur != null && cur != ViewGroup::class.java && cur != Any::class.java) {
+            if (cur.simpleName.contains("CardView")) return true
+            cur = cur.superclass
+        }
+        return false
+    }
+
+    private fun hasOpaqueOrRoundedBackground(view: View): Boolean {
+        val bg = view.background ?: return false
+        if (bg is ColorDrawable && AndroidColor.alpha(bg.color) == 0) return false
+        return true
+    }
+
+    private fun hasAnyVisibleBannerText(view: View): Boolean {
+        if (!isVisibleOnScreen(view)) return false
+        if (view is TextView && !view.text.isNullOrBlank()) return true
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (hasAnyVisibleBannerText(view.getChildAt(i))) return true
+            }
+        }
+        return false
     }
 
     private fun restoreContentTopOverlays() {
@@ -1025,6 +1416,8 @@ internal class FloatingChatTopBarController(
                     )
                 ) {
                     sig = sig * 31 + System.identityHashCode(child)
+                    sig = sig * 31 + child.left
+                    sig = sig * 31 + child.top
                     sig = sig * 31 + child.height
                     sig = sig * 31 + child.width
                 }
@@ -1912,7 +2305,8 @@ internal class FloatingChatTopBarController(
 
     companion object {
         const val TOPBAR_GLASS_HOST_TAG = "Hchat_FloatingChatTopBarGlassHost"
-        private const val CONTENT_SIG_CHECK_INTERVAL_MS = 400L
+        const val TOPBAR_BANNER_GLASS_HOST_TAG = "Hchat_FloatingChatTopBarBannerGlassHost"
+        private const val CONTENT_SIG_CHECK_INTERVAL_MS = 80L
     }
 }
 

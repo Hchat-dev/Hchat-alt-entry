@@ -30,6 +30,7 @@ import h.Hchat.hooks.core.ConversationMenuExtensionTarget
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.items.quickcontactedit.ConversationMenuLocator
+import h.Hchat.hooks.items.secretfriend.SecretFriendState
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
@@ -1519,6 +1520,7 @@ object ConversationGroupRuntime {
                     }.toMap()
                     val username = value(row, "username")
                     if (username.isBlank()) continue
+                    if (SecretFriendState.isHiddenNow(username)) continue
                     val unreadCount = intValue(row, "unReadCount").coerceAtLeast(0)
                     val unreadMuteCount = intValue(row, "unReadMuteCount").coerceAtLeast(0)
                     val totalUnreadCount = maxOf(unreadCount, unreadMuteCount)

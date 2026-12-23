@@ -38,6 +38,7 @@ import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
 import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.keepalive.WeChatKeepAliveFeature
 import h.Hchat.hooks.items.keywordnotify.KeywordNotificationFeature
@@ -156,6 +157,7 @@ object FeatureRegistry {
             .register(LegacyChatInputFeature())
             .register(LegacyServiceNotifyFeature())
             .register(HomeSidebarFeature())
+            .register(SecretFriendFeature())
             .register(LinkParseFeature())
             .register(MessageBubbleFeature())
             .register(MessageTextColorFeature())

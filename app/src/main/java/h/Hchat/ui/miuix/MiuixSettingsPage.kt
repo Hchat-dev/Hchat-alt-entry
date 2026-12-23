@@ -304,6 +304,7 @@ import h.Hchat.hooks.items.inputhint.InputHintStats
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
 import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
 import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputSettings
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
@@ -3219,6 +3220,10 @@ internal fun practicalFeatureGroups(
             )
         ),
         FeatureGroupEntry(
+            title = "密友",
+            providers = practicalProviders.filterByIds(SecretFriendFeature.ID)
+        ),
+        FeatureGroupEntry(
             title = "界面",
             providers = practicalProviders.filterByIds(
                 SettingsFeature.ID,
@@ -3870,6 +3875,9 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         HomeSidebarFeature.ID -> listOf(
             "主页侧滑栏", "侧滑栏", "侧边栏", "主页抽屉", "天气卡片", "一言", "钱包卡片", "卡片布局"
+        )
+        SecretFriendFeature.ID -> listOf(
+            "密友", "密友功能", "隐身", "隐藏联系人", "隐藏会话", "隐藏聊天", "secret friend"
         )
         LinkParseFeature.ID -> listOf(
             "链接解析", "抖音", "小红书", "公开作品链接", "允许他人链接解析的聊天", "群聊仅@我触发"
@@ -4750,6 +4758,7 @@ internal fun FeatureSettingsPage(
         LegacyChatInputFeature.ID -> LegacyChatInputMiuixPage(context, provider, onBack)
         LegacyServiceNotifyFeature.ID -> LegacyServiceNotifyMiuixPage(context, provider, onBack)
         HomeSidebarFeature.ID -> HomeSidebarMiuixPage(context, provider, onBack)
+        SecretFriendFeature.ID -> SecretFriendMiuixPage(context, provider, onBack)
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
         CustomBottomBarFeature.ID -> CustomBottomBarMiuixPage(context, provider, onBack)

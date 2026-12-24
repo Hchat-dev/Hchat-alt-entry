@@ -914,69 +914,70 @@ fun ScrollableFloatingLiquidBar(
                     }
                 }
 
-                if (effectiveBlurEnabled) {
-                    Box(
-                        Modifier
-                            .graphicsLayer {
-                                val progressOffset = dampedDragAnimation.value * tabWidthPx
-                                translationX = if (isLtr) progressOffset else -progressOffset
-                            }
-                            .then(interactiveHighlight?.gestureModifier ?: Modifier)
-                            .then(dampedDragAnimation.modifier)
-                            .then(pillConsumeModifier)
-                            .drawBackdrop(
-                                backdrop = combinedBackdrop,
-                                shape = { pillShape },
-                                effects = {
-                                    val progress = dampedDragAnimation.pressProgress
-                                    lens(
-                                        refractionHeight = 10.dp.toPx() * progress,
-                                        refractionAmount = 14.dp.toPx() * progress,
-                                        depthEffect = true,
-                                        chromaticAberration = 0.5f,
-                                    )
-                                },
-                                highlight = { pillHighlight.copy(alpha = dampedDragAnimation.pressProgress) },
-                                layerBlock = {
-                                    scaleX = dampedDragAnimation.scaleX
-                                    scaleY = dampedDragAnimation.scaleY
-                                    val velocity = dampedDragAnimation.velocity / 10f
-                                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                                },
-                                onDrawSurface = {
-                                    val progress = dampedDragAnimation.pressProgress
-                                    drawRect(
-                                        color = if (!isInDark) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
-                                        alpha = 1f - progress,
-                                    )
-                                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                                },
-                            )
-                            .innerShadow(shape = pillShape) {
-                                InnerShadow(
-                                    radius = 8.dp * dampedDragAnimation.pressProgress,
-                                    color = Color.Black.copy(alpha = 0.15f),
-                                    alpha = dampedDragAnimation.pressProgress,
+                Box(
+                    Modifier
+                        .graphicsLayer {
+                            val progressOffset = dampedDragAnimation.value * tabWidthPx
+                            translationX = if (isLtr) progressOffset else -progressOffset
+                        }
+                        .then(pillConsumeModifier)
+                        .height(indicatorHeight)
+                        .width(itemWidth)
+                ) {
+                    if (effectiveBlurEnabled) {
+                        Box(
+                            Modifier
+                                .then(interactiveHighlight?.gestureModifier ?: Modifier)
+                                .then(dampedDragAnimation.modifier)
+                                .drawBackdrop(
+                                    backdrop = combinedBackdrop,
+                                    shape = { pillShape },
+                                    effects = {
+                                        val progress = dampedDragAnimation.pressProgress
+                                        lens(
+                                            refractionHeight = 10.dp.toPx() * progress,
+                                            refractionAmount = 14.dp.toPx() * progress,
+                                            depthEffect = true,
+                                            chromaticAberration = 0.5f,
+                                        )
+                                    },
+                                    highlight = { pillHighlight.copy(alpha = dampedDragAnimation.pressProgress) },
+                                    layerBlock = {
+                                        scaleX = dampedDragAnimation.scaleX
+                                        scaleY = dampedDragAnimation.scaleY
+                                        val velocity = dampedDragAnimation.velocity / 10f
+                                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                                    },
+                                    onDrawSurface = {
+                                        val progress = dampedDragAnimation.pressProgress
+                                        drawRect(
+                                            color = if (!isInDark) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
+                                            alpha = 1f - progress,
+                                        )
+                                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                                    },
                                 )
-                            }
-                            .height(indicatorHeight)
-                            .width(itemWidth)
-                    )
-                } else {
-                    Box(
-                        Modifier
-                            .graphicsLayer {
-                                val progressOffset = dampedDragAnimation.value * tabWidthPx
-                                translationX = if (isLtr) progressOffset else -progressOffset
-                            }
-                            .then(dampedDragAnimation.modifier)
-                            .then(pillConsumeModifier)
-                            .clip(pillShape)
-                            .background(accentColor.copy(alpha = 0.15f), pillShape)
-                            .height(indicatorHeight)
-                            .width(itemWidth)
-                    )
+                                .innerShadow(shape = pillShape) {
+                                    InnerShadow(
+                                        radius = 8.dp * dampedDragAnimation.pressProgress,
+                                        color = Color.Black.copy(alpha = 0.15f),
+                                        alpha = dampedDragAnimation.pressProgress,
+                                    )
+                                }
+                                .height(indicatorHeight)
+                                .width(itemWidth)
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .then(dampedDragAnimation.modifier)
+                                .clip(pillShape)
+                                .background(accentColor.copy(alpha = 0.15f), pillShape)
+                                .height(indicatorHeight)
+                                .width(itemWidth)
+                        )
+                    }
                 }
 
                 if (overlayContent != null) {

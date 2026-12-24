@@ -7,7 +7,7 @@ permissions:
   contents: write
 
 env:
-  HCAT_SINGLE_VERSION_NAME_BASE: "6.79"
+  HCAT_SINGLE_VERSION_NAME_BASE: "6.84"
   HCAT_SINGLE_VERSION_CODE_BASE: "490"
   HCAT_SINGLE_RUN_NUMBER_BASE: "294"
 
@@ -142,22 +142,31 @@ jobs:
 
       - name: 还原签名证书
         env:
-          HCAT_KEYSTORE_BASE64: ${{ secrets.HCAT_KEYSTORE_BASE64 }}
+          HCAT_RELEASE_KEYSTORE_BASE64: ${{ secrets.HCAT_RELEASE_KEYSTORE_BASE64 }}
+          HCAT_RELEASE_STORE_PASSWORD: ${{ secrets.HCAT_RELEASE_STORE_PASSWORD }}
+          HCAT_RELEASE_KEY_ALIAS: ${{ secrets.HCAT_RELEASE_KEY_ALIAS }}
+          HCAT_RELEASE_KEY_PASSWORD: ${{ secrets.HCAT_RELEASE_KEY_PASSWORD }}
         run: |
           set -e
-          if [ -z "$HCAT_KEYSTORE_BASE64" ]; then
-            echo "Missing secret: HCAT_KEYSTORE_BASE64"
+          if [ -z "$HCAT_RELEASE_KEYSTORE_BASE64" ] \
+            || [ -z "$HCAT_RELEASE_STORE_PASSWORD" ] \
+            || [ -z "$HCAT_RELEASE_KEY_ALIAS" ] \
+            || [ -z "$HCAT_RELEASE_KEY_PASSWORD" ]; then
+            echo "Missing release signing secrets: HCAT_RELEASE_KEYSTORE_BASE64 / HCAT_RELEASE_STORE_PASSWORD / HCAT_RELEASE_KEY_ALIAS / HCAT_RELEASE_KEY_PASSWORD"
             exit 1
           fi
           mkdir -p app/keystore
-          echo "$HCAT_KEYSTORE_BASE64" | base64 -d > app/keystore/。。.jks
+          echo "$HCAT_RELEASE_KEYSTORE_BASE64" | base64 -d > app/keystore/Hchat-release.p12
+          {
+            printf 'storeFile=Hchat-release.p12\n'
+            printf 'storePassword=%s\n' "$HCAT_RELEASE_STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$HCAT_RELEASE_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$HCAT_RELEASE_KEY_PASSWORD"
+          } > app/keystore/release-signing.properties
 
       - name: 构建当前频道 APK
         env:
           HCAT_APK_NAME: ${{ env.HCAT_APK_NAME }}
-          HCAT_STORE_PASSWORD: ${{ secrets.HCAT_STORE_PASSWORD }}
-          HCAT_KEY_ALIAS: ${{ secrets.HCAT_KEY_ALIAS }}
-          HCAT_KEY_PASSWORD: ${{ secrets.HCAT_KEY_PASSWORD }}
         run: sh ./gradlew :app:assembleRelease --build-cache --parallel --no-watch-fs -x lintVitalAnalyzeRelease
 
       - name: 上传 APK 产物

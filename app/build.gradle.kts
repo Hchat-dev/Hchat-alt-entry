@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -31,6 +32,18 @@ fun nextHchatVersionName(current: String): String {
     return current
 }
 
+// HCAT_FAST_RELEASE=true 或 HCAT_BUGTEST=true：真机 Bug 测试包，使用测试签名且不递增版本。
+val bugTestBuild = System.getenv("HCAT_FAST_RELEASE") == "true" ||
+    System.getenv("HCAT_BUGTEST") == "true"
+
+fun readReleaseSigning(rootDir: File): Properties? {
+    val explicit = System.getenv("HCAT_RELEASE_SIGNING_FILE")?.trim().orEmpty()
+    val file = if (explicit.isNotEmpty()) File(explicit) else File(rootDir, "app/keystore/release-signing.properties")
+    if (!file.isFile) return null
+    // 使用 UTF-8 Reader，避免中文别名按 Properties 默认 ISO-8859-1 读成乱码。
+    return Properties().apply { file.reader(Charsets.UTF_8).use { load(it) } }
+}
+
 android {
     namespace = "h.Hchat"
     compileSdk = 37
@@ -52,24 +65,44 @@ android {
     }
 
     signingConfigs {
-        create("。。") {
+        create("testRelease") {
             storeFile = file("keystore/。。.jks")
             storePassword = providers.environmentVariable("HCAT_STORE_PASSWORD").orNull
-                ?: error("缺少 HCAT_STORE_PASSWORD")
             keyAlias = providers.environmentVariable("HCAT_KEY_ALIAS").orNull
-                ?: error("缺少 HCAT_KEY_ALIAS")
             keyPassword = providers.environmentVariable("HCAT_KEY_PASSWORD").orNull
-                ?: error("缺少 HCAT_KEY_PASSWORD")
+        }
+        create("releaseKey") {
+            val releaseProperties = readReleaseSigning(rootProject.projectDir)
+            val storeName = releaseProperties?.getProperty("storeFile")?.trim().orEmpty()
+                .ifBlank { "Hchat-release.p12" }
+            val store = File(storeName).let { candidate ->
+                if (candidate.isAbsolute) candidate else file("keystore/$storeName")
+            }
+            storeFile = store
+            storePassword = releaseProperties?.getProperty("storePassword")
+                ?: providers.environmentVariable("HCAT_RELEASE_STORE_PASSWORD").orNull
+            keyAlias = releaseProperties?.getProperty("keyAlias")
+                ?: providers.environmentVariable("HCAT_RELEASE_KEY_ALIAS").orNull
+            keyPassword = releaseProperties?.getProperty("keyPassword")
+                ?: providers.environmentVariable("HCAT_RELEASE_KEY_PASSWORD").orNull
         }
     }
 
-    // 日常真机测试可用 HCAT_FAST_RELEASE=true 跳过 R8/资源压缩和 lint，
-    // 保留 release 签名和 versionCode；正式发布仍默认启用完整优化。
-    val fastRelease = providers.environmentVariable("HCAT_FAST_RELEASE").orNull == "true"
+    // 日常真机测试用 HCAT_FAST_RELEASE=true：跳过 R8/资源压缩和 lint，
+    // 使用测试签名且不递增版本号；正式发布使用 releaseKey 并递增版本。
+    val fastRelease = bugTestBuild
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("。。")
+            signingConfig = if (bugTestBuild) {
+                signingConfigs.getByName("testRelease")
+            } else {
+                val releaseFile = signingConfigs.getByName("releaseKey").storeFile
+                if (releaseFile == null || !releaseFile.isFile) {
+                    error("正式发版缺少 release 签名密钥: app/keystore/release-signing.properties")
+                }
+                signingConfigs.getByName("releaseKey")
+            }
             isMinifyEnabled = !fastRelease
             isShrinkResources = !fastRelease
             proguardFiles(
@@ -188,7 +221,10 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
 // 显式设置 HCAT_VERSION_NAME/CODE 的临时构建不修改版本文件。
 val bumpLocalHchatVersion = tasks.register("bumpLocalHchatVersion") {
     doLast {
-        if (System.getenv("HCAT_VERSION_NAME") != null || System.getenv("HCAT_VERSION_CODE") != null) {
+        if (bugTestBuild ||
+            System.getenv("HCAT_VERSION_NAME") != null ||
+            System.getenv("HCAT_VERSION_CODE") != null
+        ) {
             return@doLast
         }
         val file = rootProject.file("version.properties")

@@ -39,6 +39,12 @@ internal fun ConversationTabsMiuixPage(context: Context, onBack: () -> Unit) {
     var draft by remember { mutableStateOf(ConversationTab("", "", ConversationTabKind.CUSTOM)) }
     var position by remember { mutableStateOf(0) }
     var alive by remember { mutableStateOf(true) }
+    var blurRadiusDraft by remember(config.blurRadius) { mutableStateOf(config.blurRadius) }
+    var cornerRadiusDraft by remember(config.cornerRadius) { mutableStateOf(config.cornerRadius) }
+    var vibrationStrengthDraft by remember(config.vibrationStrength) { mutableStateOf(config.vibrationStrength) }
+    var sideMarginDraft by remember(config.sideMargin) { mutableStateOf(config.sideMargin) }
+    var verticalPaddingDraft by remember(config.verticalPadding) { mutableStateOf(config.verticalPadding) }
+    var bottomSpacingDraft by remember(config.bottomSpacing) { mutableStateOf(config.bottomSpacing) }
     val latestConfig by rememberUpdatedState(config)
     val imported = remember { mutableSetOf<String>() }
     val listState = rememberLazyListState()
@@ -184,9 +190,139 @@ internal fun ConversationTabsMiuixPage(context: Context, onBack: () -> Unit) {
                             bottom = padding.calculateBottomPadding() + 84.dp)) {
                         item {
                             SettingsCard {
-                                SwitchRow(checked = config.enabled, title = "启用标签分组",
-                                    summary = "在微信会话首页上方显示可横向滚动的标签栏",
-                                    onCheckedChange = { save(config.copy(enabled = it)) })
+                                SwitchRow(
+                                    checked = config.enabled,
+                                    title = "启用标签分组",
+                                    summary = "在微信会话首页上方显示悬浮液态玻璃标签栏",
+                                    onCheckedChange = { save(config.copy(enabled = it)) }
+                                )
+                                if (config.enabled) {
+                                    InsetDivider()
+                                    SwitchRow(
+                                        checked = config.glassEnabled,
+                                        title = "液态玻璃",
+                                        summary = "启用玻璃模糊与弹性滑块效果",
+                                        onCheckedChange = { save(config.copy(glassEnabled = it)) }
+                                    )
+                                    if (config.glassEnabled) {
+                                        InsetDivider()
+                                        GlassSliderRow(
+                                            label = "模糊半径 ${blurRadiusDraft}dp",
+                                            value = blurRadiusDraft,
+                                            valueRange = ConversationTabsConfig.MIN_BLUR_RADIUS..ConversationTabsConfig.MAX_BLUR_RADIUS,
+                                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                            onValueChange = {
+                                                blurRadiusDraft = ConversationTabsConfig.normalizeBlurRadius(it)
+                                            },
+                                            onValueChangeFinished = {
+                                                save(config.copy(blurRadius = blurRadiusDraft))
+                                            }
+                                        )
+                                    }
+                                    InsetDivider()
+                                    SwitchRow(
+                                        checked = config.hideLabels,
+                                        title = "隐藏标签文字",
+                                        summary = "只显示各分组标签的图标",
+                                        onCheckedChange = { save(config.copy(hideLabels = it)) }
+                                    )
+                                    InsetDivider()
+                                    SwitchRow(
+                                        checked = config.showBadges,
+                                        title = "显示角标",
+                                        summary = "显示各分组标签的未读消息数字角标",
+                                        onCheckedChange = { save(config.copy(showBadges = it)) }
+                                    )
+                                    InsetDivider()
+                                    SwitchRow(
+                                        checked = config.vibrationEnabled,
+                                        title = "振动反馈",
+                                        summary = "点击或滑动切换分组标签时振动",
+                                        onCheckedChange = { save(config.copy(vibrationEnabled = it)) }
+                                    )
+                                    if (config.vibrationEnabled) {
+                                        InsetDivider()
+                                        GlassSliderRow(
+                                            label = "振动强度 ${vibrationStrengthDraft}%",
+                                            value = vibrationStrengthDraft,
+                                            valueRange = ConversationTabsConfig.MIN_VIBRATION_STRENGTH..ConversationTabsConfig.MAX_VIBRATION_STRENGTH,
+                                            keyPoints = listOf(1f, 25f, 50f, 75f, 100f),
+                                            onValueChange = {
+                                                vibrationStrengthDraft = ConversationTabsConfig.normalizeVibrationStrength(it)
+                                            },
+                                            onValueChangeFinished = {
+                                                save(config.copy(vibrationStrength = vibrationStrengthDraft))
+                                            }
+                                        )
+                                    }
+                                    InsetDivider()
+                                    GlassSliderRow(
+                                        label = "圆角大小 ${cornerRadiusDraft}dp",
+                                        value = cornerRadiusDraft,
+                                        valueRange = ConversationTabsConfig.MIN_CORNER_RADIUS..ConversationTabsConfig.MAX_CORNER_RADIUS,
+                                        keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                        onValueChange = {
+                                            cornerRadiusDraft = ConversationTabsConfig.normalizeCornerRadius(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(cornerRadius = cornerRadiusDraft))
+                                        }
+                                    )
+                                    InsetDivider()
+                                    GlassSliderRow(
+                                        label = "左右间距 ${sideMarginDraft}dp",
+                                        value = sideMarginDraft,
+                                        valueRange = ConversationTabsConfig.MIN_SIDE_MARGIN..ConversationTabsConfig.MAX_SIDE_MARGIN,
+                                        keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                                        onValueChange = {
+                                            sideMarginDraft = ConversationTabsConfig.normalizeSideMargin(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(sideMargin = sideMarginDraft))
+                                        }
+                                    )
+                                    InsetDivider()
+                                    GlassSliderRow(
+                                        label = "上下内边距 ${verticalPaddingDraft}dp",
+                                        value = verticalPaddingDraft,
+                                        valueRange = ConversationTabsConfig.MIN_VERTICAL_PADDING..ConversationTabsConfig.MAX_VERTICAL_PADDING,
+                                        keyPoints = listOf(0f, 4f, 8f, 12f, 16f),
+                                        onValueChange = {
+                                            verticalPaddingDraft = ConversationTabsConfig.normalizeVerticalPadding(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(verticalPadding = verticalPaddingDraft))
+                                        }
+                                    )
+                                    InsetDivider()
+                                    GlassSliderRow(
+                                        label = "下方间距 ${bottomSpacingDraft}dp",
+                                        value = bottomSpacingDraft,
+                                        valueRange = ConversationTabsConfig.MIN_BOTTOM_SPACING..ConversationTabsConfig.MAX_BOTTOM_SPACING,
+                                        keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                                        onValueChange = {
+                                            bottomSpacingDraft = ConversationTabsConfig.normalizeBottomSpacing(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(bottomSpacing = bottomSpacingDraft))
+                                        }
+                                    )
+                                    InsetDivider()
+                                    ActionRow(
+                                        title = "恢复默认样式",
+                                        summary = "还原液态玻璃、模糊、圆角、角标、振动与间距默认值"
+                                    ) {
+                                        val reset = config.resetVisualStyle()
+                                        if (save(reset)) {
+                                            blurRadiusDraft = reset.blurRadius
+                                            cornerRadiusDraft = reset.cornerRadius
+                                            vibrationStrengthDraft = reset.vibrationStrength
+                                            sideMarginDraft = reset.sideMargin
+                                            verticalPaddingDraft = reset.verticalPadding
+                                            bottomSpacingDraft = reset.bottomSpacing
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (config.enabled) {

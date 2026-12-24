@@ -302,6 +302,8 @@ import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.liquidglassmenu.LiquidGlassMenuFeature
+import h.Hchat.hooks.items.homelistcard.HomeListCardFeature
+import h.Hchat.hooks.items.hometopmenu.HomeTopMenuFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
@@ -3221,6 +3223,8 @@ internal fun practicalFeatureGroups(
                 InputHintFeature.ID,
                 QuickToolbarFeature.ID,
                 FloatingChatFooterFeature.ID,
+                HomeTopMenuFeature.ID,
+                HomeListCardFeature.ID,
                 FloatingChatTopBarFeature.ID,
                 LiquidGlassMenuFeature.ID,
                 HideChatAvatarFeature.ID,
@@ -4012,7 +4016,14 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         FloatingChatFooterFeature.ID -> listOf(
             "悬浮聊天底栏", "聊天底栏", "输入框", "液态玻璃", "悬浮", "圆角", "模糊半径",
             "折射强度", "边缘色散", "悬浮间距", "语音按钮", "表情按钮", "加号按钮",
-            "加号面板", "表情面板", "表情加号分离", "独立胶囊"
+            "加号面板", "表情面板", "表情加号分离", "独立胶囊",
+            "长按菜单"
+        )
+        HomeTopMenuFeature.ID -> listOf(
+            "主界面右上角菜单", "右上角菜单", "加号菜单", "发起群聊", "毛玻璃", "液态玻璃", "圆角", "模糊", "字体颜色", "背景透明度"
+        )
+        HomeListCardFeature.ID -> listOf(
+            "主界面列表栏", "列表栏", "会话列表", "通讯录", "发现", "我", "毛玻璃", "液态玻璃", "圆角", "模糊", "左右边距", "上下间距"
         )
         FloatingChatTopBarFeature.ID -> listOf(
             "悬浮聊天顶栏", "聊天顶栏", "顶栏", "标题栏", "Telegram", "TG", "液态玻璃",
@@ -4801,6 +4812,8 @@ internal fun FeatureSettingsPage(
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
         QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
         FloatingChatFooterFeature.ID -> FloatingChatFooterMiuixPage(context, provider, onBack)
+        HomeTopMenuFeature.ID -> HomeTopMenuMiuixPage(context, provider, onBack)
+        HomeListCardFeature.ID -> HomeListCardMiuixPage(context, provider, onBack)
         FloatingChatTopBarFeature.ID -> FloatingChatTopBarMiuixPage(context, provider, onBack)
         LiquidGlassMenuFeature.ID -> LiquidGlassMenuMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)

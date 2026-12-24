@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +43,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -83,22 +86,23 @@ import kotlin.math.sqrt
 
 val LocalFloatingBottomBarTabScale = staticCompositionLocalOf { { 1f } }
 private val LocalFloatingBottomBarItemClickable = staticCompositionLocalOf { true }
+private val LocalFloatingBottomBarItemShape = staticCompositionLocalOf<Shape> { CircleShape }
 
 private val iosIndicatorSpecular: Highlight = Highlight(
-    width = 0.75.dp,
+    width = 1.dp,
     alpha = 1f,
     style = BloomStroke(
-        color = Color.White.copy(alpha = 0.05f),
-        innerBlurRadius = 1.2.dp,
+        color = Color.White.copy(alpha = 0.12f),
+        innerBlurRadius = 2.0.dp,
         primaryLight = LightSource(
             position = LightPosition(0.5f, -0.3f, -0.05f),
             color = Color.White,
-            intensity = 0.55f,
+            intensity = 1f,
         ),
         secondaryLight = LightSource(
             position = LightPosition(0.5f, 0.8f, -0.5f),
             color = Color.White,
-            intensity = 0.22f,
+            intensity = 0.4f,
         ),
         dualPeak = true,
     ),
@@ -154,9 +158,10 @@ fun RowScope.FloatingBottomBarItem(
 ) {
     val scale = LocalFloatingBottomBarTabScale.current
     val clickable = LocalFloatingBottomBarItemClickable.current
+    val itemShape = LocalFloatingBottomBarItemShape.current
     Column(
         modifier
-            .clip(CircleShape)
+            .clip(itemShape)
             .then(
                 if (clickable) {
                     Modifier.clickable(
@@ -243,12 +248,32 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     blurRadius: Dp = 4.dp,
     floating: Boolean = true,
+    barHeight: Dp = 64.dp,
+    verticalPadding: Dp = 4.dp,
+    cornerRadius: Dp? = null,
     overlayContent: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
     val effectiveBlurEnabled = isBlurEnabled && Build.VERSION.SDK_INT >= 33
+    val effectiveBarHeight = barHeight.coerceAtLeast(32.dp)
+    val effectiveVerticalPadding = verticalPadding.coerceIn(0.dp, (effectiveBarHeight - 24.dp) / 2f)
+    val indicatorHeight = (effectiveBarHeight - effectiveVerticalPadding * 2).coerceAtLeast(24.dp)
     val isInDark = isSystemInDarkTheme()
-    val pillShape = remember { CircleShape }
+    val barShape: Shape = remember(cornerRadius) {
+        if (cornerRadius == null) CircleShape else RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
+    }
+    val indicatorShape: Shape = remember(cornerRadius, effectiveVerticalPadding) {
+        if (cornerRadius == null) {
+            CircleShape
+        } else {
+            val innerRadius = if (cornerRadius <= 4.dp) {
+                cornerRadius
+            } else {
+                (cornerRadius - effectiveVerticalPadding * 0.5f).coerceAtLeast(0.dp)
+            }
+            RoundedCornerShape(innerRadius)
+        }
+    }
     val accentColor = MiuixTheme.colorScheme.primary
     val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
     val containerColor = if (effectiveBlurEnabled) surfaceContainer.copy(0.4f) else surfaceContainer
@@ -373,6 +398,8 @@ fun FloatingBottomBar(
 
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
+    CompositionLocalProvider(LocalFloatingBottomBarItemShape provides indicatorShape) {
+    key(barShape, indicatorShape) {
     Box(
         modifier = if (floating) modifier.width(IntrinsicSize.Min) else modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterStart
@@ -386,7 +413,7 @@ fun FloatingBottomBar(
                 }
                 .graphicsLayer { translationX = panelOffset }
                 .dropShadow(
-                    shape = pillShape,
+                    shape = barShape,
                     shadow = Shadow(
                         radius = 10.dp,
                         color = Color.Black,
@@ -397,7 +424,7 @@ fun FloatingBottomBar(
                     if (effectiveBlurEnabled) {
                         Modifier.drawBackdrop(
                             backdrop = backdrop,
-                            shape = { pillShape },
+                            shape = { barShape },
                             effects = {
                                 vibrancy()
                                 blur(blurRadius.toPx(), blurRadius.toPx())
@@ -416,12 +443,12 @@ fun FloatingBottomBar(
                             onDrawSurface = { drawRect(containerColor) },
                         )
                     } else {
-                        Modifier.background(containerColor, pillShape)
+                        Modifier.background(containerColor, barShape)
                     }
                 )
                 .then(interactiveHighlight?.modifier ?: Modifier)
-                .height(64.dp)
-                .padding(4.dp),
+                .height(effectiveBarHeight)
+                .padding(horizontal = 4.dp, vertical = effectiveVerticalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             content(selectDirectly)
@@ -442,7 +469,7 @@ fun FloatingBottomBar(
                         .graphicsLayer { translationX = panelOffset }
                         .drawBackdrop(
                             backdrop = backdrop,
-                            shape = { pillShape },
+                            shape = { barShape },
                             effects = {
                                 vibrancy()
                                 blur(blurRadius.toPx(), blurRadius.toPx())
@@ -454,7 +481,7 @@ fun FloatingBottomBar(
                             onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(interactiveHighlight?.modifier ?: Modifier)
-                        .height(56.dp)
+                        .height(indicatorHeight)
                         .padding(horizontal = 4.dp)
                         .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
                     verticalAlignment = Alignment.CenterVertically
@@ -478,7 +505,7 @@ fun FloatingBottomBar(
                         .then(dampedDragAnimation.modifier)
                         .drawBackdrop(
                             backdrop = combinedBackdrop,
-                            shape = { pillShape },
+                            shape = { indicatorShape },
                             effects = {
                                 val progress = dampedDragAnimation.pressProgress
                                 lens(
@@ -505,14 +532,15 @@ fun FloatingBottomBar(
                                 drawRect(Color.Black.copy(alpha = 0.03f * progress))
                             },
                         )
-                        .innerShadow(shape = pillShape) {
+                        .innerShadow(shape = indicatorShape) {
                             InnerShadow(
                                 radius = 8.dp * dampedDragAnimation.pressProgress,
                                 color = Color.Black.copy(alpha = 0.15f),
                                 alpha = dampedDragAnimation.pressProgress,
                             )
                         }
-                        .height(56.dp)
+                        .clip(indicatorShape)
+                        .height(indicatorHeight)
                         .width(tabWidthDp)
                 )
             } else {
@@ -524,9 +552,9 @@ fun FloatingBottomBar(
                             translationX = if (isLtr) progressOffset + panelOffset else -progressOffset + panelOffset
                         }
                         .then(dampedDragAnimation.modifier)
-                        .clip(pillShape)
-                        .background(accentColor.copy(alpha = 0.15f), pillShape)
-                        .height(56.dp)
+                        .clip(indicatorShape)
+                        .background(accentColor.copy(alpha = 0.15f), indicatorShape)
+                        .height(indicatorHeight)
                         .width(tabWidthDp)
                 )
             }
@@ -538,10 +566,12 @@ fun FloatingBottomBar(
                     .matchParentSize()
                     .clearAndSetSemantics {}
                     .graphicsLayer { translationX = panelOffset }
-                    .padding(4.dp),
+                    .padding(horizontal = 4.dp, vertical = effectiveVerticalPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 content = overlayContent
             )
         }
+    }
+    }
     }
 }

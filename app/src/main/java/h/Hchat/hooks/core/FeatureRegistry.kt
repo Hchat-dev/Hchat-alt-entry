@@ -82,6 +82,8 @@ import h.Hchat.hooks.items.quickread.QuickMarkReadFeature
 import h.Hchat.hooks.items.quickterminate.QuickTerminateFeature
 import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
+import h.Hchat.hooks.items.homelistcard.HomeListCardFeature
+import h.Hchat.hooks.items.hometopmenu.HomeTopMenuFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.realtail.RealNameTailFeature
 import h.Hchat.hooks.items.roundavatar.RoundAvatarFeature
@@ -167,6 +169,8 @@ object FeatureRegistry {
             .register(LinkParseFeature())
             .register(QuickToolbarFeature())
             .register(FloatingChatFooterFeature())
+            .register(HomeTopMenuFeature())
+            .register(HomeListCardFeature())
             .register(FloatingChatTopBarFeature())
             .register(LiquidGlassMenuFeature())
             .register(MessageBubbleFeature())

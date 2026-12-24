@@ -254,11 +254,11 @@ public final class WeChatDatabaseApi {
     }
 
     /**
-     * 修改本地消息的 createTime。输入使用毫秒，写回微信数据库使用秒。
-     * 普通消息对象与原消息对象是同一实例时，优先走微信原生 update 方法。
+     * 修改本地消息的 createTime。createTimeValue 必须与当前微信版本消息表使用的原始单位一致，
+     * 由调用方根据原消息的 createTime 判断秒/毫秒，避免不同微信版本单位变化导致时间整体偏移。
      */
-    public boolean updateNativeMessageTime(long msgId, long createTimeMillis, Object sourceMessage) {
-        if (msgId <= 0L || createTimeMillis <= 0L || dexFinder == null || dexFinder.localMessageClass == null) {
+    public boolean updateNativeMessageTime(long msgId, long createTimeValue, Object sourceMessage) {
+        if (msgId <= 0L || createTimeValue <= 0L || dexFinder == null || dexFinder.localMessageClass == null) {
             return false;
         }
         Object nativeMessage = dexFinder.localMessageClass.isInstance(sourceMessage)
@@ -278,11 +278,8 @@ public final class WeChatDatabaseApi {
         Class<?> timeType = timeField.getType();
         if (timeType != long.class && timeType != Long.class) return false;
 
-        long createTimeSeconds = createTimeMillis >= 10_000_000_000L
-                ? createTimeMillis / 1000L : createTimeMillis;
-        if (createTimeSeconds <= 0L) return false;
         Object oldTime = KavaReflector.readField(timeField, nativeMessage);
-        if (!KavaReflector.writeField(timeField, nativeMessage, createTimeSeconds)) return false;
+        if (!KavaReflector.writeField(timeField, nativeMessage, createTimeValue)) return false;
         try {
             Object result = KavaReflector.invokeOrThrow(method, storage, msgId, nativeMessage);
             int rows = result instanceof Number ? ((Number) result).intValue() : 0;

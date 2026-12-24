@@ -130,18 +130,23 @@ object EditMessageRepository {
         val message = WeChatApis.message()?.store()?.getMessageById(msgId) ?: return EditMessageTimeUpdate(false)
         if (!isTimeEditable(message)) return EditMessageTimeUpdate(false)
         val normalizedMillis = normalizeMillis(newTimeMillis)
-        val seconds = normalizedMillis / 1000L
-        if (seconds <= 0L) return EditMessageTimeUpdate(false)
+        // 不同微信版本的消息表 createTime 可能是秒或毫秒，保持与原消息相同的时间单位。
+        val rawValue = if (message.createTime in 1L until 10_000_000_000L) {
+            normalizedMillis / 1000L
+        } else {
+            normalizedMillis
+        }
+        if (rawValue <= 0L) return EditMessageTimeUpdate(false)
 
         val database = WeChatApis.database()
         var written = false
         var notified = false
         if (database != null) {
-            if (database.updateNativeMessageTime(msgId, normalizedMillis, nativeMessage)) {
+            if (database.updateNativeMessageTime(msgId, rawValue, nativeMessage)) {
                 written = true
                 notified = true
             } else {
-                val values = ContentValues().apply { put("createTime", seconds) }
+                val values = ContentValues().apply { put("createTime", rawValue) }
                 val tables = linkedSetOf<String>()
                 database.messageTableForTalker(message.talker).takeIf { it.isNotBlank() }?.let { tables += it }
                 tables += "message"
@@ -159,7 +164,7 @@ object EditMessageRepository {
         if (nativeMessage != null) {
             val field = KavaReflector.findFieldRecursive(nativeMessage.javaClass, "field_createTime")
                 ?: KavaReflector.findFieldRecursive(nativeMessage.javaClass, "createTime")
-            if (field != null) KavaReflector.writeField(field, nativeMessage, seconds)
+            if (field != null) KavaReflector.writeField(field, nativeMessage, rawValue)
         }
         syncConversationTime(message.talker)
         return EditMessageTimeUpdate(success = true, requiresReload = !notified)
@@ -177,9 +182,10 @@ object EditMessageRepository {
     private fun syncConversationTime(talker: String) {
         val database = WeChatApis.database() ?: return
         val latest = WeChatApis.message()?.store()?.getLatestMessage(talker) ?: return
-        val seconds = normalizeMillis(latest.createTime) / 1000L
-        if (seconds <= 0L) return
-        val values = ContentValues().apply { put("conversationTime", seconds) }
+        // rconversation.conversationTime 在 8.0.81 使用毫秒时间戳。
+        val millis = normalizeMillis(latest.createTime)
+        if (millis <= 0L) return
+        val values = ContentValues().apply { put("conversationTime", millis) }
         database.update("rconversation", values, "username=?", arrayOf(talker))
     }
 

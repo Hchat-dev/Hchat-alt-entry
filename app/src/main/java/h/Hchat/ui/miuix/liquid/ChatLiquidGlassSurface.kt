@@ -87,7 +87,7 @@ import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
 
 internal enum class ChatBackdropBand(val maxHeightDp: Float) {
-    TOP(240f),
+    TOP(184f),
     BOTTOM(156f),
     BOTTOM_PANEL(460f)
 }
@@ -122,10 +122,11 @@ internal val chatLiquidGlassSpecular: Highlight = Highlight(
 private const val CHAT_LIGHT_REF_X = 0.5f
 private const val CHAT_LIGHT_REF_Y = 0.7f
 private const val BACKDROP_CAPTURE_SCALE = 0.25f
-private const val SLOW_SCROLL_CAPTURE_INTERVAL_MS = 24L
-private const val FAST_FLING_CAPTURE_INTERVAL_MS = 48L
+private const val SLOW_SCROLL_CAPTURE_INTERVAL_MS = 56L
+private const val FAST_FLING_CAPTURE_INTERVAL_MS = 100L
 private const val FAST_FLING_DELTA_DP = 26f
-private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 24L
+private const val MIN_CROSS_BAND_GAP_MS = 28L
+private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 32L
 private const val WALLPAPER_CHECK_INTERVAL_MS = 1800L
 private const val BAND_OVERLAP_SLOP_PX = 24f
 
@@ -371,6 +372,7 @@ internal fun rememberOpaqueViewBackdrop(
 private object SharedChatBackdropHub {
     private val hubs = WeakHashMap<View, EnumMap<ChatBackdropBand, SharedBandSession>>()
     var lastAnyBandCaptureMs: Long = 0L
+    var lastCapturedBand: ChatBackdropBand? = null
 
     fun acquire(
         sourceView: View,
@@ -792,7 +794,10 @@ private class SharedBandSession(
         } else {
             SLOW_SCROLL_CAPTURE_INTERVAL_MS
         }
-        if ((now - lastCaptureMs) >= intervalMs) {
+        val sinceAny = now - SharedChatBackdropHub.lastAnyBandCaptureMs
+        val canTakeTurn = sinceAny >= MIN_CROSS_BAND_GAP_MS &&
+            (SharedChatBackdropHub.lastCapturedBand != band || sinceAny >= MIN_CROSS_BAND_GAP_MS * 2)
+        if ((now - lastCaptureMs) >= intervalMs && canTakeTurn) {
             captureIfNeeded(force = false, fromPreDraw = true)
         }
     }
@@ -990,6 +995,7 @@ private class SharedBandSession(
             recordedFillColor = fillColorArgb
             lastCaptureMs = now
             SharedChatBackdropHub.lastAnyBandCaptureMs = now
+            SharedChatBackdropHub.lastCapturedBand = band
             lastX = cachedSourceX
             lastY = cachedSourceY
             lastBandSignature = bandSig

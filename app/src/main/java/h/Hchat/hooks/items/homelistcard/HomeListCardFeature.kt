@@ -7,7 +7,11 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -404,13 +408,19 @@ private class LauncherListCardController(
     private val styledListViews = WeakHashMap<ListView, SavedListDivider>()
     private val hiddenDividers = WeakHashMap<View, Int>()
     private val clearedInnerBgs = WeakHashMap<View, Drawable?>()
+    private val clearedInnerFgs = WeakHashMap<View, Drawable?>()
+    private val clearedProfileImageDrawables = WeakHashMap<ImageView, Drawable?>()
     private val savedTextColors = WeakHashMap<TextView, ColorStateList>()
     private val savedCustomTextColors = WeakHashMap<View, Int>()
     private val trackedLists = ArrayList<WeakReference<ViewGroup>>(6)
     private val tmpLoc = IntArray(2)
     private var savedMeStatusBar: SavedStatusBarState? = null
     private val savedMeStatusBarLayouts = WeakHashMap<ViewGroup, Int>()
+    private val savedStatusBarFields = WeakHashMap<ViewGroup, MutableList<SavedStatusBarField>>()
     private val clearedMeTopBgs = WeakHashMap<View, Drawable?>()
+    private val hiddenMeWhiteOverlays = WeakHashMap<View, Int>()
+    private val savedMeListOverscroll = WeakHashMap<ListView, Drawable?>()
+    private val solidWhiteDrawableCache = WeakHashMap<Drawable, Boolean>()
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         if (!destroyed && (config.enabled || config.profileEnabled)) {
@@ -517,8 +527,9 @@ private class LauncherListCardController(
                 }
             }
         }
-        if (config.profileEnabled && activeMeList != null && !hasVisibleChattingOverlay(decor)) {
-            applyMeTabStatusBar(activeMeList!!, isDark)
+        val meList = activeMeList
+        if (config.profileEnabled && meList != null && !hasVisibleChattingOverlay(decor)) {
+            applyMeTabStatusBar(meList, isDark)
         } else {
             restoreMeTabStatusBar()
         }
@@ -595,6 +606,19 @@ private class LauncherListCardController(
                 continue
             }
             processPotentialRow(child, backdropSource, isDark, density, forceRefresh, depth = 0)
+        }
+        // On Me tab with profile liquid enabled, strip solid white backgrounds from any blank
+        // header/spacer rows (e.g. top status spacer or divider gaps around the profile card).
+        if (sawMeProfile && config.profileEnabled) {
+            for (i in 0 until list.childCount) {
+                val child = list.getChildAt(i)
+                if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
+                val hDp = child.height / density
+                if (isMeProfileHeader(child, hDp)) continue
+                if (!hasAnyText(child) && !hasRowVisualContent(child)) {
+                    clearMeBlankRowBackgrounds(child, isDark, depth = 0)
+                }
+            }
         }
         // Fallback: if WeChat hosts the multi-device login banner as a sibling above the list.
         if (config.enabled) {
@@ -1225,6 +1249,8 @@ private class LauncherListCardController(
         val hasOurDrawable = profile.background is LiquidGlassCardDrawable
         val profileSig = styleSignature * 31 + insetTopDp
         if (existing != null && existing.signature == profileSig && hasOurDrawable && !forceRefresh) {
+            // Re-strip inner white backgrounds even on cache hit in case WeChat re-binds the header view.
+            cleanProfileDescendants(profile, isDark, density)
             return
         }
 
@@ -1271,45 +1297,98 @@ private class LauncherListCardController(
             profile.setPadding(desiredL, desiredT, desiredR, desiredB)
         }
 
-        cleanProfileDescendants(profile, density)
+        cleanProfileDescendants(profile, isDark, density)
         saved.signature = profileSig
     }
 
     /**
-     * Strips wide white container backgrounds and hairline dividers inside the Me profile card
-     * while preserving small rounded pill buttons ("+ 状态", "等N个朋友") and compresses excessive
-     * native top/bottom container padding so the user's custom vertical padding takes full effect.
+     * Strips wide white container backgrounds, foreground overlays, pure-white backdrop ImageViews,
+     * and hairline dividers inside the Me profile card while preserving the avatar, small icons,
+     * and small rounded pill buttons ("+ 状态", "等N个朋友").
      */
-    private fun cleanProfileDescendants(profile: View, density: Float) {
+    private fun cleanProfileDescendants(profile: View, isDark: Boolean, density: Float) {
         if (profile !is ViewGroup) return
+        val profileW = profile.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
         val excessTopPadPx = (24f * density).roundToInt()
         val excessBottomPadPx = (16f * density).roundToInt()
 
+        fun clearViewForeground(v: View) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val fg = v.foreground ?: return
+                if (!clearedInnerFgs.containsKey(v)) {
+                    clearedInnerFgs[v] = fg
+                }
+                v.foreground = null
+            }
+        }
+
         fun walk(v: View, depth: Int) {
             if (v.visibility != View.VISIBLE) return
+            if (isMeProfilePillView(v, profileW, density)) return
+
             if (v !is ViewGroup && v !is TextView && v !is ImageView) {
-                val isLine = v.height in 1..maxDividerPx && v.width > profile.width * 0.4f
+                val isLine = v.height in 1..maxDividerPx && (profileW <= 0 || v.width > profileW * 0.4f)
                 if (isLine) {
                     if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
                     v.visibility = View.INVISIBLE
                     return
                 }
+                val isWideBackdropView = profileW <= 0 ||
+                    v.width == 0 ||
+                    v.width >= profileW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWideBackdropView) {
+                    clearInnerSolidBackground(v)
+                    clearViewForeground(v)
+                }
+                return
             }
-            if (v is ViewGroup && v.width >= profile.width * 0.65f) {
-                clearInnerSolidBackground(v)
-                if (depth <= 2 && (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx)) {
-                    val savedPad = savedProfileInnerPaddings.getOrPut(v) {
-                        SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
-                    }
-                    val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
-                    val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
-                    if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
-                        v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+
+            if (v is ImageView) {
+                val isWideBackdropImage = profileW > 0 &&
+                    v.width >= profileW * 0.60f &&
+                    v.height >= (45f * density).roundToInt()
+                if (isWideBackdropImage) {
+                    clearInnerSolidBackground(v)
+                    clearViewForeground(v)
+                    val d = v.drawable
+                    if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                        if (!clearedProfileImageDrawables.containsKey(v)) {
+                            clearedProfileImageDrawables[v] = d
+                        }
+                        v.setImageDrawable(null)
                     }
                 }
+                return
             }
+
+            if (v is TextView) {
+                if (profileW > 0 && v.width >= profileW * 0.55f && v.background != null) {
+                    clearInnerSolidBackground(v)
+                }
+                return
+            }
+
             if (v is ViewGroup) {
+                val isWideContainer = profileW <= 0 ||
+                    v.width == 0 ||
+                    v.width >= profileW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWideContainer) {
+                    clearInnerSolidBackground(v)
+                    clearViewForeground(v)
+                    if (depth <= 2 && (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx)) {
+                        val savedPad = savedProfileInnerPaddings.getOrPut(v) {
+                            SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                        }
+                        val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
+                        val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
+                        if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
+                            v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+                        }
+                    }
+                }
                 for (i in 0 until v.childCount) {
                     walk(v.getChildAt(i), depth + 1)
                 }
@@ -1321,10 +1400,45 @@ private class LauncherListCardController(
         }
     }
 
+    private fun isMeProfilePillView(view: View, profileWidth: Int, density: Float): Boolean {
+        if (profileWidth <= 0) return false
+        val maxPillH = (46f * density).roundToInt()
+        if (view.height <= 0 || view.height > maxPillH) return false
+        if (view.width <= 0 || view.width >= profileWidth * 0.62f) return false
+        return containsPillText(view)
+    }
+
+    private fun containsPillText(view: View): Boolean {
+        if (view is TextView) {
+            val t = view.text?.toString().orEmpty()
+            if (t.contains("状态") || t.contains("个朋友") || t.contains("位朋友")) return true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (containsPillText(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun clearMeBlankRowBackgrounds(view: View, isDark: Boolean, depth: Int) {
+        if (depth > 4 || view.visibility != View.VISIBLE) return
+        val bg = view.background
+        if (bg != null && bg !is LiquidGlassCardDrawable && isSolidWhiteOrLightCardDrawable(bg, isDark)) {
+            clearInnerSolidBackground(view)
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                clearMeBlankRowBackgrounds(view.getChildAt(i), isDark, depth + 1)
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun applyMeTabStatusBar(meList: ViewGroup, isDark: Boolean) {
         val window = activity.window ?: return
-        val hasWallpaper = hasNonColorBackgroundAncestor(meList)
+        val density = activity.resources.displayMetrics.density
+        val hasWallpaper = hasNonColorBackgroundAncestor(meList, isDark)
         val targetColor = if (hasWallpaper) {
             AndroidColor.TRANSPARENT
         } else {
@@ -1399,48 +1513,255 @@ private class LauncherListCardController(
             }
         }
 
-        // Also clear or sync any WeChat StatusBarLayout / top white spacer bar wrapping the Me list.
+        // Sync Me list's own white or transparent background so the window's white background
+        // never bleeds behind the rounded profile card or status bar.
+        if (!hasWallpaper && meList.background == null) {
+            if (!clearedMeTopBgs.containsKey(meList)) {
+                clearedMeTopBgs[meList] = null
+            }
+            val pl = meList.paddingLeft
+            val pt = meList.paddingTop
+            val pr = meList.paddingRight
+            val pb = meList.paddingBottom
+            meList.background = ColorDrawable(targetColor)
+            meList.setPadding(pl, pt, pr, pb)
+        } else {
+            syncWhiteBgToTarget(meList, targetColor, isDark)
+        }
+        if (meList is ListView) {
+            val osHeader = runCatching { meList.overscrollHeader }.getOrNull()
+            if (osHeader != null && isSolidWhiteOrLightCardDrawable(osHeader, isDark)) {
+                if (!savedMeListOverscroll.containsKey(meList)) {
+                    savedMeListOverscroll[meList] = osHeader
+                }
+                meList.overscrollHeader = ColorDrawable(targetColor)
+            }
+        }
+
+        // Clear or sync WeChat's DrawStatusBarFrameLayout, underlying MoreTabUI white cover/backdrop
+        // containers behind PullDownListView, and top white spacer siblings.
         val statusBarH = resolveStatusBarHeightPx()
-        val maxTopBarH = statusBarH + (28f * activity.resources.displayMetrics.density).roundToInt()
+        val maxOverlayTopY = statusBarH + (140f * density).roundToInt()
+        var prevChild: View = meList
         var cur: View? = meList.parent as? View
         var depth = 0
-        while (cur is ViewGroup && depth < 6) {
-            if (cur.javaClass.name.endsWith("StatusBarLayout")) {
-                if (!savedMeStatusBarLayouts.containsKey(cur)) {
-                    val restoreColor = if (isDark) AndroidColor.rgb(0x19, 0x19, 0x19) else AndroidColor.WHITE
-                    savedMeStatusBarLayouts[cur] = restoreColor
-                }
-                invokeStatusBarLayoutColor(cur, targetColor)
+        var passedTabBoundary = false
+        while (cur is ViewGroup && depth < 8) {
+            val clsName = cur.javaClass.name
+            if (clsName.contains("StatusBar", ignoreCase = true)) {
+                syncDrawStatusBarLayout(cur, targetColor, isDark)
             }
-            for (i in 0 until cur.childCount) {
-                val sib = cur.getChildAt(i)
-                if (sib === meList || sib.visibility != View.VISIBLE || sib.height <= 0) continue
-                if (sib.height <= maxTopBarH && sib.width >= meList.width * 0.8f) {
+            if (!passedTabBoundary && isGlobalLauncherContainer(cur)) {
+                passedTabBoundary = true
+            }
+            if (!passedTabBoundary) {
+                syncWhiteBgToTarget(cur, targetColor, isDark)
+                val prevIndex = cur.indexOfChild(prevChild)
+                for (i in 0 until cur.childCount) {
+                    val sib = cur.getChildAt(i)
+                    if (sib === prevChild || sib === meList || sib.visibility != View.VISIBLE || sib.height <= 0) {
+                        continue
+                    }
+                    val tag = sib.tag as? String
+                    if (tag != null && tag.startsWith("Hchat_")) continue
+                    if (sib.width < meList.width * 0.70f) continue
+                    if (containsExcludedGlobalWidget(sib)) continue
                     sib.getLocationInWindow(tmpLoc)
-                    if (tmpLoc[1] <= statusBarH) {
-                        val bg = sib.background
-                        if (bg is ColorDrawable && bg.color != AndroidColor.TRANSPARENT && bg.color != targetColor) {
-                            if (!clearedMeTopBgs.containsKey(sib)) clearedMeTopBgs[sib] = bg
-                            sib.background = ColorDrawable(targetColor)
+                    if (tmpLoc[1] <= maxOverlayTopY) {
+                        val isAboveList = prevIndex >= 0 && i > prevIndex
+                        val sibTargetColor = if (isAboveList && sib.height > statusBarH + (4f * density).roundToInt()) {
+                            AndroidColor.TRANSPARENT
+                        } else {
+                            targetColor
                         }
+                        cleanMeTopOverlaySubtree(sib, meList.width, sibTargetColor, isDark, depth = 0)
                     }
                 }
             }
+            prevChild = cur
             cur = cur.parent as? View
             depth++
         }
+    }
+
+    private fun isGlobalLauncherContainer(group: ViewGroup): Boolean {
+        val name = group.javaClass.name
+        if (group.id == android.R.id.content || name.contains("ViewPager")) return true
+        for (i in 0 until group.childCount) {
+            val childName = group.getChildAt(i).javaClass.name
+            if (childName.endsWith("LauncherUIBottomTabView") || childName.contains("ViewPager")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun containsExcludedGlobalWidget(view: View): Boolean {
+        val name = view.javaClass.name
+        if (view is AbsListView || isRecyclerView(view) ||
+            name.endsWith("LauncherUIBottomTabView") ||
+            name.endsWith("ChattingContent") ||
+            name.endsWith("ChattingScrollLayout") ||
+            name.contains("ComposeView")
+        ) {
+            return true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (containsExcludedGlobalWidget(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun cleanMeTopOverlaySubtree(
+        view: View,
+        listWidth: Int,
+        targetColor: Int,
+        isDark: Boolean,
+        depth: Int
+    ) {
+        if (depth > 4 || view.visibility != View.VISIBLE || view.height <= 0) return
+        val tag = view.tag as? String
+        if (tag != null && tag.startsWith("Hchat_")) return
+        if (view.width > 0 && view.width < listWidth * 0.65f) return
+
+        // Avoid stripping interactive text action bars/headers unless it is an empty background/story layer.
+        val hasText = hasAnyText(view)
+        if (!hasText) {
+            syncWhiteBgToTarget(view, targetColor, isDark)
+            if (view is ImageView) {
+                val d = view.drawable
+                if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                    if (!hiddenMeWhiteOverlays.containsKey(view)) {
+                        hiddenMeWhiteOverlays[view] = view.visibility
+                    }
+                    view.visibility = View.INVISIBLE
+                    return
+                }
+            }
+        } else {
+            // Even if a top container holds helper text/controls, clear its pure-white solid backdrop.
+            syncWhiteBgToTarget(view, targetColor, isDark)
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                cleanMeTopOverlaySubtree(view.getChildAt(i), listWidth, targetColor, isDark, depth + 1)
+            }
+        }
+    }
+
+    private fun syncWhiteBgToTarget(view: View, targetColor: Int, isDark: Boolean) {
+        val bg = view.background ?: return
+        if (bg is LiquidGlassCardDrawable) return
+        if (bg is ColorDrawable && bg.color == targetColor) return
+        if (!isSolidWhiteOrLightCardDrawable(bg, isDark)) return
+        if (!clearedMeTopBgs.containsKey(view)) {
+            clearedMeTopBgs[view] = bg
+        }
+        val pl = view.paddingLeft
+        val pt = view.paddingTop
+        val pr = view.paddingRight
+        val pb = view.paddingBottom
+        view.background = ColorDrawable(targetColor)
+        view.setPadding(pl, pt, pr, pb)
+    }
+
+    private fun isSolidWhiteOrLightCardDrawable(drawable: Drawable, isDark: Boolean): Boolean {
+        if (drawable is ColorDrawable) {
+            val c = drawable.color
+            val a = AndroidColor.alpha(c)
+            if (a < 220) return false
+            val r = AndroidColor.red(c)
+            val g = AndroidColor.green(c)
+            val b = AndroidColor.blue(c)
+            return if (!isDark) {
+                r >= 242 && g >= 242 && b >= 242
+            } else {
+                // Dark mode Me-tab top white/elevated surface (#191919 ~ #2C2C2C) differs from #111111.
+                r in 22..48 && g in 22..48 && b in 22..48
+            }
+        }
+        solidWhiteDrawableCache[drawable]?.let { return it }
+        val result = runCatching {
+            // Sample a tiny 4x4 render of the Drawable to distinguish solid white surfaces
+            // (StateListDrawable / GradientDrawable / LayerDrawable / solid white BitmapDrawable)
+            // from real photos or wallpapers.
+            val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bmp)
+                val origBounds = drawable.copyBounds()
+                drawable.setBounds(0, 0, 4, 4)
+                drawable.draw(canvas)
+                drawable.bounds = origBounds
+                var solidMatches = 0
+                val total = 16
+                for (y in 0 until 4) {
+                    for (x in 0 until 4) {
+                        val px = bmp.getPixel(x, y)
+                        val a = AndroidColor.alpha(px)
+                        val r = AndroidColor.red(px)
+                        val g = AndroidColor.green(px)
+                        val b = AndroidColor.blue(px)
+                        val matched = if (!isDark) {
+                            a >= 220 && r >= 242 && g >= 242 && b >= 242
+                        } else {
+                            a >= 220 && r in 22..48 && g in 22..48 && b in 22..48
+                        }
+                        if (matched) solidMatches++
+                    }
+                }
+                solidMatches >= total - 2
+            } finally {
+                bmp.recycle()
+            }
+        }.getOrDefault(false)
+        solidWhiteDrawableCache[drawable] = result
+        return result
     }
 
     @Suppress("DEPRECATION")
     private fun restoreMeTabStatusBar() {
         savedMeStatusBarLayouts.forEach { (layout, origColor) ->
             invokeStatusBarLayoutColor(layout, origColor)
+            layout.invalidate()
         }
         savedMeStatusBarLayouts.clear()
+
+        savedStatusBarFields.forEach { (layout, fields) ->
+            fields.forEach { savedField ->
+                runCatching {
+                    val f = savedField.field
+                    if (savedField.paintRef != null) {
+                        savedField.paintRef.color = savedField.originalColor
+                    } else {
+                        f.setInt(layout, savedField.originalColor)
+                    }
+                }
+            }
+            layout.invalidate()
+        }
+        savedStatusBarFields.clear()
+
         clearedMeTopBgs.forEach { (v, origBg) ->
+            val pl = v.paddingLeft
+            val pt = v.paddingTop
+            val pr = v.paddingRight
+            val pb = v.paddingBottom
             v.background = origBg
+            v.setPadding(pl, pt, pr, pb)
         }
         clearedMeTopBgs.clear()
+
+        hiddenMeWhiteOverlays.forEach { (v, vis) ->
+            v.visibility = vis
+        }
+        hiddenMeWhiteOverlays.clear()
+
+        savedMeListOverscroll.forEach { (lv, origHeader) ->
+            runCatching { lv.overscrollHeader = origHeader }
+        }
+        savedMeListOverscroll.clear()
 
         val saved = savedMeStatusBar ?: return
         savedMeStatusBar = null
@@ -1475,26 +1796,102 @@ private class LauncherListCardController(
         }
     }
 
-    private fun invokeStatusBarLayoutColor(layout: ViewGroup, color: Int) {
+    private fun syncDrawStatusBarLayout(layout: ViewGroup, targetColor: Int, isDark: Boolean) {
+        if (!savedMeStatusBarLayouts.containsKey(layout)) {
+            val restoreColor = if (isDark) AndroidColor.rgb(0x19, 0x19, 0x19) else AndroidColor.WHITE
+            savedMeStatusBarLayouts[layout] = restoreColor
+        }
+        val methodHandled = invokeStatusBarLayoutColor(layout, targetColor)
+        var fieldMutated = false
+        // Also inspect Paint / int status-bar color fields inside DrawStatusBarFrameLayout so
+        // obfuscated WeChat versions still update the drawn top status-bar rectangle cleanly.
+        val savedList = savedStatusBarFields.getOrPut(layout) { ArrayList() }
+        var cls: Class<*>? = layout.javaClass
+        var hops = 0
+        while (cls != null && cls != ViewGroup::class.java && cls != View::class.java && hops < 4) {
+            val fields = runCatching { cls.declaredFields }.getOrNull() ?: break
+            for (f in fields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                val type = f.type
+                if (type == Paint::class.java) {
+                    runCatching {
+                        f.isAccessible = true
+                        val p = f.get(layout) as? Paint ?: return@runCatching
+                        val c = p.color
+                        if (c != targetColor && isStatusBarColorCandidate(c, isDark)) {
+                            if (savedList.none { it.paintRef === p }) {
+                                savedList.add(SavedStatusBarField(f, p, c))
+                            }
+                            p.color = targetColor
+                            fieldMutated = true
+                        }
+                    }
+                } else if (type == Integer.TYPE) {
+                    runCatching {
+                        f.isAccessible = true
+                        val c = f.getInt(layout)
+                        if (c != targetColor && isStatusBarColorCandidate(c, isDark)) {
+                            if (savedList.none { it.field == f && it.paintRef == null }) {
+                                savedList.add(SavedStatusBarField(f, null, c))
+                            }
+                            f.setInt(layout, targetColor)
+                            fieldMutated = true
+                        }
+                    }
+                }
+            }
+            cls = cls.superclass
+            hops++
+        }
+        if (methodHandled || fieldMutated) {
+            layout.invalidate()
+        }
+    }
+
+    private fun isStatusBarColorCandidate(color: Int, isDark: Boolean): Boolean {
+        val a = AndroidColor.alpha(color)
+        if (a < 230) return false
+        val r = AndroidColor.red(color)
+        val g = AndroidColor.green(color)
+        val b = AndroidColor.blue(color)
+        return if (!isDark) {
+            r >= 242 && g >= 242 && b >= 242
+        } else {
+            r in 20..48 && g in 20..48 && b in 20..48
+        }
+    }
+
+    private fun invokeStatusBarLayoutColor(layout: ViewGroup, color: Int): Boolean {
         val m = KavaReflector.findMethodRecursive(layout.javaClass, "setStatusBarColor", Integer.TYPE)
+            ?: KavaReflector.findMethodRecursive(
+                layout.javaClass,
+                "setStatusBarColor",
+                Integer.TYPE,
+                Boolean::class.javaPrimitiveType!!
+            )
             ?: KavaReflector.findMethodRecursive(layout.javaClass, "K", Integer.TYPE, Boolean::class.javaPrimitiveType!!)
+            ?: KavaReflector.findMethodRecursive(layout.javaClass, "L", Integer.TYPE, Boolean::class.javaPrimitiveType!!)
         if (m != null) {
-            runCatching {
+            return runCatching {
                 if (m.parameterTypes.size == 1) {
                     m.invoke(layout, color)
                 } else {
                     m.invoke(layout, color, !isNightMode(activity))
                 }
-            }
+                true
+            }.getOrDefault(false)
         }
+        return false
     }
 
-    private fun hasNonColorBackgroundAncestor(start: View): Boolean {
+    private fun hasNonColorBackgroundAncestor(start: View, isDark: Boolean): Boolean {
         var cur: View? = start
         var depth = 0
         while (cur != null && depth < 6) {
             val bg = cur.background
-            if (bg != null && bg !is ColorDrawable) return true
+            if (bg is BitmapDrawable && !isSolidWhiteOrLightCardDrawable(bg, isDark)) {
+                return true
+            }
             cur = cur.parent as? View
             depth++
         }
@@ -1598,6 +1995,19 @@ private class LauncherListCardController(
             v.setPadding(pad.left, pad.top, pad.right, pad.bottom)
         }
         savedProfileInnerPaddings.clear()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            clearedInnerFgs.forEach { (v, fg) ->
+                v.foreground = fg
+            }
+        }
+        clearedInnerFgs.clear()
+
+        clearedProfileImageDrawables.forEach { (iv, drawable) ->
+            iv.setImageDrawable(drawable)
+        }
+        clearedProfileImageDrawables.clear()
+        solidWhiteDrawableCache.clear()
     }
 
     private fun restoreAll() {
@@ -1761,6 +2171,12 @@ private class LauncherListCardController(
         val top: Int,
         val right: Int,
         val bottom: Int
+    )
+
+    private data class SavedStatusBarField(
+        val field: java.lang.reflect.Field,
+        val paintRef: Paint?,
+        val originalColor: Int
     )
 
     private data class SavedStatusBarState(

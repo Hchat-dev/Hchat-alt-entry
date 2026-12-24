@@ -293,6 +293,11 @@ public class DexFinder {
                 resolveSendTextMsg();
                 saveCache();
             }
+            // 旧缓存可能记录过 null；DexFinder 的定位器必须能在缓存命中时自愈。
+            if (coreStorageGetter == null || sqliteDbWrapperClass == null) {
+                resolveDatabaseApi();
+                saveCache();
+            }
             logDetail("命中缓存: " + shortKey(runtimeCacheKey));
             return;
         }
@@ -2544,7 +2549,10 @@ public class DexFinder {
 
     // ============ 数据库/联系人公共 API ============
     public void resolveDatabaseApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded()
+                && coreStorageGetter != null
+                && sqliteDbWrapperClass != null
+                && configStorageClass != null) return;
         try {
             if (coreStorageGetter != null && sqliteDbWrapperClass != null && configStorageClass != null) return;
 
@@ -2579,6 +2587,12 @@ public class DexFinder {
             sqliteDbWrapperClass = findFirstClassByStrings(
                     "MicroMsg.SqliteDB",
                     "sql is null ");
+            if (sqliteDbWrapperClass == null) {
+                // 微信 8.0.81 起 SqliteDB 与 SQLiteWrapper 拆分为两个类，旧的双锚点不再命中同一类。
+                sqliteDbWrapperClass = findFirstClassByStrings(
+                        "MicroMsg.SQLiteWrapper",
+                        "sql is null ");
+            }
 
             logDetail("数据库API: kernel="
                     + (mmKernelClass != null ? mmKernelClass.getName() : "null")

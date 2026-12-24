@@ -107,9 +107,11 @@ public final class WeChatVideoApi {
     }
 
     public boolean canSendSilently() {
-        return hostContext != null
-                && dexFinder != null
-                && dexFinder.sendVideoTaskClass != null;
+        if (hostContext == null || dexFinder == null) return false;
+        if (dexFinder.sendVideoTaskClass != null) return true;
+        // 8.0.81 已无旧 CopyVideoTask 锚点，但 SendMsgMgr 视频入口可用。
+        dexFinder.resolveSendVideoApi();
+        return dexFinder.sendVideoMethod != null;
     }
 
     public String resolvePathToken(String token) {

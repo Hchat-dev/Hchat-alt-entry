@@ -97,6 +97,10 @@ public final class WeChatDatabaseListenerApi {
     }
 
     public boolean isAvailable() {
+        if (dexFinder != null
+                && (dexFinder.sqliteDbWrapperClass == null || dexFinder.coreStorageGetter == null)) {
+            dexFinder.resolveDatabaseApi();
+        }
         return (dexFinder != null && dexFinder.sqliteDbWrapperClass != null) || classLoader != null;
     }
 

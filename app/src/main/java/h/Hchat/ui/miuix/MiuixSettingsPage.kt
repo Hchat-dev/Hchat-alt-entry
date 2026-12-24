@@ -4059,7 +4059,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         DisableHotUpdateFeature.ID -> listOf("屏蔽热更新", "禁用热更新", "Tinker", "补丁", "热补丁")
         FakeScanCameraFeature.ID -> listOf("伪造扫码相机", "扫码相机", "扫一扫", "相册扫码", "扫码入口")
         SkipWebRiskSettingsProvider.FEATURE_ID -> listOf("跳过网页风险", "网页风险", "WebView", "风险拦截")
-        EditMessageFeature.ID -> listOf("修改聊天记录", "编辑消息", "改消息", "消息XML", "发送XML")
+        EditMessageFeature.ID -> listOf("修改聊天记录", "编辑消息", "改消息", "消息XML", "发送XML", "修改聊天消息时间", "消息时间", "改时间")
         ProtobufPacketFeature.ID -> listOf("Protobuf抓包", "Protobuf发包", "抓包", "发包", "pb", "网络包", "重放")
         CrashReportSettingsProvider.ID -> listOf("捕获异常日志", "异常日志", "闪退日志", "Java异常", "Native异常", "ANR", "调试")
         StatusTextLimitFeature.ID -> listOf("解除状态词长度限制", "状态词", "微信状态", "状态长度", "字数限制")
@@ -5509,6 +5509,13 @@ internal fun EditMessageMiuixPage(
                         "修改聊天记录",
                         "长按文字、引用或转账消息后可修改本地记录",
                         EditMessageSettings.DEFAULT_ENABLE
+                    )
+                    SwitchRow(
+                        sp,
+                        EditMessageSettings.KEY_TIME_ENABLE,
+                        "修改聊天消息时间",
+                        "长按任意本地消息后显示“修改时间[H]”，可修改该消息的显示时间",
+                        EditMessageSettings.DEFAULT_TIME_ENABLE
                     )
                 }
             }

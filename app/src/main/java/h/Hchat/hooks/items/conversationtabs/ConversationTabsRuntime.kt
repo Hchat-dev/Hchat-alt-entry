@@ -3,9 +3,6 @@ package h.Hchat.hooks.items.conversationtabs
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -13,18 +10,61 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.widget.HorizontalScrollView
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.RelativeLayout
 import android.widget.FrameLayout
+import android.widget.RelativeLayout
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import de.robv.android.xposed.XC_MethodHook
+import h.Hchat.hooks.api.conversation.WeChatConversationChangeApi
+import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.items.conversationgroup.ConversationGroupHomeProjection
+import h.Hchat.hooks.items.custombottombar.performBottomBarHaptic
 import h.Hchat.preferences.HchatStorage
+import h.Hchat.ui.miuix.FloatingBottomBar
+import h.Hchat.ui.miuix.FloatingBottomBarItem
+import h.Hchat.ui.miuix.liquid.ChatEmbeddedComposeOwner
+import h.Hchat.ui.miuix.rememberViewBackdrop
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import java.lang.ref.WeakReference
@@ -33,20 +73,41 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 
-/** A page-local overlay below the native title; no row hooks or scroll-time tree scans. */
+/**
+ * Floating Liquid Glass conversation tabs bar below WeChat's home title bar,
+ * matched 1:1 to [FloatingBottomBar] (liquid glass backdrop blur, elastic draggable
+ * pill indicator, optional unread badges and haptic feedback).
+ */
 internal object ConversationTabsRuntime {
     private const val TAG = "[Hchat:ConversationTabs]"
-    private const val ROOT_TAG = "hchat:conversation-tabs-root"
+    private const val ROOT_TAG = "Hchat_ConversationTabsRoot"
     private const val HOST_TAG_ID = 0x48435401
     private const val MAIN_VIEW_CLASS = "com.tencent.mm.ui.conversation.MainUIView"
     private const val CONTENT_ID_NAME = "jlt"
     private const val ACTION_BAR_ID_NAME = "ei"
     private val main = Handler(Looper.getMainLooper())
-    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue<Runnable>(1),
+    private val worker = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(1),
         { task -> Thread(task, "Hchat-ConversationTabs").apply { isDaemon = true } },
-        ThreadPoolExecutor.DiscardOldestPolicy())
+        ThreadPoolExecutor.DiscardOldestPolicy()
+    )
+    private val badgeWorker = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(1),
+        { task -> Thread(task, "Hchat-ConversationTabsBadges").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardOldestPolicy()
+    )
     private val reloadLock = Any()
     private val revision = AtomicLong()
     private val lifecycle = AtomicLong()
@@ -59,23 +120,49 @@ internal object ConversationTabsRuntime {
     @Volatile private var context: FeatureContext? = null
     private var hookedMainUi: Class<*>? = null
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var badgeSubscription: WeChatConversationChangeApi.Subscription? = null
     private var account = ""
     private var selectedId = "all"
     private var config = ConversationTabsConfig()
     private var loadedIcons: Map<String, Bitmap> = emptyMap()
+    private var loadedBadges: Map<String, Int> = emptyMap()
     private var compiledFilters: Map<String, ConversationTabFilter> = emptyMap()
     @Volatile private var filter: ConversationTabFilter? = null
     @Volatile private var ready = false
     private val refresh = Runnable { ConversationGroupHomeProjection.refresh() }
+    private val badgeRefreshRunnable = Runnable { queryBadgesAsync() }
+
+    @Stable
+    private class TabsUiState(
+        initialConfig: ConversationTabsConfig,
+        initialSelectedIndex: Int,
+        initialIcons: Map<String, Bitmap>,
+        initialBadges: Map<String, Int>,
+        initialDark: Boolean
+    ) {
+        var config by mutableStateOf(initialConfig)
+        var selectedIndex by mutableIntStateOf(initialSelectedIndex)
+        var icons by mutableStateOf(initialIcons)
+        var badges by mutableStateOf(initialBadges)
+        var isDark by mutableStateOf(initialDark)
+    }
 
     private data class Host(
         val root: ViewGroup,
         val fixedParent: FrameLayout,
-        val strip: HorizontalScrollView,
-        val content: LinearLayout,
+        val strip: FrameLayout,
+        val composeView: ComposeView,
+        val composeOwner: ChatEmbeddedComposeOwner,
+        val uiState: TabsUiState,
+        var composeBound: Boolean = false,
         var list: View? = null,
+        var usesPaddingOffset: Boolean = false,
+        var baseTopPadding: Int? = null,
+        var appliedTopPadding: Int? = null,
+        var baseClipToPadding: Boolean? = null,
         var baseTopMargin: Int? = null,
         var appliedTopMargin: Int? = null,
+        var origFixedParentClipChildren: Boolean? = null,
         val actionBarId: Int,
         var actionBar: View? = null,
         val titleLocation: IntArray = IntArray(2),
@@ -85,8 +172,7 @@ internal object ConversationTabsRuntime {
         var observer: ViewTreeObserver? = null,
         var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null,
         var drawListener: ViewTreeObserver.OnPreDrawListener? = null,
-        var attachListener: View.OnAttachStateChangeListener? = null,
-        val buttons: MutableList<Pair<String, LinearLayout>> = arrayListOf()
+        var attachListener: View.OnAttachStateChangeListener? = null
     )
 
     fun initialize(featureContext: FeatureContext) {
@@ -153,7 +239,12 @@ internal object ConversationTabsRuntime {
                     hosts.remove(param.thisObject)?.get()?.let { removeHost(it) }
                     if (liveHosts().isEmpty()) synchronized(reloadLock) {
                         invalidateLoads()
-                        filter = null; loadedIcons = emptyMap(); compiledFilters = emptyMap(); bitmaps.evictAll()
+                        stopBadgeSubscription()
+                        filter = null
+                        loadedIcons = emptyMap()
+                        loadedBadges = emptyMap()
+                        compiledFilters = emptyMap()
+                        bitmaps.evictAll()
                     }
                 }
             })
@@ -170,7 +261,9 @@ internal object ConversationTabsRuntime {
         runCatching {
             val previous = hosts[owner]?.get()
             if (previous != null && previous.root === root &&
-                previous.strip.parent === previous.fixedParent && findFixedParent(root) === previous.fixedParent) {
+                previous.strip.parent === previous.fixedParent &&
+                findFixedParent(root) === previous.fixedParent
+            ) {
                 previous.dirty = true
                 return
             }
@@ -189,32 +282,70 @@ internal object ConversationTabsRuntime {
             HLog.e("$TAG MainUI.getLayoutView 返回的不是 ViewGroup: ${original.javaClass.name}")
             return null
         }
-        val fixedParent = findFixedParent(root) ?: run {
-            // getLayoutView() runs before MMActivityController adds the page to its
-            // content layer. Wait for onResume, when the native bounce hierarchy exists.
-            return null
-        }
+        val fixedParent = findFixedParent(root) ?: return null
         val actionBarId = root.resources.getIdentifier(ACTION_BAR_ID_NAME, "id", "com.tencent.mm")
         if (actionBarId == 0 || fixedParent.findViewWithTag<View>(ROOT_TAG) != null) return null
-        val strip = HorizontalScrollView(original.context).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            visibility = View.GONE
-            tag = ROOT_TAG
-            id = View.generateViewId()
+
+        val ctx = original.context
+        val composeOwner = ChatEmbeddedComposeOwner()
+        val composeView = ComposeView(ctx).apply {
+            composeOwner.install(this)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         }
-        val row = LinearLayout(original.context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        strip.addView(row, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val strip = object : FrameLayout(ctx) {
+            init {
+                tag = ROOT_TAG
+                id = View.generateViewId()
+                visibility = View.GONE
+                clipChildren = false
+                clipToPadding = false
+                composeOwner.install(this)
+                addView(
+                    composeView,
+                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP)
+                )
+            }
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                composeOwner.install(this)
+                composeOwner.install(composeView)
+                composeOwner.installComposition(composeView)
+            }
+        }
+
         val stripParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
+        val origClip = fixedParent.clipChildren
+        if (fixedParent.clipChildren) fixedParent.clipChildren = false
         fixedParent.addView(strip, stripParams)
         strip.bringToFront()
-        val host = Host(root, fixedParent, strip, row, actionBarId = actionBarId)
+
+        val uiState = TabsUiState(
+            initialConfig = config,
+            initialSelectedIndex = resolveSelectedIndex(config, selectedId),
+            initialIcons = loadedIcons,
+            initialBadges = loadedBadges,
+            initialDark = isDarkMode(ctx)
+        )
+        val host = Host(
+            root = root,
+            fixedParent = fixedParent,
+            strip = strip,
+            composeView = composeView,
+            composeOwner = composeOwner,
+            uiState = uiState,
+            origFixedParentClipChildren = origClip,
+            actionBarId = actionBarId
+        )
         strip.setTag(HOST_TAG_ID, host)
         host.attachListener = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) { observeGeometry(host) }
+            override fun onViewAttachedToWindow(view: View) {
+                observeGeometry(host)
+            }
+
             override fun onViewDetachedFromWindow(view: View) {
                 stopObservingGeometry(host)
                 if (host.enabled) host.strip.visibility = View.INVISIBLE
@@ -237,9 +368,11 @@ internal object ConversationTabsRuntime {
         host.strip.setTag(HOST_TAG_ID, null)
         setHostEnabled(host, false)
         host.attachListener?.let(host.root::removeOnAttachStateChangeListener)
+        host.origFixedParentClipChildren?.let { host.fixedParent.clipChildren = it }
         (host.strip.parent as? ViewGroup)?.removeView(host.strip)
-        host.content.removeAllViews()
-        host.buttons.clear()
+        runCatching { host.composeOwner.clear(host.composeView) }
+        runCatching { host.composeOwner.clear(host.strip) }
+        runCatching { host.composeOwner.destroy() }
     }
 
     /** The controller's page-local content frame, outside any optional bounce wrapper. */
@@ -259,7 +392,8 @@ internal object ConversationTabsRuntime {
             val child = root.getChildAt(index)
             val name = child.javaClass.name
             if (name == "com.tencent.mm.ui.conversation.ConversationListView" ||
-                name == "com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView") {
+                name == "com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView"
+            ) {
                 if (child.visibility != View.GONE) return child
             }
         }
@@ -267,11 +401,14 @@ internal object ConversationTabsRuntime {
     }
 
     private fun setHostEnabled(host: Host, enabled: Boolean) {
+        val changed = host.enabled != enabled
         host.enabled = enabled
         host.dirty = true
         if (enabled) {
-            // INVISIBLE participates in measurement but cannot flash over the status bar.
-            host.strip.visibility = View.INVISIBLE
+            if (changed || host.strip.visibility == View.GONE) {
+                // INVISIBLE participates in measurement but cannot flash over the status bar.
+                host.strip.visibility = View.INVISIBLE
+            }
             observeGeometry(host)
         } else {
             stopObservingGeometry(host)
@@ -310,17 +447,20 @@ internal object ConversationTabsRuntime {
 
     private fun updateGeometry(host: Host): Boolean {
         if (!host.enabled || host.strip.parent !== host.fixedParent) return true
+        val darkNow = isDarkMode(host.root.context)
+        if (host.uiState.isDark != darkNow) {
+            host.uiState.isDark = darkNow
+        }
         if (host.dirty) {
             host.dirty = false
             val list = findConversationList(host.root)
             if (host.list !== list) {
                 restoreListGeometry(host)
                 host.list = list
-                host.baseTopMargin = null
-                host.appliedTopMargin = null
             }
             if (host.actionBar?.isAttachedToWindow != true ||
-                host.actionBar?.rootView !== host.root.rootView) {
+                host.actionBar?.rootView !== host.root.rootView
+            ) {
                 host.actionBar = host.root.rootView.findViewById(host.actionBarId)
             }
         }
@@ -329,47 +469,93 @@ internal object ConversationTabsRuntime {
         val stripHeight = host.strip.measuredHeight
         if (!host.root.isShown || actionBar == null || !actionBar.isShown ||
             actionBar.height <= 0 || host.fixedParent.height <= 0 ||
-            list?.parent !== host.root || stripHeight <= 0) {
+            list?.parent !== host.root || stripHeight <= 0
+        ) {
             host.strip.visibility = View.INVISIBLE
             return true
         }
-        val listParams = list.layoutParams as? RelativeLayout.LayoutParams ?: run {
-            host.strip.visibility = View.INVISIBLE
-            return true
+
+        // Prefer paddingTop + clipToPadding=false on the list ViewGroup so conversation rows
+        // scroll smoothly behind the floating Liquid Glass capsule just like FloatingBottomBar.
+        if (list is ViewGroup) {
+            host.usesPaddingOffset = true
+            val currentPad = list.paddingTop
+            if (host.appliedTopPadding != currentPad) {
+                host.baseTopPadding = currentPad
+            }
+            if (host.baseClipToPadding == null) {
+                host.baseClipToPadding = list.clipToPadding
+            }
+            if (list.clipToPadding) {
+                list.clipToPadding = false
+            }
+            val base = host.baseTopPadding ?: currentPad
+            val desired = base + stripHeight
+            if (desired != currentPad) {
+                host.appliedTopPadding = desired
+                list.setPadding(list.paddingLeft, desired, list.paddingRight, list.paddingBottom)
+                host.strip.visibility = View.INVISIBLE
+                return false
+            }
+            host.appliedTopPadding = currentPad
+        } else {
+            host.usesPaddingOffset = false
+            val listParams = list.layoutParams as? RelativeLayout.LayoutParams ?: run {
+                host.strip.visibility = View.INVISIBLE
+                return true
+            }
+            val current = listParams.topMargin
+            if (host.appliedTopMargin != current) host.baseTopMargin = current
+            val base = host.baseTopMargin ?: current
+            val desired = base + stripHeight
+            if (desired != current) {
+                listParams.topMargin = desired
+                host.appliedTopMargin = desired
+                list.layoutParams = listParams
+                host.strip.visibility = View.INVISIBLE
+                return false
+            }
+            host.appliedTopMargin = current
         }
-        val current = listParams.topMargin
-        if (host.appliedTopMargin != current) host.baseTopMargin = current
-        val base = host.baseTopMargin ?: current
-        val desired = base + stripHeight
-        if (desired != current) {
-            listParams.topMargin = desired
-            host.appliedTopMargin = desired
-            list.layoutParams = listParams
-            host.strip.visibility = View.INVISIBLE
-            // Let the native list lay out its header before displaying the added strip.
-            return false
-        }
-        host.appliedTopMargin = current
+
         actionBar.getLocationInWindow(host.titleLocation)
         host.fixedParent.getLocationInWindow(host.parentLocation)
         val visibleTop = host.titleLocation[1] + actionBar.height - host.parentLocation[1]
         val top = visibleTop + host.fixedParent.scrollY
         // Property translation follows the native pull-down without requesting another layout.
         if (host.strip.y != top.toFloat()) host.strip.y = top.toFloat()
-        host.strip.visibility = if (visibleTop >= 0 && visibleTop + stripHeight <= host.fixedParent.height)
-            View.VISIBLE else View.INVISIBLE
+        host.strip.visibility = if (visibleTop >= 0 && visibleTop + stripHeight <= host.fixedParent.height) {
+            View.VISIBLE
+        } else {
+            View.INVISIBLE
+        }
         return true
     }
 
     private fun restoreListGeometry(host: Host) {
         val list = host.list ?: return
-        val params = list.layoutParams as? RelativeLayout.LayoutParams ?: return
-        val base = host.baseTopMargin ?: return
-        // Do not overwrite a native margin update that has not yet reached our next layout.
-        if (params.topMargin == host.appliedTopMargin && params.topMargin != base) {
-            params.topMargin = base
-            list.layoutParams = params
+        if (host.usesPaddingOffset && list is ViewGroup) {
+            val basePad = host.baseTopPadding
+            if (basePad != null && list.paddingTop == host.appliedTopPadding && list.paddingTop != basePad) {
+                list.setPadding(list.paddingLeft, basePad, list.paddingRight, list.paddingBottom)
+            }
+            host.baseClipToPadding?.let { origClip ->
+                if (list.clipToPadding != origClip) list.clipToPadding = origClip
+            }
+        } else {
+            val params = list.layoutParams as? RelativeLayout.LayoutParams
+            val base = host.baseTopMargin
+            if (params != null && base != null &&
+                params.topMargin == host.appliedTopMargin && params.topMargin != base
+            ) {
+                params.topMargin = base
+                list.layoutParams = params
+            }
         }
+        host.usesPaddingOffset = false
+        host.baseTopPadding = null
+        host.appliedTopPadding = null
+        host.baseClipToPadding = null
         host.baseTopMargin = null
         host.appliedTopMargin = null
     }
@@ -397,7 +583,7 @@ internal object ConversationTabsRuntime {
                 val images = if (!next.enabled) emptyMap() else buildMap {
                     for (tab in next.tabs) {
                         if (ticket != revision.get()) return@runCatching
-                        if (tab.display == ConversationTabDisplay.NAME || tab.iconPath.isBlank()) continue
+                        if (tab.iconPath.isBlank()) continue
                         val bitmap = bitmaps.get(tab.iconPath) ?: ConversationTabsIconStore.loadBitmap(tab.iconPath)
                         if (bitmap != null) {
                             synchronized(reloadLock) {
@@ -414,21 +600,32 @@ internal object ConversationTabsRuntime {
                         synchronized(reloadLock) {
                             if (ticket != revision.get() || context !== owner) return@synchronized
                             pendingDelivery = null
-                            if (account != nextAccount) { selectedId = "all"; account = nextAccount }
-                            val changed = config != next
+                            if (account != nextAccount) {
+                                selectedId = "all"
+                                account = nextAccount
+                            }
+                            val filterRelevantChanged = config.enabled != next.enabled || config.tabs != next.tabs
                             config = next
                             loadedIcons = images
                             compiledFilters = filters
-                            if (config.tabs.none { it.id == selectedId }) selectedId = config.tabs.first { it.kind == ConversationTabKind.ALL }.id
+                            if (config.tabs.none { it.id == selectedId }) {
+                                selectedId = config.tabs.first { it.kind == ConversationTabKind.ALL }.id
+                            }
                             if (config.enabled && !ready) {
-                                DexInstallScheduler.schedule(ConversationTabsFeature.ID, "标签分组", DexInstallScheduler.Stage.BRIDGE) {
+                                DexInstallScheduler.schedule(
+                                    ConversationTabsFeature.ID,
+                                    "标签分组",
+                                    DexInstallScheduler.Stage.BRIDGE
+                                ) {
                                     if (context !== owner || lifecycle.get() != generation) return@schedule false
                                     val success = ConversationGroupHomeProjection.installTabs(owner)
                                     if (success) main.post {
                                         synchronized(reloadLock) {
                                             if (context === owner && lifecycle.get() == generation) {
                                                 ready = true
-                                                publish(); liveHosts().forEach(::render); requestRefresh()
+                                                publish()
+                                                liveHosts().forEach(::render)
+                                                requestRefresh()
                                             }
                                         }
                                     }
@@ -436,8 +633,9 @@ internal object ConversationTabsRuntime {
                                 }
                             }
                             publish()
+                            syncBadgeTracking()
                             liveHosts().forEach(::render)
-                            if (changed) requestRefresh()
+                            if (filterRelevantChanged) requestRefresh()
                             if (!config.enabled) bitmaps.evictAll()
                         }
                     }
@@ -449,30 +647,106 @@ internal object ConversationTabsRuntime {
         }
     }
 
+    private fun syncBadgeTracking() {
+        val shouldTrack = config.enabled && config.showBadges && account.isNotBlank() && liveHosts().isNotEmpty()
+        if (!shouldTrack) {
+            stopBadgeSubscription()
+            if (loadedBadges.isNotEmpty()) {
+                loadedBadges = emptyMap()
+                liveHosts().forEach { it.uiState.badges = emptyMap() }
+            }
+            return
+        }
+        if (badgeSubscription?.isActive != true) {
+            val api = WeChatApis.conversationChanges()
+            if (api != null) {
+                badgeSubscription = api.subscribe { scheduleBadgeRefresh() }
+            }
+        }
+        scheduleBadgeRefresh(immediate = true)
+    }
+
+    private fun stopBadgeSubscription() {
+        main.removeCallbacks(badgeRefreshRunnable)
+        badgeWorker.queue.clear()
+        badgeSubscription?.unsubscribe()
+        badgeSubscription = null
+    }
+
+    private fun scheduleBadgeRefresh(immediate: Boolean = false) {
+        main.removeCallbacks(badgeRefreshRunnable)
+        main.postDelayed(badgeRefreshRunnable, if (immediate) 40L else 250L)
+    }
+
+    private fun queryBadgesAsync() {
+        val snapshotConfig = config
+        val snapshotFilters = compiledFilters
+        if (!snapshotConfig.enabled || !snapshotConfig.showBadges) return
+        val db = WeChatApis.database() ?: return
+        badgeWorker.execute {
+            val counts = runCatching {
+                buildMap<String, Int> {
+                    for (tab in snapshotConfig.tabs) {
+                        val sql = if (tab.kind == ConversationTabKind.ALL) {
+                            "SELECT IFNULL(SUM(unReadCount),0) AS total FROM rconversation " +
+                                "WHERE unReadCount>0 AND username NOT GLOB 'wxid_hchat_group_*'"
+                        } else {
+                            val tabFilter = snapshotFilters[tab.id] ?: ConversationTabFilter(tab)
+                            "SELECT IFNULL(SUM(unReadCount),0) AS total FROM rconversation " +
+                                "WHERE unReadCount>0 AND (${tabFilter.predicate})"
+                        }
+                        val total = db.queryFirstString(sql, null, "total")?.trim()?.toIntOrNull() ?: 0
+                        if (total > 0) put(tab.id, total)
+                    }
+                }
+            }.getOrElse { emptyMap() }
+            main.post {
+                if (!config.enabled || !config.showBadges) return@post
+                if (loadedBadges != counts) {
+                    loadedBadges = counts
+                    liveHosts().forEach { it.uiState.badges = counts }
+                }
+            }
+        }
+    }
+
     private fun publish() {
-        filter = if (!ready || !config.enabled || account.isBlank() || liveHosts().isEmpty()) null else
+        filter = if (!ready || !config.enabled || account.isBlank() || liveHosts().isEmpty()) {
+            null
+        } else {
             compiledFilters[selectedId]
+        }
     }
 
     private fun clearChangedAccount() {
         if (account == ConversationTabsStore.accountKey()) return
+        stopBadgeSubscription()
         filter = null
         selectedId = "all"
         config = ConversationTabsConfig()
         compiledFilters = emptyMap()
         loadedIcons = emptyMap()
-        liveHosts().forEach {
-            setHostEnabled(it, false)
-            it.content.removeAllViews()
-            it.buttons.clear()
+        loadedBadges = emptyMap()
+        liveHosts().forEach { host ->
+            setHostEnabled(host, false)
+            host.uiState.config = config
+            host.uiState.selectedIndex = 0
+            host.uiState.icons = emptyMap()
+            host.uiState.badges = emptyMap()
         }
     }
 
-    private fun select(id: String) {
-        if (id == selectedId || config.tabs.none { it.id == id }) return
-        selectedId = id
+    private fun selectIndex(host: Host, index: Int) {
+        val tabs = config.tabs
+        val target = tabs.getOrNull(index) ?: return
+        performBottomBarHaptic(host.strip, config.vibrationEnabled, config.vibrationStrength)
+        if (target.id == selectedId) return
+        selectedId = target.id
         publish()
-        liveHosts().forEach(::highlight)
+        val resolvedIdx = resolveSelectedIndex(config, selectedId)
+        liveHosts().forEach { h ->
+            h.uiState.selectedIndex = resolvedIdx
+        }
         requestRefresh()
     }
 
@@ -482,75 +756,228 @@ internal object ConversationTabsRuntime {
     }
 
     private fun render(host: Host) {
-        setHostEnabled(host, config.enabled && account.isNotBlank())
-        host.content.removeAllViews()
-        host.buttons.clear()
-        if (!host.enabled) return
-        val ctx = host.root.context
-        val density = ctx.resources.displayMetrics.density
-        fun dp(value: Int) = (value * density + .5f).toInt()
-        val dark = ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        host.strip.setBackgroundColor(if (dark) Color.rgb(25, 25, 25) else Color.rgb(247, 247, 247))
-        config.tabs.forEach { tab ->
-            val button = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                minimumWidth = dp(48); minimumHeight = dp(48)
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                contentDescription = tab.name
-                isFocusable = true
-                setOnClickListener { select(tab.id) }
-            }
-            if (tab.display != ConversationTabDisplay.NAME) {
-                val bitmap = loadedIcons[tab.iconPath]
-                if (bitmap != null) {
-                    button.addView(ImageView(ctx).apply {
-                        setImageBitmap(bitmap); scaleType = ImageView.ScaleType.FIT_CENTER
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, LinearLayout.LayoutParams(dp(22), dp(22)))
-                } else {
-                    button.addView(TextView(ctx).apply { text = tab.icon; textSize = 18f
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
-                }
-            }
-            if (tab.display != ConversationTabDisplay.ICON) {
-                button.addView(TextView(ctx).apply {
-                    text = tab.name; textSize = 14f; setSingleLine()
-                    if (tab.display == ConversationTabDisplay.BOTH) setPadding(dp(6), 0, 0, 0)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-            }
-            host.content.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            host.buttons.add(tab.id to button)
-        }
-        highlight(host)
+        val active = config.enabled && account.isNotBlank() && config.tabs.isNotEmpty()
+        setHostEnabled(host, active)
+        if (!active) return
+        host.uiState.config = config
+        host.uiState.selectedIndex = resolveSelectedIndex(config, selectedId)
+        host.uiState.icons = loadedIcons
+        host.uiState.badges = loadedBadges
+        host.uiState.isDark = isDarkMode(host.root.context)
+        bindComposeIfNeeded(host)
+        host.dirty = true
     }
 
-    private fun highlight(host: Host) {
-        val dark = host.root.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val density = host.root.resources.displayMetrics.density
-        host.buttons.forEach { (id, button) ->
-            val selected = id == selectedId
-            button.isSelected = selected
-            button.background = if (selected) GradientDrawable().apply {
-                cornerRadius = 8 * density; setColor(if (dark) 0x3325BA73 else 0x1825BA73)
-            } else null
-            for (i in 0 until button.childCount) (button.getChildAt(i) as? TextView)?.let {
-                it.setTextColor(if (selected) 0xFF07A45E.toInt() else if (dark) Color.LTGRAY else Color.DKGRAY)
-                it.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+    private fun bindComposeIfNeeded(host: Host) {
+        if (host.composeBound) return
+        host.composeBound = true
+        host.composeOwner.attach()
+        host.composeView.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides host.composeOwner) {
+                val state = host.uiState
+                MiuixTheme(
+                    colors = if (state.isDark) darkColorScheme() else lightColorScheme()
+                ) {
+                    FloatingConversationTabsBar(
+                        sourceView = host.root,
+                        state = state,
+                        onSelectIndex = { idx -> selectIndex(host, idx) }
+                    )
+                }
             }
         }
     }
+
+    @Composable
+    private fun FloatingConversationTabsBar(
+        sourceView: View,
+        state: TabsUiState,
+        onSelectIndex: (Int) -> Unit
+    ) {
+        val cfg = state.config
+        val tabs = cfg.tabs
+        if (tabs.isEmpty()) return
+        val backdrop = rememberViewBackdrop(sourceView)
+        val contentColor = if (state.isDark) Color(0xFFE8E8E8) else Color(0xFF202020)
+        val selectedColor = MiuixTheme.colorScheme.primary
+        val showAnyLabel = !cfg.hideLabels && tabs.any { it.display != ConversationTabDisplay.ICON }
+        val baseSlotHeightDp = if (showAnyLabel) 46 else 36
+        val barHeight = (baseSlotHeightDp + cfg.verticalPadding * 2).dp
+        val verticalPad = cfg.verticalPadding.dp
+        val scrollable = tabs.size > 5
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = cfg.sideMargin.dp,
+                    end = cfg.sideMargin.dp,
+                    top = 4.dp,
+                    bottom = 4.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            val barContent: @Composable (Modifier) -> Unit = { barModifier ->
+                FloatingBottomBar(
+                    modifier = barModifier,
+                    selectedIndex = state.selectedIndex.coerceIn(0, tabs.lastIndex),
+                    onSelected = onSelectIndex,
+                    backdrop = backdrop,
+                    tabsCount = tabs.size,
+                    isBlurEnabled = cfg.glassEnabled,
+                    blurRadius = cfg.blurRadius.dp,
+                    floating = false,
+                    barHeight = barHeight,
+                    verticalPadding = verticalPad,
+                    overlayContent = if (cfg.showBadges) {
+                        {
+                            tabs.forEach { tab ->
+                                val count = state.badges[tab.id] ?: 0
+                                ConversationTabBadgeOverlay(
+                                    count = count,
+                                    showLabelSlot = showAnyLabel
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                ) { selectTab ->
+                    tabs.forEachIndexed { index, tab ->
+                        val selected = state.selectedIndex == index
+                        val showLabel = !cfg.hideLabels && tab.display != ConversationTabDisplay.ICON
+                        val showIcon = cfg.hideLabels || tab.display != ConversationTabDisplay.NAME
+                        FloatingBottomBarItem(
+                            onClick = { selectTab(index) },
+                            modifier = Modifier.defaultMinSize(minWidth = 56.dp)
+                        ) {
+                            if (showIcon) {
+                                val bmp = state.icons[tab.iconPath]
+                                Box(
+                                    modifier = Modifier.size(width = 36.dp, height = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (bmp != null) {
+                                        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                                        Image(
+                                            bitmap = imageBitmap,
+                                            contentDescription = tab.name,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        BasicText(
+                                            text = tab.icon,
+                                            style = TextStyle(
+                                                color = if (selected) selectedColor else contentColor,
+                                                fontSize = 17.sp,
+                                                lineHeight = 20.sp,
+                                                textAlign = TextAlign.Center
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            if (showLabel) {
+                                BasicText(
+                                    text = tab.name,
+                                    style = TextStyle(
+                                        color = if (selected) selectedColor else contentColor,
+                                        fontSize = if (showIcon) 11.sp else 13.sp,
+                                        lineHeight = if (showIcon) 14.sp else 16.sp,
+                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                        textAlign = TextAlign.Center
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (scrollable) {
+                Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    barContent(Modifier.width((tabs.size * 76).dp))
+                }
+            } else {
+                barContent(Modifier.fillMaxWidth())
+            }
+        }
+    }
+
+    @Composable
+    private fun RowScope.ConversationTabBadgeOverlay(
+        count: Int,
+        showLabelSlot: Boolean
+    ) {
+        Column(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 56.dp)
+                .fillMaxHeight()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.size(width = 40.dp, height = 24.dp)) {
+                if (count > 0) {
+                    val text = if (count > 99) "99+" else count.toString()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                            .background(Color(0xFFFF3B30), CircleShape)
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BasicText(
+                            text = text,
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (showLabelSlot) Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    private fun resolveSelectedIndex(cfg: ConversationTabsConfig, currentId: String): Int {
+        val idx = cfg.tabs.indexOfFirst { it.id == currentId }
+        return if (idx >= 0) idx else 0
+    }
+
+    private fun isDarkMode(ctx: android.content.Context): Boolean =
+        (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 
     fun destroy(owner: FeatureContext) {
         val generation = synchronized(reloadLock) {
             if (context !== owner) return
             ConversationTabsIconPicker.cancelAll()
             invalidateLoads()
-            listener?.let { HchatStorage.preferences(owner.hostContext(), ConversationTabsStore.PREFS_NAME)
-                .unregisterOnSharedPreferenceChangeListener(it) }
-            listener = null; context = null; filter = null; ready = false; account = ""
-            loadedIcons = emptyMap(); compiledFilters = emptyMap(); bitmaps.evictAll()
+            stopBadgeSubscription()
+            listener?.let {
+                HchatStorage.preferences(owner.hostContext(), ConversationTabsStore.PREFS_NAME)
+                    .unregisterOnSharedPreferenceChangeListener(it)
+            }
+            listener = null
+            context = null
+            filter = null
+            ready = false
+            account = ""
+            loadedIcons = emptyMap()
+            loadedBadges = emptyMap()
+            compiledFilters = emptyMap()
+            bitmaps.evictAll()
             hookedMainUi = null
             lifecycle.incrementAndGet()
         }

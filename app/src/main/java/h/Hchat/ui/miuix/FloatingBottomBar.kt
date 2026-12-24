@@ -243,10 +243,15 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     blurRadius: Dp = 4.dp,
     floating: Boolean = true,
+    barHeight: Dp = 64.dp,
+    verticalPadding: Dp = 4.dp,
     overlayContent: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
     val effectiveBlurEnabled = isBlurEnabled && Build.VERSION.SDK_INT >= 33
+    val effectiveBarHeight = barHeight.coerceAtLeast(32.dp)
+    val effectiveVerticalPadding = verticalPadding.coerceIn(0.dp, (effectiveBarHeight - 24.dp) / 2f)
+    val indicatorHeight = (effectiveBarHeight - effectiveVerticalPadding * 2).coerceAtLeast(24.dp)
     val isInDark = isSystemInDarkTheme()
     val pillShape = remember { CircleShape }
     val accentColor = MiuixTheme.colorScheme.primary
@@ -420,8 +425,8 @@ fun FloatingBottomBar(
                     }
                 )
                 .then(interactiveHighlight?.modifier ?: Modifier)
-                .height(64.dp)
-                .padding(4.dp),
+                .height(effectiveBarHeight)
+                .padding(horizontal = 4.dp, vertical = effectiveVerticalPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             content(selectDirectly)
@@ -454,7 +459,7 @@ fun FloatingBottomBar(
                             onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(interactiveHighlight?.modifier ?: Modifier)
-                        .height(56.dp)
+                        .height(indicatorHeight)
                         .padding(horizontal = 4.dp)
                         .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
                     verticalAlignment = Alignment.CenterVertically
@@ -512,7 +517,7 @@ fun FloatingBottomBar(
                                 alpha = dampedDragAnimation.pressProgress,
                             )
                         }
-                        .height(56.dp)
+                        .height(indicatorHeight)
                         .width(tabWidthDp)
                 )
             } else {
@@ -526,7 +531,7 @@ fun FloatingBottomBar(
                         .then(dampedDragAnimation.modifier)
                         .clip(pillShape)
                         .background(accentColor.copy(alpha = 0.15f), pillShape)
-                        .height(56.dp)
+                        .height(indicatorHeight)
                         .width(tabWidthDp)
                 )
             }
@@ -538,7 +543,7 @@ fun FloatingBottomBar(
                     .matchParentSize()
                     .clearAndSetSemantics {}
                     .graphicsLayer { translationX = panelOffset }
-                    .padding(4.dp),
+                    .padding(horizontal = 4.dp, vertical = effectiveVerticalPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 content = overlayContent
             )

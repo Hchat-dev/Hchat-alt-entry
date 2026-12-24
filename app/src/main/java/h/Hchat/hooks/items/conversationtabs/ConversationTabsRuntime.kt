@@ -5,12 +5,15 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import android.widget.HeaderViewListAdapter
+import android.widget.ListView
 import android.widget.TextView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -166,6 +169,8 @@ internal object ConversationTabsRuntime {
         val parentLocation: IntArray = IntArray(2),
         val tmpLocation: IntArray = IntArray(2),
         val hiddenDuplicateBars: WeakHashMap<View, Pair<Int, Float>> = WeakHashMap(),
+        var safeTopPosition: Int = -1,
+        var tabSwitchGuardUntilMs: Long = 0L,
         var enabled: Boolean = false,
         var dirty: Boolean = true,
         var observer: ViewTreeObserver? = null,
@@ -506,8 +511,179 @@ internal object ConversationTabsRuntime {
             val stripWindowTop = host.parentLocation[1] + visibleTop
             val stripWindowBottom = stripWindowTop + stripHeight
             hideDuplicateActionBarBehindStrip(host, actionBar, stripWindowTop, stripWindowBottom)
+            if (guardMiniProgramHeaderDuringTabSwitch(host, list)) {
+                return false
+            }
+            observeNormalSafeTopPosition(host, list)
         }
         return true
+    }
+
+    private fun isMiniProgramHeaderView(view: View, screenHeight: Int): Boolean {
+        val name = view.javaClass.name
+        if (name.contains("AppBrand", ignoreCase = true) ||
+            name.contains("DynamicBg", ignoreCase = true) ||
+            name.contains("Desktop", ignoreCase = true) ||
+            name.contains("TwoLevel", ignoreCase = true)
+        ) {
+            return true
+        }
+        val h = maxOf(view.height, view.measuredHeight)
+        return h >= (screenHeight * 0.28f).toInt().coerceAtLeast(1)
+    }
+
+    private fun resolveSafeTopPosition(host: Host, list: View): Int {
+        val screenHeight = list.resources.displayMetrics.heightPixels
+        if (list is ListView) {
+            val headerCount = list.headerViewsCount
+            if (headerCount <= 0) return 0
+            // Inspect actual header views via HeaderViewListAdapter to skip WeChat's pull-down mini-program header(s).
+            val adapter = list.adapter
+            val headerInfos = if (adapter is HeaderViewListAdapter) {
+                runCatching {
+                    val field = KavaReflector.findFieldRecursive(adapter.javaClass, "mHeaderViewInfos")
+                    field?.let { KavaReflector.readField(it, adapter) as? List<*> }
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (headerInfos != null && headerInfos.isNotEmpty()) {
+                var firstSafe = -1
+                for (pos in headerInfos.indices) {
+                    val info = headerInfos[pos] ?: continue
+                    val headerView = runCatching {
+                        val vf = KavaReflector.findFieldRecursive(info.javaClass, "view")
+                        vf?.let { KavaReflector.readField(it, info) as? View }
+                    }.getOrNull() ?: continue
+                    if (headerView.visibility == View.GONE) continue
+                    if (isMiniProgramHeaderView(headerView, screenHeight)) continue
+                    val h = maxOf(headerView.height, headerView.measuredHeight)
+                    if (h > 0) {
+                        firstSafe = pos
+                        break
+                    }
+                }
+                if (firstSafe >= 0) return firstSafe
+            }
+            // Fallback: check currently attached header children or jump directly to the first conversation row.
+            val firstVis = list.firstVisiblePosition
+            for (pos in 0 until headerCount) {
+                val idx = pos - firstVis
+                if (idx in 0 until list.childCount) {
+                    val child = list.getChildAt(idx)
+                    if (child.visibility != View.GONE && child.height > 0 &&
+                        !isMiniProgramHeaderView(child, screenHeight)
+                    ) {
+                        return pos
+                    }
+                }
+            }
+            if (host.safeTopPosition in 1..headerCount) return host.safeTopPosition
+            return headerCount.coerceAtLeast(1)
+        }
+        return if (host.safeTopPosition >= 1) host.safeTopPosition else 1
+    }
+
+    private fun observeNormalSafeTopPosition(host: Host, list: View) {
+        if (SystemClock.uptimeMillis() <= host.tabSwitchGuardUntilMs) return
+        if (list !is ListView) return
+        val headerCount = list.headerViewsCount
+        if (headerCount <= 0 || list.childCount == 0) return
+        val firstVis = list.firstVisiblePosition
+        if (firstVis in 1..headerCount) {
+            val child0 = list.getChildAt(0)
+            val screenHeight = list.resources.displayMetrics.heightPixels
+            if (child0 != null && child0.top >= -4 && !isMiniProgramHeaderView(child0, screenHeight)) {
+                if (host.safeTopPosition < 0 || firstVis < host.safeTopPosition) {
+                    host.safeTopPosition = firstVis
+                }
+            }
+        }
+    }
+
+    private fun isMiniProgramHeaderExposed(list: View, safePos: Int): Boolean {
+        val screenHeight = list.resources.displayMetrics.heightPixels
+        if (list is ListView) {
+            if (list.childCount == 0) return false
+            val firstVis = list.firstVisiblePosition
+            val child0 = list.getChildAt(0) ?: return false
+            if (firstVis == 0 && isMiniProgramHeaderView(child0, screenHeight) && child0.bottom > 4) {
+                return true
+            }
+            if (firstVis < safePos && child0.bottom > 4 && isMiniProgramHeaderView(child0, screenHeight)) {
+                return true
+            }
+            return false
+        }
+        if (list is ViewGroup && list.childCount > 0) {
+            val child0 = list.getChildAt(0)
+            if (child0 != null && isMiniProgramHeaderView(child0, screenHeight) && child0.bottom > 4) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun guardMiniProgramHeaderDuringTabSwitch(host: Host, list: View): Boolean {
+        if (SystemClock.uptimeMillis() > host.tabSwitchGuardUntilMs) return false
+        val safePos = resolveSafeTopPosition(host, list)
+        if (!isMiniProgramHeaderExposed(list, safePos)) return false
+        snapListToSafeTop(host, list, force = true)
+        return true
+    }
+
+    private fun snapListToSafeTop(host: Host, list: View, force: Boolean) {
+        val safePos = resolveSafeTopPosition(host, list)
+        if (list is ListView) {
+            runCatching { list.smoothScrollBy(0, 0) }
+            val count = list.adapter?.count ?: 0
+            if (count <= 0) return
+            val targetPos = safePos.coerceIn(0, count - 1)
+            val needSnap = force || list.firstVisiblePosition != targetPos ||
+                (list.childCount > 0 && list.getChildAt(0).top < 0)
+            if (needSnap) {
+                runCatching {
+                    // Abort any pending pull-down mini-program open animation if exposed.
+                    if (isMiniProgramHeaderExposed(list, targetPos)) {
+                        KavaReflector.findMethodRecursive(list.javaClass, "closeHeader")
+                            ?.takeIf { it.parameterTypes.isEmpty() }
+                            ?.invoke(list)
+                    }
+                }
+                runCatching { list.setSelectionFromTop(targetPos, 0) }
+            }
+            return
+        }
+        // ConversationRecyclerView path.
+        runCatching {
+            KavaReflector.findMethodRecursive(list.javaClass, "stopScroll")
+                ?.takeIf { it.parameterTypes.isEmpty() }
+                ?.invoke(list)
+        }
+        if (force) {
+            runCatching {
+                KavaReflector.findMethodRecursive(list.javaClass, "scrollToPosition", Integer.TYPE)
+                    ?.invoke(list, safePos)
+            }
+        }
+    }
+
+    private fun scheduleTabSwitchTopGuards() {
+        val check = Runnable {
+            val now = SystemClock.uptimeMillis()
+            liveHosts().forEach { h ->
+                if (!h.enabled || now > h.tabSwitchGuardUntilMs) return@forEach
+                val list = h.list ?: return@forEach
+                val safePos = resolveSafeTopPosition(h, list)
+                if (isMiniProgramHeaderExposed(list, safePos)) {
+                    snapListToSafeTop(h, list, force = true)
+                }
+            }
+        }
+        main.postDelayed(check, 110L)
+        main.postDelayed(check, 240L)
+        main.postDelayed(check, 420L)
+        main.postDelayed(check, 620L)
     }
 
     /**
@@ -868,6 +1044,23 @@ internal object ConversationTabsRuntime {
         val target = tabs.getOrNull(index) ?: return
         performBottomBarHaptic(host.strip, config.vibrationEnabled, config.vibrationStrength)
         if (target.id == selectedId) return
+        val guardUntil = SystemClock.uptimeMillis() + 750L
+        liveHosts().forEach { h ->
+            h.tabSwitchGuardUntilMs = guardUntil
+            h.list?.let { list ->
+                val safePos = resolveSafeTopPosition(h, list)
+                val scrolledDown = if (list is ListView) {
+                    list.firstVisiblePosition > safePos ||
+                        (list.firstVisiblePosition == safePos && list.childCount > 0 && list.getChildAt(0).top < 0) ||
+                        isMiniProgramHeaderExposed(list, safePos)
+                } else {
+                    true
+                }
+                if (scrolledDown) {
+                    snapListToSafeTop(h, list, force = true)
+                }
+            }
+        }
         selectedId = target.id
         publish()
         val resolvedIdx = resolveSelectedIndex(config, selectedId)
@@ -875,6 +1068,7 @@ internal object ConversationTabsRuntime {
             h.uiState.selectedIndex = resolvedIdx
         }
         requestRefresh()
+        scheduleTabSwitchTopGuards()
     }
 
     private fun requestRefresh() {

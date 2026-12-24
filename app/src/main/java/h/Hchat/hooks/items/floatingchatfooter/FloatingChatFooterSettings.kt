@@ -17,6 +17,8 @@ data class FloatingChatFooterConfig(
     val cornerRadius: Int,
     val bottomMargin: Int,
     val sideMargin: Int,
+    val inputPaddingLeft: Int,
+    val inputPaddingRight: Int,
     val menuGlassEnabled: Boolean,
     val menuLiquidGlass: Boolean,
     val menuCornerRadius: Int,
@@ -42,6 +44,8 @@ object FloatingChatFooterSettings {
     const val KEY_CORNER_RADIUS = "corner_radius"
     const val KEY_BOTTOM_MARGIN = "bottom_margin"
     const val KEY_SIDE_MARGIN = "side_margin"
+    const val KEY_INPUT_PADDING_LEFT = "input_padding_left"
+    const val KEY_INPUT_PADDING_RIGHT = "input_padding_right"
     const val KEY_STYLE_VERSION = "style_version"
 
     const val KEY_MENU_GLASS_ENABLE = "menu_glass_enable"
@@ -66,6 +70,8 @@ object FloatingChatFooterSettings {
     const val DEFAULT_CORNER_RADIUS = 24
     const val DEFAULT_BOTTOM_MARGIN = 8
     const val DEFAULT_SIDE_MARGIN = 14
+    const val DEFAULT_INPUT_PADDING_LEFT = 12
+    const val DEFAULT_INPUT_PADDING_RIGHT = 12
 
     const val DEFAULT_MENU_GLASS_ENABLE = false
     const val DEFAULT_MENU_LIQUID_GLASS = true
@@ -88,6 +94,8 @@ object FloatingChatFooterSettings {
     const val MAX_BOTTOM_MARGIN = 24
     const val MIN_SIDE_MARGIN = 0
     const val MAX_SIDE_MARGIN = 18
+    const val MIN_INPUT_PADDING = 0
+    const val MAX_INPUT_PADDING = 32
 
     const val MIN_MENU_CORNER_RADIUS = 8
     const val MAX_MENU_CORNER_RADIUS = 32
@@ -115,6 +123,12 @@ object FloatingChatFooterSettings {
             cornerRadius = normalizeCornerRadius(prefs.getInt(KEY_CORNER_RADIUS, DEFAULT_CORNER_RADIUS)),
             bottomMargin = normalizeBottomMargin(prefs.getInt(KEY_BOTTOM_MARGIN, DEFAULT_BOTTOM_MARGIN)),
             sideMargin = normalizeSideMargin(prefs.getInt(KEY_SIDE_MARGIN, DEFAULT_SIDE_MARGIN)),
+            inputPaddingLeft = normalizeInputPadding(
+                prefs.getInt(KEY_INPUT_PADDING_LEFT, DEFAULT_INPUT_PADDING_LEFT)
+            ),
+            inputPaddingRight = normalizeInputPadding(
+                prefs.getInt(KEY_INPUT_PADDING_RIGHT, DEFAULT_INPUT_PADDING_RIGHT)
+            ),
             menuGlassEnabled = prefs.getBoolean(KEY_MENU_GLASS_ENABLE, DEFAULT_MENU_GLASS_ENABLE),
             menuLiquidGlass = prefs.getBoolean(KEY_MENU_LIQUID_GLASS, DEFAULT_MENU_LIQUID_GLASS),
             menuCornerRadius = normalizeMenuCornerRadius(
@@ -148,6 +162,8 @@ object FloatingChatFooterSettings {
             .putInt(KEY_CORNER_RADIUS, DEFAULT_CORNER_RADIUS)
             .putInt(KEY_BOTTOM_MARGIN, DEFAULT_BOTTOM_MARGIN)
             .putInt(KEY_SIDE_MARGIN, DEFAULT_SIDE_MARGIN)
+            .putInt(KEY_INPUT_PADDING_LEFT, DEFAULT_INPUT_PADDING_LEFT)
+            .putInt(KEY_INPUT_PADDING_RIGHT, DEFAULT_INPUT_PADDING_RIGHT)
             .apply()
     }
 
@@ -174,7 +190,9 @@ object FloatingChatFooterSettings {
             key == KEY_DISPERSION ||
             key == KEY_CORNER_RADIUS ||
             key == KEY_BOTTOM_MARGIN ||
-            key == KEY_SIDE_MARGIN
+            key == KEY_SIDE_MARGIN ||
+            key == KEY_INPUT_PADDING_LEFT ||
+            key == KEY_INPUT_PADDING_RIGHT
     }
 
     fun isMenuPreferenceKey(key: String?): Boolean {
@@ -194,6 +212,7 @@ object FloatingChatFooterSettings {
     fun normalizeCornerRadius(value: Int): Int = value.coerceIn(MIN_CORNER_RADIUS, MAX_CORNER_RADIUS)
     fun normalizeBottomMargin(value: Int): Int = value.coerceIn(MIN_BOTTOM_MARGIN, MAX_BOTTOM_MARGIN)
     fun normalizeSideMargin(value: Int): Int = value.coerceIn(MIN_SIDE_MARGIN, MAX_SIDE_MARGIN)
+    fun normalizeInputPadding(value: Int): Int = value.coerceIn(MIN_INPUT_PADDING, MAX_INPUT_PADDING)
     fun normalizeMenuCornerRadius(value: Int): Int =
         value.coerceIn(MIN_MENU_CORNER_RADIUS, MAX_MENU_CORNER_RADIUS)
     fun normalizeMenuBlurRadius(value: Int): Int =

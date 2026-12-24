@@ -48,6 +48,8 @@ internal fun FloatingChatFooterMiuixPage(
     var cornerRadius by remember { mutableIntStateOf(initial.cornerRadius) }
     var bottomMargin by remember { mutableIntStateOf(initial.bottomMargin) }
     var sideMargin by remember { mutableIntStateOf(initial.sideMargin) }
+    var inputPaddingLeft by remember { mutableIntStateOf(initial.inputPaddingLeft) }
+    var inputPaddingRight by remember { mutableIntStateOf(initial.inputPaddingRight) }
     var menuGlassEnabled by remember { mutableStateOf(initial.menuGlassEnabled) }
     var menuLiquidGlass by remember { mutableStateOf(initial.menuLiquidGlass) }
     var menuCornerRadius by remember { mutableIntStateOf(initial.menuCornerRadius) }
@@ -240,6 +242,32 @@ internal fun FloatingChatFooterMiuixPage(
                             }
                         )
                         InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "输入框左内边距 ${inputPaddingLeft}dp",
+                            value = inputPaddingLeft,
+                            valueRange = FloatingChatFooterSettings.MIN_INPUT_PADDING..FloatingChatFooterSettings.MAX_INPUT_PADDING,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                inputPaddingLeft = FloatingChatFooterSettings.normalizeInputPadding(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_INPUT_PADDING_LEFT, inputPaddingLeft).apply()
+                            }
+                        )
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "输入框右内边距 ${inputPaddingRight}dp",
+                            value = inputPaddingRight,
+                            valueRange = FloatingChatFooterSettings.MIN_INPUT_PADDING..FloatingChatFooterSettings.MAX_INPUT_PADDING,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                inputPaddingRight = FloatingChatFooterSettings.normalizeInputPadding(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_INPUT_PADDING_RIGHT, inputPaddingRight).apply()
+                            }
+                        )
+                        InsetDivider()
                         ActionRow(
                             title = "恢复默认样式",
                             summary = "还原圆角、间距和玻璃参数",
@@ -254,6 +282,8 @@ internal fun FloatingChatFooterMiuixPage(
                                 cornerRadius = FloatingChatFooterSettings.DEFAULT_CORNER_RADIUS
                                 bottomMargin = FloatingChatFooterSettings.DEFAULT_BOTTOM_MARGIN
                                 sideMargin = FloatingChatFooterSettings.DEFAULT_SIDE_MARGIN
+                                inputPaddingLeft = FloatingChatFooterSettings.DEFAULT_INPUT_PADDING_LEFT
+                                inputPaddingRight = FloatingChatFooterSettings.DEFAULT_INPUT_PADDING_RIGHT
                             }
                         )
                     }

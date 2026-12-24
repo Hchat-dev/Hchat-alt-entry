@@ -758,15 +758,39 @@ internal class FloatingChatFooterController(
                 row.setPadding(desiredLeft, saved.top, desiredRight, saved.bottom)
             }
         }
-        refs.inputEditPill?.let { pill ->
-            val saved = savePaddingIfNeeded(pill)
-            val minHorizontalPx = (12f * density).roundToInt()
-            val desiredLeft = maxOf(saved.left, minHorizontalPx)
-            val desiredRight = maxOf(saved.right, minHorizontalPx)
-            if (pill.paddingLeft != desiredLeft || pill.paddingRight != desiredRight ||
-                pill.paddingTop != saved.top || pill.paddingBottom != saved.bottom
+        val desiredInputLeftPx = (config.inputPaddingLeft * density).roundToInt()
+        val desiredInputRightPx = (config.inputPaddingRight * density).roundToInt()
+        val inputPill = refs.inputEditPill
+        val inputEdit = refs.inputEditText
+        if (inputPill != null) {
+            val saved = savePaddingIfNeeded(inputPill)
+            if (inputPill.paddingLeft != desiredInputLeftPx || inputPill.paddingRight != desiredInputRightPx ||
+                inputPill.paddingTop != saved.top || inputPill.paddingBottom != saved.bottom
             ) {
-                pill.setPadding(desiredLeft, saved.top, desiredRight, saved.bottom)
+                inputPill.setPadding(desiredInputLeftPx, saved.top, desiredInputRightPx, saved.bottom)
+            }
+            // Clear native horizontal padding on the inner EditText (and any wrapper between it and pill)
+            // so custom left/right padding controls text placement accurately down to 0dp.
+            if (inputEdit != null && inputEdit !== inputPill) {
+                var cur: View? = inputEdit
+                var hops = 0
+                while (cur != null && cur !== inputPill && hops < 4) {
+                    val savedInner = savePaddingIfNeeded(cur)
+                    if (cur.paddingLeft != 0 || cur.paddingRight != 0 ||
+                        cur.paddingTop != savedInner.top || cur.paddingBottom != savedInner.bottom
+                    ) {
+                        cur.setPadding(0, savedInner.top, 0, savedInner.bottom)
+                    }
+                    cur = cur.parent as? View
+                    hops++
+                }
+            }
+        } else if (inputEdit != null) {
+            val saved = savePaddingIfNeeded(inputEdit)
+            if (inputEdit.paddingLeft != desiredInputLeftPx || inputEdit.paddingRight != desiredInputRightPx ||
+                inputEdit.paddingTop != saved.top || inputEdit.paddingBottom != saved.bottom
+            ) {
+                inputEdit.setPadding(desiredInputLeftPx, saved.top, desiredInputRightPx, saved.bottom)
             }
         }
         refs.voiceRecordButton?.let { btn ->

@@ -84,6 +84,7 @@ private class HomeListCardRuntime(
     private val prefs = HomeListCardSettings.preferences(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val controllers = WeakHashMap<Activity, LauncherListCardController>()
+    private val contactControllers = WeakHashMap<Activity, ContactProfileCardController>()
     private val popupHooks = ArrayList<XC_MethodHook.Unhook>()
     private val activeMenuSessions = Collections.synchronizedMap(WeakHashMap<View, PopupMenuGlassSession>())
 
@@ -98,17 +99,30 @@ private class HomeListCardRuntime(
 
     private val activityCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
-            if (!active || !isLauncherActivity(activity)) return
+            if (!active) return
+            val isLauncher = isLauncherActivity(activity)
+            val isContact = !isLauncher && isContactProfileActivity(activity)
+            if (!isLauncher && !isContact) return
             mainHandler.post {
                 if (!active || activity.isFinishing || activity.isDestroyed) return@post
-                syncActivity(activity, config)
+                if (isLauncher) {
+                    syncActivity(activity, config)
+                } else {
+                    syncContactProfileActivity(activity, config)
+                }
             }
         }
 
         override fun onActivityDestroyed(activity: Activity) {
-            if (!isLauncherActivity(activity)) return
+            val isLauncher = isLauncherActivity(activity)
+            val isContact = !isLauncher && isContactProfileActivity(activity)
+            if (!isLauncher && !isContact) return
             mainHandler.post {
-                controllers.remove(activity)?.destroy()
+                if (isLauncher) {
+                    controllers.remove(activity)?.destroy()
+                } else {
+                    contactControllers.remove(activity)?.destroy()
+                }
             }
         }
 
@@ -123,7 +137,8 @@ private class HomeListCardRuntime(
         if (!active) return@OnSharedPreferenceChangeListener
         val listChanged = HomeListCardSettings.isListPreferenceKey(key)
         val menuChanged = HomeListCardSettings.isMenuPreferenceKey(key)
-        if (!listChanged && !menuChanged) return@OnSharedPreferenceChangeListener
+        val contactChanged = HomeListCardSettings.isContactProfilePreferenceKey(key)
+        if (!listChanged && !menuChanged && !contactChanged) return@OnSharedPreferenceChangeListener
         mainHandler.post {
             if (!active) return@post
             val next = HomeListCardSettings.read(prefs)
@@ -138,15 +153,27 @@ private class HomeListCardRuntime(
                     sessions.forEach { it.updateStyle(style) }
                 }
             }
-            if (!listChanged) return@post
-            val cur = WeChatApis.currentActivity()?.currentActivity()
-            if (cur != null && isLauncherActivity(cur)) {
-                syncActivity(cur, next)
+            if (listChanged) {
+                val cur = WeChatApis.currentActivity()?.currentActivity()
+                if (cur != null && isLauncherActivity(cur)) {
+                    syncActivity(cur, next)
+                }
+                controllers.values.toList().forEach { it.updateConfig(next) }
+                if (!next.enabled && !next.profileEnabled) {
+                    controllers.values.toList().forEach(LauncherListCardController::destroy)
+                    controllers.clear()
+                }
             }
-            controllers.values.toList().forEach { it.updateConfig(next) }
-            if (!next.enabled && !next.profileEnabled) {
-                controllers.values.toList().forEach(LauncherListCardController::destroy)
-                controllers.clear()
+            if (contactChanged) {
+                val cur = WeChatApis.currentActivity()?.currentActivity()
+                if (cur != null && isContactProfileActivity(cur)) {
+                    syncContactProfileActivity(cur, next)
+                }
+                contactControllers.values.toList().forEach { it.updateConfig(next) }
+                if (!next.contactProfileEnabled) {
+                    contactControllers.values.toList().forEach(ContactProfileCardController::destroy)
+                    contactControllers.clear()
+                }
             }
         }
     }
@@ -157,9 +184,11 @@ private class HomeListCardRuntime(
         installListMenuPopupHooks()
         mainHandler.post {
             if (!active) return@post
-            val cur = WeChatApis.currentActivity()?.currentActivity()
-            if (cur != null && isLauncherActivity(cur)) {
+            val cur = WeChatApis.currentActivity()?.currentActivity() ?: return@post
+            if (isLauncherActivity(cur)) {
                 syncActivity(cur, config)
+            } else if (isContactProfileActivity(cur)) {
+                syncContactProfileActivity(cur, config)
             }
         }
     }
@@ -176,6 +205,8 @@ private class HomeListCardRuntime(
         mainHandler.post {
             controllers.values.toList().forEach(LauncherListCardController::destroy)
             controllers.clear()
+            contactControllers.values.toList().forEach(ContactProfileCardController::destroy)
+            contactControllers.clear()
             val sessions = synchronized(activeMenuSessions) {
                 activeMenuSessions.values.toList().also { activeMenuSessions.clear() }
             }
@@ -384,9 +415,25 @@ private class HomeListCardRuntime(
         controller.updateConfig(cfg)
     }
 
+    private fun syncContactProfileActivity(activity: Activity, cfg: HomeListCardConfig) {
+        if (!cfg.contactProfileEnabled) {
+            contactControllers.remove(activity)?.destroy()
+            return
+        }
+        val controller = contactControllers.getOrPut(activity) {
+            ContactProfileCardController(activity, cfg).also { it.attach() }
+        }
+        controller.updateConfig(cfg)
+    }
+
     private fun isLauncherActivity(activity: Activity): Boolean {
         val name = activity.javaClass.name
         return name == "com.tencent.mm.ui.LauncherUI" || name == "com.tencent.mm.ui.HomeUI"
+    }
+
+    private fun isContactProfileActivity(activity: Activity): Boolean {
+        val name = activity.javaClass.name
+        return name == "com.tencent.mm.plugin.profile.ui.ContactInfoUI"
     }
 }
 
@@ -2207,5 +2254,1158 @@ private class LauncherListCardController(
         private val customTextColorSetterCache = ConcurrentHashMap<Class<*>, Method>()
         private val customTextGetterCache = ConcurrentHashMap<Class<*>, Method>()
         private val NO_METHOD_SENTINEL: Method = Any::class.java.getMethod("toString")
+    }
+}
+
+/**
+ * Liquid Glass & white-backdrop-free immersification controller for WeChat's
+ * contact / self profile page (`com.tencent.mm.plugin.profile.ui.ContactInfoUI`).
+ */
+private class ContactProfileCardController(
+    private val activity: Activity,
+    initialConfig: HomeListCardConfig
+) {
+    private var config: HomeListCardConfig = initialConfig
+    private var styleSignature: Int = computeSignature(initialConfig, isNightMode(activity))
+    private var attached = false
+    private var destroyed = false
+    private var lastFullScanMs = 0L
+
+    private var trackedListRef = WeakReference<ViewGroup>(null)
+    private val styledHeaders = WeakHashMap<View, RowSavedState>()
+    private val styledRows = WeakHashMap<View, RowSavedState>()
+    private val savedInnerPaddings = WeakHashMap<View, SavedPadding>()
+    private val savedListDividers = WeakHashMap<ListView, SavedListDivider>()
+    private val savedListOverscrolls = WeakHashMap<ListView, Drawable?>()
+    private val clearedInnerBgs = WeakHashMap<View, Drawable?>()
+    private val clearedInnerFgs = WeakHashMap<View, Drawable?>()
+    private val clearedImageDrawables = WeakHashMap<ImageView, Drawable?>()
+    private val hiddenDividers = WeakHashMap<View, Int>()
+    private val syncedChromeBgs = WeakHashMap<View, Drawable?>()
+    private val savedStatusBarLayouts = WeakHashMap<ViewGroup, Int>()
+    private val savedStatusBarFields = WeakHashMap<ViewGroup, MutableList<SavedStatusBarField>>()
+    private val solidWhiteDrawableCache = WeakHashMap<Drawable, Boolean>()
+    private val tmpLoc = IntArray(2)
+    private var savedStatusBar: SavedStatusBarState? = null
+
+    private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+        if (!destroyed && config.contactProfileEnabled) {
+            onPreDrawTick()
+        }
+        true
+    }
+
+    fun attach() {
+        if (destroyed || attached) return
+        val decor = activity.window?.decorView ?: return
+        val vto = decor.viewTreeObserver
+        if (vto.isAlive) {
+            vto.addOnPreDrawListener(preDrawListener)
+            attached = true
+        }
+        decor.post { if (!destroyed) scanAndApply(forceRefresh = true) }
+    }
+
+    fun updateConfig(next: HomeListCardConfig) {
+        if (destroyed) return
+        config = next
+        if (!next.contactProfileEnabled) {
+            restoreAll()
+            return
+        }
+        val nextSig = computeSignature(next, isNightMode(activity))
+        val changed = nextSig != styleSignature
+        styleSignature = nextSig
+        scanAndApply(forceRefresh = changed)
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        val decor = activity.window?.decorView
+        if (decor != null && attached) {
+            val vto = decor.viewTreeObserver
+            if (vto.isAlive) vto.removeOnPreDrawListener(preDrawListener)
+        }
+        attached = false
+        restoreAll()
+        trackedListRef = WeakReference(null)
+    }
+
+    private fun onPreDrawTick() {
+        val decor = activity.window?.decorView ?: return
+        if (!decor.isAttachedToWindow || decor.windowVisibility != View.VISIBLE) return
+        val isDark = isNightMode(activity)
+        val nextSig = computeSignature(config, isDark)
+        val force = nextSig != styleSignature
+        if (force) {
+            styleSignature = nextSig
+        }
+        val now = SystemClock.uptimeMillis()
+        val cachedList = trackedListRef.get()
+        if (force || cachedList == null || !cachedList.isAttachedToWindow ||
+            (now - lastFullScanMs) >= FULL_SCAN_INTERVAL_MS
+        ) {
+            scanAndApply(forceRefresh = force)
+            return
+        }
+        applyChromeImmersive(decor, cachedList, isDark)
+        if (cachedList.isShown && cachedList.visibility == View.VISIBLE) {
+            applyToList(cachedList, isDark, forceRefresh = false)
+        }
+    }
+
+    private fun scanAndApply(forceRefresh: Boolean) {
+        val decor = activity.window?.decorView ?: return
+        if (!decor.isAttachedToWindow) return
+        lastFullScanMs = SystemClock.uptimeMillis()
+        val isDark = isNightMode(activity)
+        val list = findMainProfileList(decor)
+        trackedListRef = WeakReference(list)
+        applyChromeImmersive(decor, list, isDark)
+        if (list != null && list.isShown && list.visibility == View.VISIBLE) {
+            applyToList(list, isDark, forceRefresh)
+        }
+    }
+
+    private fun findMainProfileList(decor: View): ViewGroup? {
+        val byId = decor.findViewById<View>(android.R.id.list)
+        if (byId is ViewGroup && (byId is AbsListView || isRecyclerView(byId)) &&
+            byId.visibility == View.VISIBLE
+        ) {
+            return byId
+        }
+        val screenW = activity.resources.displayMetrics.widthPixels
+        var best: ViewGroup? = null
+        var bestArea = 0L
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            val tag = v.tag as? String
+            if (tag != null && tag.startsWith("Hchat_")) return
+            if ((v is AbsListView || isRecyclerView(v)) && v is ViewGroup) {
+                if (v.width >= (screenW * 0.7f).roundToInt() && v.height >= (screenW * 0.25f).roundToInt()) {
+                    val area = v.width.toLong() * v.height.toLong()
+                    if (area > bestArea) {
+                        bestArea = area
+                        best = v
+                    }
+                    return
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(decor)
+        return best
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyChromeImmersive(decor: View, mainList: ViewGroup?, isDark: Boolean) {
+        val window = activity.window ?: return
+        val density = activity.resources.displayMetrics.density
+        val hasWallpaper = mainList != null && hasNonColorBackgroundAncestor(mainList, isDark)
+        val targetColor = if (hasWallpaper) {
+            AndroidColor.TRANSPARENT
+        } else {
+            resolvePageBgColor(mainList, isDark)
+        }
+
+        if (savedStatusBar == null) {
+            val attrs = window.attributes
+            val lightStatusAppearance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    window.insetsController?.systemBarsAppearance?.and(
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            savedStatusBar = SavedStatusBarState(
+                statusBarColor = window.statusBarColor,
+                contrastEnforced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isStatusBarContrastEnforced
+                } else {
+                    null
+                },
+                hadDrawsSystemBarBackgrounds =
+                    (attrs.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) != 0,
+                hadTranslucentStatus =
+                    (attrs.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS) != 0,
+                originalSystemUiVisibility = decor.systemUiVisibility,
+                originalLightStatusAppearance = lightStatusAppearance
+            )
+        }
+
+        if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS) != 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+        }
+        if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        }
+        if (window.statusBarColor != targetColor) {
+            window.statusBarColor = targetColor
+        }
+        val statusBgView = decor.findViewById<View>(android.R.id.statusBarBackground)
+        if (statusBgView != null) {
+            val curBg = (statusBgView.background as? ColorDrawable)?.color
+            if (curBg != targetColor) {
+                statusBgView.setBackgroundColor(targetColor)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && window.isStatusBarContrastEnforced) {
+            window.isStatusBarContrastEnforced = false
+        }
+
+        val lightIcons = !isDark
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                window.insetsController?.setSystemBarsAppearance(
+                    if (lightIcons) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                )
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val curFlags = decor.systemUiVisibility
+            val nextFlags = if (lightIcons) {
+                curFlags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            } else {
+                curFlags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            }
+            if (nextFlags != curFlags) {
+                decor.systemUiVisibility = nextFlags
+            }
+        }
+
+        // Sync DecorView & window chrome container white backdrops to page background so no white
+        // layer remains behind the status bar, top action bar, or profile cards.
+        if (!hasWallpaper) {
+            syncWhiteOrNullBgToTarget(decor, targetColor, isDark, replaceNull = false)
+        }
+        if (mainList != null) {
+            if (!hasWallpaper && mainList.background == null) {
+                syncWhiteOrNullBgToTarget(mainList, targetColor, isDark, replaceNull = true)
+            } else {
+                syncWhiteOrNullBgToTarget(mainList, targetColor, isDark, replaceNull = false)
+            }
+            if (mainList is ListView) {
+                if (!savedListDividers.containsKey(mainList)) {
+                    savedListDividers[mainList] = SavedListDivider(mainList.divider, mainList.dividerHeight)
+                }
+                val curDiv = mainList.divider
+                if (curDiv !is ColorDrawable || curDiv.color != AndroidColor.TRANSPARENT ||
+                    mainList.dividerHeight != 0
+                ) {
+                    mainList.divider = ColorDrawable(AndroidColor.TRANSPARENT)
+                    mainList.dividerHeight = 0
+                }
+                val osHeader = runCatching { mainList.overscrollHeader }.getOrNull()
+                if (osHeader != null && isSolidWhiteOrLightCardDrawable(osHeader, isDark)) {
+                    if (!savedListOverscrolls.containsKey(mainList)) {
+                        savedListOverscrolls[mainList] = osHeader
+                    }
+                    mainList.overscrollHeader = ColorDrawable(targetColor)
+                }
+            }
+            mainList.clipToPadding = false
+        }
+
+        val screenW = activity.resources.displayMetrics.widthPixels
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+        val statusBarH = resolveStatusBarHeightPx()
+        val maxActionBarBottomY = statusBarH + (86f * density).roundToInt()
+
+        fun walkChrome(v: View, depth: Int) {
+            if (depth > 8 || v === mainList || v.visibility != View.VISIBLE) return
+            val tag = v.tag as? String
+            if (tag != null && tag.startsWith("Hchat_")) return
+            val clsName = v.javaClass.name
+            if (clsName.contains("ComposeView")) return
+
+            if (v is ViewGroup && clsName.contains("StatusBar", ignoreCase = true)) {
+                syncDrawStatusBarLayout(v, targetColor, isDark)
+            }
+
+            // Hide hairline divider below the top action bar.
+            if (v !is ViewGroup && v !is TextView && v !is ImageView) {
+                if (v.height in 1..maxDividerPx && v.width >= (screenW * 0.4f).roundToInt()) {
+                    v.getLocationInWindow(tmpLoc)
+                    if (tmpLoc[1] <= maxActionBarBottomY) {
+                        if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                        v.visibility = View.INVISIBLE
+                        return
+                    }
+                }
+            }
+
+            val isWideChromeNode = if (v is ImageView) {
+                v.width >= (screenW * 0.65f).roundToInt() && v.height >= (36f * density).roundToInt()
+            } else {
+                v.width == 0 || v.width >= (screenW * 0.65f).roundToInt()
+            }
+            if (isWideChromeNode) {
+                syncWhiteOrNullBgToTarget(v, targetColor, isDark, replaceNull = false)
+            }
+
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walkChrome(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        val contentRoot = decor.findViewById<View>(android.R.id.content) ?: decor
+        walkChrome(decor, 0)
+        if (contentRoot !== decor) {
+            syncWhiteOrNullBgToTarget(contentRoot, targetColor, isDark, replaceNull = false)
+        }
+    }
+
+    private fun applyToList(list: ViewGroup, isDark: Boolean, forceRefresh: Boolean) {
+        val density = activity.resources.displayMetrics.density
+        val backdropSource = resolveBackdropSource(list)
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
+            processListChild(child, backdropSource, isDark, density, forceRefresh, depth = 0)
+        }
+    }
+
+    private fun processListChild(
+        view: View,
+        backdropSource: View?,
+        isDark: Boolean,
+        density: Float,
+        forceRefresh: Boolean,
+        depth: Int
+    ) {
+        val hDp = view.height / density
+        val wDp = view.width / density
+        if (wDp < 180f) return
+
+        // 1. Contact / Self profile header card (avatar + nickname + WeChat ID / wxid / region).
+        if (isContactProfileHeader(view, hDp, density)) {
+            styleProfileHeader(view, backdropSource, isDark, density, forceRefresh)
+            return
+        }
+
+        // 2. Unpack tall vertical container if it bundles multiple full-width preference rows.
+        if (depth < 2 && hDp > 145f && view is ViewGroup && view.childCount >= 2) {
+            val subRows = ArrayList<View>(view.childCount)
+            for (i in 0 until view.childCount) {
+                val c = view.getChildAt(i)
+                val chDp = c.height / density
+                if (c.visibility == View.VISIBLE &&
+                    chDp in 36f..140f &&
+                    c.width >= view.width * 0.8f &&
+                    hasAnyText(c)
+                ) {
+                    subRows.add(c)
+                }
+            }
+            if (subRows.size >= 2) {
+                clearInnerSolidBackground(view)
+                subRows.forEach { sub ->
+                    processListChild(sub, backdropSource, isDark, density, forceRefresh, depth + 1)
+                }
+                return
+            }
+        }
+
+        // 3. Blank spacing rows (no text and no visual images): clear any solid white fill so the
+        // unified page background shows cleanly between cards.
+        if (hDp < 32f || (!hasAnyText(view) && !hasAnyVisualImage(view))) {
+            clearBlankSpacerBackgrounds(view, isDark, depth = 0)
+            return
+        }
+
+        // 4. Functional / action rows ("朋友资料", "进群方式", "朋友圈", "视频号", "发消息", "音视频通话"...).
+        if (hDp <= 260f) {
+            styleContactItemRow(view, backdropSource, isDark, density, forceRefresh)
+        }
+    }
+
+    private fun styleProfileHeader(
+        header: View,
+        backdropSource: View?,
+        isDark: Boolean,
+        density: Float,
+        forceRefresh: Boolean
+    ) {
+        val existing = styledHeaders[header]
+        val hasOurDrawable = header.background is LiquidGlassCardDrawable
+        if (existing != null && existing.signature == styleSignature && hasOurDrawable && !forceRefresh) {
+            cleanHeaderDescendants(header, isDark, density)
+            return
+        }
+
+        val saved = existing ?: RowSavedState(
+            background = header.background,
+            paddingLeft = header.paddingLeft,
+            paddingTop = header.paddingTop,
+            paddingRight = header.paddingRight,
+            paddingBottom = header.paddingBottom,
+            originalElevation = header.elevation,
+            signature = 0
+        ).also { styledHeaders[header] = it }
+
+        val topGapDp = 6
+        val bottomGapDp = 6
+        val style = LiquidGlassCardStyle(
+            glassEnabled = config.contactProfileGlassEnabled,
+            cornerRadiusDp = config.contactProfileCornerRadius,
+            blurRadiusDp = config.contactProfileBlurRadius,
+            bgAlpha = config.contactProfileBgAlpha,
+            refractionDp = 0,
+            dispersion = false,
+            isDark = isDark,
+            insetLeftDp = config.contactProfileSideMargin,
+            insetTopDp = topGapDp,
+            insetRightDp = config.contactProfileSideMargin,
+            insetBottomDp = bottomGapDp
+        )
+        if (header.elevation != 0f) header.elevation = 0f
+        header.background = LiquidGlassCardDrawable(
+            hostViewRef = WeakReference(header),
+            initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+            initialStyle = style,
+            density = density
+        )
+
+        val sidePx = (config.contactProfileSideMargin * density).roundToInt()
+        val topGapPx = (topGapDp * density).roundToInt()
+        val bottomGapPx = (bottomGapDp * density).roundToInt()
+        val innerPadVPx = (config.contactProfileVerticalPadding * density).roundToInt()
+        val desiredL = saved.paddingLeft + sidePx
+        val desiredR = saved.paddingRight + sidePx
+        val desiredT = topGapPx + innerPadVPx
+        val desiredB = bottomGapPx + innerPadVPx
+        if (header.paddingLeft != desiredL || header.paddingTop != desiredT ||
+            header.paddingRight != desiredR || header.paddingBottom != desiredB
+        ) {
+            header.setPadding(desiredL, desiredT, desiredR, desiredB)
+        }
+
+        cleanHeaderDescendants(header, isDark, density)
+        saved.signature = styleSignature
+    }
+
+    private fun styleContactItemRow(
+        row: View,
+        backdropSource: View?,
+        isDark: Boolean,
+        density: Float,
+        forceRefresh: Boolean
+    ) {
+        val existing = styledRows[row]
+        val hasOurDrawable = row.background is LiquidGlassCardDrawable
+        if (existing != null && existing.signature == styleSignature && hasOurDrawable && !forceRefresh) {
+            cleanItemRowDescendants(row, isDark, density)
+            return
+        }
+
+        val saved = existing ?: RowSavedState(
+            background = row.background,
+            paddingLeft = row.paddingLeft,
+            paddingTop = row.paddingTop,
+            paddingRight = row.paddingRight,
+            paddingBottom = row.paddingBottom,
+            originalElevation = row.elevation,
+            signature = 0
+        ).also { styledRows[row] = it }
+
+        val gapTopDp = 3
+        val gapBottomDp = 3
+        val style = LiquidGlassCardStyle(
+            glassEnabled = config.contactProfileGlassEnabled,
+            cornerRadiusDp = config.contactProfileCornerRadius,
+            blurRadiusDp = config.contactProfileBlurRadius,
+            bgAlpha = config.contactProfileBgAlpha,
+            refractionDp = 0,
+            dispersion = false,
+            isDark = isDark,
+            insetLeftDp = config.contactProfileSideMargin,
+            insetTopDp = gapTopDp,
+            insetRightDp = config.contactProfileSideMargin,
+            insetBottomDp = gapBottomDp
+        )
+        if (row.elevation != 0f) row.elevation = 0f
+        row.background = LiquidGlassCardDrawable(
+            hostViewRef = WeakReference(row),
+            initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+            initialStyle = style,
+            density = density
+        )
+
+        val sidePx = (config.contactProfileSideMargin * density).roundToInt()
+        val topPx = (gapTopDp * density).roundToInt()
+        val bottomPx = (gapBottomDp * density).roundToInt()
+        val desiredL = saved.paddingLeft + sidePx
+        val desiredR = saved.paddingRight + sidePx
+        val desiredT = saved.paddingTop + topPx
+        val desiredB = saved.paddingBottom + bottomPx
+        if (row.paddingLeft != desiredL || row.paddingTop != desiredT ||
+            row.paddingRight != desiredR || row.paddingBottom != desiredB
+        ) {
+            row.setPadding(desiredL, desiredT, desiredR, desiredB)
+        }
+
+        cleanItemRowDescendants(row, isDark, density)
+        saved.signature = styleSignature
+    }
+
+    private fun cleanHeaderDescendants(header: View, isDark: Boolean, density: Float) {
+        if (header !is ViewGroup) return
+        val headerW = header.width
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+        val excessTopPadPx = (22f * density).roundToInt()
+        val excessBottomPadPx = (16f * density).roundToInt()
+
+        fun walk(v: View, depth: Int) {
+            if (v.visibility != View.VISIBLE) return
+            if (isSmallStatusPill(v, headerW, density)) return
+
+            if (v !is ViewGroup && v !is TextView && v !is ImageView) {
+                val isLine = v.height in 1..maxDividerPx && (headerW <= 0 || v.width > headerW * 0.35f)
+                if (isLine) {
+                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                    v.visibility = View.INVISIBLE
+                    return
+                }
+                val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWide) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                }
+                return
+            }
+
+            if (v is ImageView) {
+                val isWideBackdrop = headerW > 0 &&
+                    v.width >= headerW * 0.60f &&
+                    v.height >= (45f * density).roundToInt()
+                if (isWideBackdrop) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                    val d = v.drawable
+                    if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                        if (!clearedImageDrawables.containsKey(v)) clearedImageDrawables[v] = d
+                        v.setImageDrawable(null)
+                    }
+                }
+                return
+            }
+
+            if (v is TextView) {
+                if (headerW > 0 && v.width >= headerW * 0.55f && v.background != null) {
+                    clearInnerSolidBackground(v)
+                }
+                return
+            }
+
+            if (v is ViewGroup) {
+                val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWide) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                    if (depth <= 2 && (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx)) {
+                        val savedPad = savedInnerPaddings.getOrPut(v) {
+                            SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                        }
+                        val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
+                        val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
+                        if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
+                            v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+                        }
+                    }
+                }
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        for (i in 0 until header.childCount) {
+            walk(header.getChildAt(i), 1)
+        }
+    }
+
+    private fun cleanItemRowDescendants(row: View, isDark: Boolean, density: Float) {
+        if (row !is ViewGroup) return
+        val rowW = row.width
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v !is ViewGroup && v !is TextView && v !is ImageView) {
+                val isLine = v.height in 1..maxDividerPx && (rowW <= 0 || v.width > rowW * 0.35f)
+                if (isLine) {
+                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                    v.visibility = View.INVISIBLE
+                    return
+                }
+                val isWide = rowW <= 0 || v.width == 0 || v.width >= rowW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWide) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                }
+                return
+            }
+            if (v is ImageView) {
+                val isWideBackdrop = rowW > 0 &&
+                    v.width >= rowW * 0.70f &&
+                    v.height >= (40f * density).roundToInt()
+                if (isWideBackdrop) {
+                    clearInnerSolidBackground(v)
+                    val d = v.drawable
+                    if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                        if (!clearedImageDrawables.containsKey(v)) clearedImageDrawables[v] = d
+                        v.setImageDrawable(null)
+                    }
+                }
+                return
+            }
+            if (v is ViewGroup) {
+                val isWide = rowW <= 0 || v.width == 0 || v.width >= rowW * 0.45f ||
+                    v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+                if (isWide) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                }
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i))
+                }
+            } else if (v is TextView && rowW > 0 && v.width >= rowW * 0.55f && v.background != null) {
+                clearInnerSolidBackground(v)
+            }
+        }
+
+        for (i in 0 until row.childCount) {
+            walk(row.getChildAt(i))
+        }
+    }
+
+    private fun clearBlankSpacerBackgrounds(view: View, isDark: Boolean, depth: Int) {
+        if (depth > 4 || view.visibility != View.VISIBLE) return
+        val bg = view.background
+        if (bg != null && bg !is LiquidGlassCardDrawable && isSolidWhiteOrLightCardDrawable(bg, isDark)) {
+            clearInnerSolidBackground(view)
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                clearBlankSpacerBackgrounds(view.getChildAt(i), isDark, depth + 1)
+            }
+        }
+    }
+
+    private fun clearInnerSolidBackground(view: View) {
+        val bg = view.background ?: return
+        if (bg is LiquidGlassCardDrawable) return
+        if (bg is ColorDrawable && bg.color == AndroidColor.TRANSPARENT) return
+        if (!clearedInnerBgs.containsKey(view)) {
+            clearedInnerBgs[view] = bg
+        }
+        val pl = view.paddingLeft
+        val pt = view.paddingTop
+        val pr = view.paddingRight
+        val pb = view.paddingBottom
+        view.background = null
+        view.setPadding(pl, pt, pr, pb)
+    }
+
+    private fun clearInnerForeground(view: View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val fg = view.foreground ?: return
+            if (!clearedInnerFgs.containsKey(view)) {
+                clearedInnerFgs[view] = fg
+            }
+            view.foreground = null
+        }
+    }
+
+    private fun syncWhiteOrNullBgToTarget(
+        view: View,
+        targetColor: Int,
+        isDark: Boolean,
+        replaceNull: Boolean
+    ) {
+        val bg = view.background
+        if (bg == null) {
+            if (!replaceNull) return
+        } else {
+            if (bg is LiquidGlassCardDrawable) return
+            if (bg is ColorDrawable && bg.color == targetColor) return
+            if (!isSolidWhiteOrLightCardDrawable(bg, isDark)) return
+        }
+        if (!syncedChromeBgs.containsKey(view)) {
+            syncedChromeBgs[view] = bg
+        }
+        val pl = view.paddingLeft
+        val pt = view.paddingTop
+        val pr = view.paddingRight
+        val pb = view.paddingBottom
+        view.background = ColorDrawable(targetColor)
+        view.setPadding(pl, pt, pr, pb)
+    }
+
+    private fun syncDrawStatusBarLayout(layout: ViewGroup, targetColor: Int, isDark: Boolean) {
+        if (!savedStatusBarLayouts.containsKey(layout)) {
+            val restoreColor = if (isDark) AndroidColor.rgb(0x19, 0x19, 0x19) else AndroidColor.WHITE
+            savedStatusBarLayouts[layout] = restoreColor
+        }
+        val methodHandled = invokeStatusBarLayoutColor(layout, targetColor)
+        var fieldMutated = false
+        val savedList = savedStatusBarFields.getOrPut(layout) { ArrayList() }
+        var cls: Class<*>? = layout.javaClass
+        var hops = 0
+        while (cls != null && cls != ViewGroup::class.java && cls != View::class.java && hops < 4) {
+            val fields = runCatching { cls.declaredFields }.getOrNull() ?: break
+            for (f in fields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                val type = f.type
+                if (type == Paint::class.java) {
+                    runCatching {
+                        f.isAccessible = true
+                        val p = f.get(layout) as? Paint ?: return@runCatching
+                        val c = p.color
+                        if (c != targetColor && isStatusBarColorCandidate(c, isDark)) {
+                            if (savedList.none { it.paintRef === p }) {
+                                savedList.add(SavedStatusBarField(f, p, c))
+                            }
+                            p.color = targetColor
+                            fieldMutated = true
+                        }
+                    }
+                } else if (type == Integer.TYPE) {
+                    runCatching {
+                        f.isAccessible = true
+                        val c = f.getInt(layout)
+                        if (c != targetColor && isStatusBarColorCandidate(c, isDark)) {
+                            if (savedList.none { it.field == f && it.paintRef == null }) {
+                                savedList.add(SavedStatusBarField(f, null, c))
+                            }
+                            f.setInt(layout, targetColor)
+                            fieldMutated = true
+                        }
+                    }
+                }
+            }
+            cls = cls.superclass
+            hops++
+        }
+        if (methodHandled || fieldMutated) {
+            layout.invalidate()
+        }
+    }
+
+    private fun invokeStatusBarLayoutColor(layout: ViewGroup, color: Int): Boolean {
+        val m = KavaReflector.findMethodRecursive(layout.javaClass, "setStatusBarColor", Integer.TYPE)
+            ?: KavaReflector.findMethodRecursive(
+                layout.javaClass,
+                "setStatusBarColor",
+                Integer.TYPE,
+                Boolean::class.javaPrimitiveType!!
+            )
+            ?: KavaReflector.findMethodRecursive(layout.javaClass, "K", Integer.TYPE, Boolean::class.javaPrimitiveType!!)
+            ?: KavaReflector.findMethodRecursive(layout.javaClass, "L", Integer.TYPE, Boolean::class.javaPrimitiveType!!)
+        if (m != null) {
+            return runCatching {
+                if (m.parameterTypes.size == 1) {
+                    m.invoke(layout, color)
+                } else {
+                    m.invoke(layout, color, !isNightMode(activity))
+                }
+                true
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    private fun isStatusBarColorCandidate(color: Int, isDark: Boolean): Boolean {
+        val a = AndroidColor.alpha(color)
+        if (a < 230) return false
+        val r = AndroidColor.red(color)
+        val g = AndroidColor.green(color)
+        val b = AndroidColor.blue(color)
+        return if (!isDark) {
+            r >= 242 && g >= 242 && b >= 242
+        } else {
+            r in 20..48 && g in 20..48 && b in 20..48
+        }
+    }
+
+    private fun isSolidWhiteOrLightCardDrawable(drawable: Drawable, isDark: Boolean): Boolean {
+        if (drawable is ColorDrawable) {
+            val c = drawable.color
+            val a = AndroidColor.alpha(c)
+            if (a < 220) return false
+            val r = AndroidColor.red(c)
+            val g = AndroidColor.green(c)
+            val b = AndroidColor.blue(c)
+            return if (!isDark) {
+                r >= 242 && g >= 242 && b >= 242
+            } else {
+                r in 22..48 && g in 22..48 && b in 22..48
+            }
+        }
+        solidWhiteDrawableCache[drawable]?.let { return it }
+        val result = runCatching {
+            val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bmp)
+                val origBounds = drawable.copyBounds()
+                drawable.setBounds(0, 0, 4, 4)
+                drawable.draw(canvas)
+                drawable.bounds = origBounds
+                var solidMatches = 0
+                for (y in 0 until 4) {
+                    for (x in 0 until 4) {
+                        val px = bmp.getPixel(x, y)
+                        val a = AndroidColor.alpha(px)
+                        val r = AndroidColor.red(px)
+                        val g = AndroidColor.green(px)
+                        val b = AndroidColor.blue(px)
+                        val matched = if (!isDark) {
+                            a >= 220 && r >= 242 && g >= 242 && b >= 242
+                        } else {
+                            a >= 220 && r in 22..48 && g in 22..48 && b in 22..48
+                        }
+                        if (matched) solidMatches++
+                    }
+                }
+                solidMatches >= 14
+            } finally {
+                bmp.recycle()
+            }
+        }.getOrDefault(false)
+        solidWhiteDrawableCache[drawable] = result
+        return result
+    }
+
+    private fun isContactProfileHeader(view: View, hDp: Float, density: Float): Boolean {
+        if (hDp < 88f) return false
+        if (containsContactHeaderKeyword(view)) return true
+        return hasLargeAvatar(view, density) && hasAnyText(view)
+    }
+
+    private fun containsContactHeaderKeyword(view: View): Boolean {
+        if (view is TextView) {
+            val t = view.text?.toString().orEmpty()
+            if (t.contains("微信号") || t.contains("地区") || t.contains("昵称：") ||
+                t.contains("昵称:") || t.contains("wxid") || t.contains("好友时间")
+            ) {
+                return true
+            }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (containsContactHeaderKeyword(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasLargeAvatar(view: View, density: Float): Boolean {
+        val minPx = (48f * density).roundToInt()
+        val maxPx = (92f * density).roundToInt()
+        if (view is ImageView && view.drawable != null &&
+            view.width in minPx..maxPx && view.height in minPx..maxPx
+        ) {
+            return true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (hasLargeAvatar(view.getChildAt(i), density)) return true
+            }
+        }
+        return false
+    }
+
+    private fun isSmallStatusPill(view: View, headerWidth: Int, density: Float): Boolean {
+        if (headerWidth <= 0) return false
+        val maxPillH = (46f * density).roundToInt()
+        if (view.height <= 0 || view.height > maxPillH) return false
+        if (view.width <= 0 || view.width >= headerWidth * 0.62f) return false
+        return containsPillText(view)
+    }
+
+    private fun containsPillText(view: View): Boolean {
+        if (view is TextView) {
+            val t = view.text?.toString().orEmpty()
+            if (t.contains("状态") || t.contains("个朋友") || t.contains("位朋友")) return true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (containsPillText(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasAnyText(view: View): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        if (view is TextView && !view.text.isNullOrBlank()) return true
+        val n = view.javaClass.name
+        if (n.contains("NoMeasuredTextView") || n.contains("NeatTextView")) return true
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (hasAnyText(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasAnyVisualImage(view: View): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        if (view is ImageView && view.drawable != null && view.width > 0 && view.height > 0) return true
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (hasAnyVisualImage(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasNonColorBackgroundAncestor(start: View, isDark: Boolean): Boolean {
+        var cur: View? = start
+        var depth = 0
+        while (cur != null && depth < 6) {
+            val bg = cur.background
+            if (bg is BitmapDrawable && !isSolidWhiteOrLightCardDrawable(bg, isDark)) return true
+            cur = cur.parent as? View
+            depth++
+        }
+        return false
+    }
+
+    private fun resolvePageBgColor(mainList: ViewGroup?, isDark: Boolean): Int {
+        var cur: View? = mainList
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val bg = cur.background
+            if (bg is ColorDrawable && AndroidColor.alpha(bg.color) >= 240) {
+                val r = AndroidColor.red(bg.color)
+                val g = AndroidColor.green(bg.color)
+                val b = AndroidColor.blue(bg.color)
+                if (!isDark && !(r >= 242 && g >= 242 && b >= 242)) return bg.color
+                if (isDark && bg.color != AndroidColor.TRANSPARENT &&
+                    !(r in 22..48 && g in 22..48 && b in 22..48)
+                ) {
+                    return bg.color
+                }
+            }
+            cur = cur.parent as? View
+            depth++
+        }
+        return if (isDark) AndroidColor.rgb(0x11, 0x11, 0x11) else AndroidColor.rgb(0xED, 0xED, 0xED)
+    }
+
+    private fun resolveBackdropSource(list: ViewGroup): View? {
+        var cur: View? = list
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur.background is BitmapDrawable) return cur
+            cur = cur.parent as? View
+            depth++
+        }
+        return activity.window?.decorView
+    }
+
+    private fun resolveStatusBarHeightPx(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val top = activity.window?.decorView?.rootWindowInsets
+                ?.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())?.top ?: 0
+            if (top > 0) return top
+        }
+        val res = activity.resources
+        val id = res.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) res.getDimensionPixelSize(id) else (28f * res.displayMetrics.density).roundToInt()
+    }
+
+    private fun isRecyclerView(view: View): Boolean {
+        var current: Class<*>? = view.javaClass
+        while (current != null && current != ViewGroup::class.java && current != Any::class.java) {
+            if (current.simpleName.endsWith("RecyclerView")) return true
+            current = current.superclass
+        }
+        return false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun restoreAll() {
+        savedStatusBarLayouts.forEach { (layout, origColor) ->
+            invokeStatusBarLayoutColor(layout, origColor)
+            layout.invalidate()
+        }
+        savedStatusBarLayouts.clear()
+
+        savedStatusBarFields.forEach { (layout, fields) ->
+            fields.forEach { savedField ->
+                runCatching {
+                    if (savedField.paintRef != null) {
+                        savedField.paintRef.color = savedField.originalColor
+                    } else {
+                        savedField.field.setInt(layout, savedField.originalColor)
+                    }
+                }
+            }
+            layout.invalidate()
+        }
+        savedStatusBarFields.clear()
+
+        syncedChromeBgs.forEach { (v, origBg) ->
+            val pl = v.paddingLeft
+            val pt = v.paddingTop
+            val pr = v.paddingRight
+            val pb = v.paddingBottom
+            v.background = origBg
+            v.setPadding(pl, pt, pr, pb)
+        }
+        syncedChromeBgs.clear()
+
+        savedListDividers.forEach { (lv, saved) ->
+            lv.divider = saved.divider
+            lv.dividerHeight = saved.height
+        }
+        savedListDividers.clear()
+
+        savedListOverscrolls.forEach { (lv, origHeader) ->
+            runCatching { lv.overscrollHeader = origHeader }
+        }
+        savedListOverscrolls.clear()
+
+        styledHeaders.forEach { (row, saved) ->
+            row.elevation = saved.originalElevation
+            row.background = saved.background
+            row.setPadding(saved.paddingLeft, saved.paddingTop, saved.paddingRight, saved.paddingBottom)
+        }
+        styledHeaders.clear()
+
+        styledRows.forEach { (row, saved) ->
+            row.elevation = saved.originalElevation
+            row.background = saved.background
+            row.setPadding(saved.paddingLeft, saved.paddingTop, saved.paddingRight, saved.paddingBottom)
+        }
+        styledRows.clear()
+
+        savedInnerPaddings.forEach { (v, pad) ->
+            v.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+        }
+        savedInnerPaddings.clear()
+
+        clearedInnerBgs.forEach { (v, bg) ->
+            val pl = v.paddingLeft
+            val pt = v.paddingTop
+            val pr = v.paddingRight
+            val pb = v.paddingBottom
+            v.background = bg
+            v.setPadding(pl, pt, pr, pb)
+        }
+        clearedInnerBgs.clear()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            clearedInnerFgs.forEach { (v, fg) -> v.foreground = fg }
+        }
+        clearedInnerFgs.clear()
+
+        clearedImageDrawables.forEach { (iv, d) -> iv.setImageDrawable(d) }
+        clearedImageDrawables.clear()
+
+        hiddenDividers.forEach { (v, vis) -> v.visibility = vis }
+        hiddenDividers.clear()
+        solidWhiteDrawableCache.clear()
+
+        val saved = savedStatusBar ?: return
+        savedStatusBar = null
+        val window = activity.window ?: return
+        runCatching {
+            window.statusBarColor = saved.statusBarColor
+            val statusBgView = window.decorView.findViewById<View>(android.R.id.statusBarBackground)
+            statusBgView?.setBackgroundColor(saved.statusBarColor)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && saved.contrastEnforced != null) {
+                window.isStatusBarContrastEnforced = saved.contrastEnforced
+            }
+            if (!saved.hadDrawsSystemBarBackgrounds) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            }
+            if (saved.hadTranslucentStatus) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && saved.originalLightStatusAppearance != null) {
+                window.insetsController?.setSystemBarsAppearance(
+                    saved.originalLightStatusAppearance,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val decor = window.decorView
+                val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                val origBit = saved.originalSystemUiVisibility and mask
+                val nextFlags = (decor.systemUiVisibility and mask.inv()) or origBit
+                if (decor.systemUiVisibility != nextFlags) {
+                    decor.systemUiVisibility = nextFlags
+                }
+            }
+        }
+    }
+
+    private fun computeSignature(cfg: HomeListCardConfig, isDark: Boolean): Int {
+        var h = if (cfg.contactProfileEnabled) 1 else 0
+        h = 31 * h + if (cfg.contactProfileGlassEnabled) 1 else 0
+        h = 31 * h + cfg.contactProfileBlurRadius
+        h = 31 * h + cfg.contactProfileCornerRadius
+        h = 31 * h + cfg.contactProfileSideMargin
+        h = 31 * h + cfg.contactProfileVerticalPadding
+        h = 31 * h + cfg.contactProfileBgAlpha
+        h = 31 * h + if (isDark) 1 else 0
+        return h
+    }
+
+    private fun isNightMode(ctx: Context): Boolean =
+        (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private class RowSavedState(
+        val background: Drawable?,
+        val paddingLeft: Int,
+        val paddingTop: Int,
+        val paddingRight: Int,
+        val paddingBottom: Int,
+        val originalElevation: Float,
+        var signature: Int
+    )
+
+    private data class SavedListDivider(
+        val divider: Drawable?,
+        val height: Int
+    )
+
+    private data class SavedPadding(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int
+    )
+
+    private data class SavedStatusBarField(
+        val field: java.lang.reflect.Field,
+        val paintRef: Paint?,
+        val originalColor: Int
+    )
+
+    private data class SavedStatusBarState(
+        val statusBarColor: Int,
+        val contrastEnforced: Boolean?,
+        val hadDrawsSystemBarBackgrounds: Boolean,
+        val hadTranslucentStatus: Boolean,
+        val originalSystemUiVisibility: Int,
+        val originalLightStatusAppearance: Int?
+    )
+
+    companion object {
+        private const val FULL_SCAN_INTERVAL_MS = 700L
     }
 }

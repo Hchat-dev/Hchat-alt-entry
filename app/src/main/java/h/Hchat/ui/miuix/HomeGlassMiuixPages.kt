@@ -258,6 +258,13 @@ internal fun HomeListCardMiuixPage(
     var profileSideMargin by remember { mutableIntStateOf(initial.profileSideMargin) }
     var profileVerticalPadding by remember { mutableIntStateOf(initial.profileVerticalPadding) }
     var profileBgAlpha by remember { mutableIntStateOf(initial.profileBgAlpha) }
+    var contactProfileEnabled by remember { mutableStateOf(initial.contactProfileEnabled) }
+    var contactProfileGlassEnabled by remember { mutableStateOf(initial.contactProfileGlassEnabled) }
+    var contactProfileBlurRadius by remember { mutableIntStateOf(initial.contactProfileBlurRadius) }
+    var contactProfileCornerRadius by remember { mutableIntStateOf(initial.contactProfileCornerRadius) }
+    var contactProfileSideMargin by remember { mutableIntStateOf(initial.contactProfileSideMargin) }
+    var contactProfileVerticalPadding by remember { mutableIntStateOf(initial.contactProfileVerticalPadding) }
+    var contactProfileBgAlpha by remember { mutableIntStateOf(initial.contactProfileBgAlpha) }
 
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -581,6 +588,135 @@ internal fun HomeListCardMiuixPage(
                                 profileSideMargin = HomeListCardSettings.DEFAULT_PROFILE_SIDE_MARGIN
                                 profileVerticalPadding = HomeListCardSettings.DEFAULT_PROFILE_VERTICAL_PADDING
                                 profileBgAlpha = HomeListCardSettings.DEFAULT_PROFILE_BG_ALPHA
+                            }
+                        )
+                    }
+                }
+            }
+
+            item { SmallTitle(text = "个人资料") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = contactProfileEnabled,
+                        title = "个人资料液态",
+                        summary = "将好友与自己个人资料卡界面改为液态毛玻璃圆角样式，状态栏同步沉浸",
+                        onCheckedChange = {
+                            contactProfileEnabled = it
+                            sp.edit().putBoolean(HomeListCardSettings.KEY_CONTACT_PROFILE_ENABLE, it).apply()
+                        }
+                    )
+                    if (contactProfileEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = contactProfileGlassEnabled,
+                            title = "液态玻璃",
+                            summary = if (glassSupported) {
+                                "开启背景模糊效果，关闭后改用半透明底色"
+                            } else {
+                                "当前系统不支持实时模糊，将使用半透明底色"
+                            },
+                            onCheckedChange = {
+                                contactProfileGlassEnabled = it
+                                sp.edit().putBoolean(HomeListCardSettings.KEY_CONTACT_PROFILE_GLASS, it).apply()
+                            }
+                        )
+                        if (contactProfileGlassEnabled) {
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "模糊强度 ${contactProfileBlurRadius}dp",
+                                value = contactProfileBlurRadius,
+                                valueRange = HomeListCardSettings.MIN_BLUR_RADIUS..HomeListCardSettings.MAX_BLUR_RADIUS,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    contactProfileBlurRadius = HomeListCardSettings.normalizeBlurRadius(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(
+                                        HomeListCardSettings.KEY_CONTACT_PROFILE_BLUR_RADIUS,
+                                        contactProfileBlurRadius
+                                    ).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "背景不透明度 ${contactProfileBgAlpha}%",
+                            value = contactProfileBgAlpha,
+                            valueRange = HomeListCardSettings.MIN_BG_ALPHA..HomeListCardSettings.MAX_BG_ALPHA,
+                            keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                            onValueChange = {
+                                contactProfileBgAlpha = HomeListCardSettings.normalizeBgAlpha(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_CONTACT_PROFILE_BG_ALPHA,
+                                    contactProfileBgAlpha
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "圆角大小 ${contactProfileCornerRadius}dp",
+                            value = contactProfileCornerRadius,
+                            valueRange = HomeListCardSettings.MIN_CORNER_RADIUS..HomeListCardSettings.MAX_CORNER_RADIUS,
+                            keyPoints = listOf(6f, 18f, 30f, 45f, 60f),
+                            onValueChange = {
+                                contactProfileCornerRadius = HomeListCardSettings.normalizeCornerRadius(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_CONTACT_PROFILE_CORNER_RADIUS,
+                                    contactProfileCornerRadius
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "左右间距 ${contactProfileSideMargin}dp",
+                            value = contactProfileSideMargin,
+                            valueRange = HomeListCardSettings.MIN_PROFILE_SIDE_MARGIN..HomeListCardSettings.MAX_PROFILE_SIDE_MARGIN,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                contactProfileSideMargin = HomeListCardSettings.normalizeProfileSideMargin(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_CONTACT_PROFILE_SIDE_MARGIN,
+                                    contactProfileSideMargin
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "上下内边距 ${contactProfileVerticalPadding}dp",
+                            value = contactProfileVerticalPadding,
+                            valueRange = HomeListCardSettings.MIN_PROFILE_VERTICAL_PADDING..HomeListCardSettings.MAX_PROFILE_VERTICAL_PADDING,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                contactProfileVerticalPadding =
+                                    HomeListCardSettings.normalizeProfileVerticalPadding(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_CONTACT_PROFILE_VERTICAL_PADDING,
+                                    contactProfileVerticalPadding
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复个人资料默认样式",
+                            summary = "还原模糊、圆角、背景不透明度与间距",
+                            onClick = {
+                                HomeListCardSettings.resetContactProfileStyle(sp)
+                                contactProfileGlassEnabled = HomeListCardSettings.DEFAULT_CONTACT_PROFILE_GLASS
+                                contactProfileBlurRadius = HomeListCardSettings.DEFAULT_CONTACT_PROFILE_BLUR_RADIUS
+                                contactProfileCornerRadius = HomeListCardSettings.DEFAULT_CONTACT_PROFILE_CORNER_RADIUS
+                                contactProfileSideMargin = HomeListCardSettings.DEFAULT_CONTACT_PROFILE_SIDE_MARGIN
+                                contactProfileVerticalPadding =
+                                    HomeListCardSettings.DEFAULT_CONTACT_PROFILE_VERTICAL_PADDING
+                                contactProfileBgAlpha = HomeListCardSettings.DEFAULT_CONTACT_PROFILE_BG_ALPHA
                             }
                         )
                     }

@@ -30,7 +30,14 @@ data class HomeListCardConfig(
     val profileCornerRadius: Int,
     val profileSideMargin: Int,
     val profileVerticalPadding: Int,
-    val profileBgAlpha: Int
+    val profileBgAlpha: Int,
+    val contactProfileEnabled: Boolean,
+    val contactProfileGlassEnabled: Boolean,
+    val contactProfileBlurRadius: Int,
+    val contactProfileCornerRadius: Int,
+    val contactProfileSideMargin: Int,
+    val contactProfileVerticalPadding: Int,
+    val contactProfileBgAlpha: Int
 )
 
 object HomeListCardSettings {
@@ -65,6 +72,14 @@ object HomeListCardSettings {
     const val KEY_PROFILE_VERTICAL_PADDING = "profile_vertical_padding"
     const val KEY_PROFILE_BG_ALPHA = "profile_bg_alpha"
 
+    const val KEY_CONTACT_PROFILE_ENABLE = "contact_profile_enable"
+    const val KEY_CONTACT_PROFILE_GLASS = "contact_profile_glass_enabled"
+    const val KEY_CONTACT_PROFILE_BLUR_RADIUS = "contact_profile_blur_radius"
+    const val KEY_CONTACT_PROFILE_CORNER_RADIUS = "contact_profile_corner_radius"
+    const val KEY_CONTACT_PROFILE_SIDE_MARGIN = "contact_profile_side_margin"
+    const val KEY_CONTACT_PROFILE_VERTICAL_PADDING = "contact_profile_vertical_padding"
+    const val KEY_CONTACT_PROFILE_BG_ALPHA = "contact_profile_bg_alpha"
+
     const val DEFAULT_ENABLE = false
     const val DEFAULT_GLASS = true
     const val DEFAULT_CORNER_RADIUS = 48
@@ -92,6 +107,14 @@ object HomeListCardSettings {
     const val DEFAULT_PROFILE_SIDE_MARGIN = 10
     const val DEFAULT_PROFILE_VERTICAL_PADDING = 14
     const val DEFAULT_PROFILE_BG_ALPHA = 24
+
+    const val DEFAULT_CONTACT_PROFILE_ENABLE = false
+    const val DEFAULT_CONTACT_PROFILE_GLASS = true
+    const val DEFAULT_CONTACT_PROFILE_BLUR_RADIUS = 6
+    const val DEFAULT_CONTACT_PROFILE_CORNER_RADIUS = 24
+    const val DEFAULT_CONTACT_PROFILE_SIDE_MARGIN = 10
+    const val DEFAULT_CONTACT_PROFILE_VERTICAL_PADDING = 14
+    const val DEFAULT_CONTACT_PROFILE_BG_ALPHA = 24
 
     const val MIN_CORNER_RADIUS = 6
     const val MAX_CORNER_RADIUS = 60
@@ -160,6 +183,29 @@ object HomeListCardSettings {
             ),
             profileBgAlpha = normalizeBgAlpha(
                 prefs.getInt(KEY_PROFILE_BG_ALPHA, DEFAULT_PROFILE_BG_ALPHA)
+            ),
+            contactProfileEnabled = prefs.getBoolean(
+                KEY_CONTACT_PROFILE_ENABLE,
+                DEFAULT_CONTACT_PROFILE_ENABLE
+            ),
+            contactProfileGlassEnabled = prefs.getBoolean(
+                KEY_CONTACT_PROFILE_GLASS,
+                DEFAULT_CONTACT_PROFILE_GLASS
+            ),
+            contactProfileBlurRadius = normalizeBlurRadius(
+                prefs.getInt(KEY_CONTACT_PROFILE_BLUR_RADIUS, DEFAULT_CONTACT_PROFILE_BLUR_RADIUS)
+            ),
+            contactProfileCornerRadius = normalizeCornerRadius(
+                prefs.getInt(KEY_CONTACT_PROFILE_CORNER_RADIUS, DEFAULT_CONTACT_PROFILE_CORNER_RADIUS)
+            ),
+            contactProfileSideMargin = normalizeProfileSideMargin(
+                prefs.getInt(KEY_CONTACT_PROFILE_SIDE_MARGIN, DEFAULT_CONTACT_PROFILE_SIDE_MARGIN)
+            ),
+            contactProfileVerticalPadding = normalizeProfileVerticalPadding(
+                prefs.getInt(KEY_CONTACT_PROFILE_VERTICAL_PADDING, DEFAULT_CONTACT_PROFILE_VERTICAL_PADDING)
+            ),
+            contactProfileBgAlpha = normalizeBgAlpha(
+                prefs.getInt(KEY_CONTACT_PROFILE_BG_ALPHA, DEFAULT_CONTACT_PROFILE_BG_ALPHA)
             )
         )
 
@@ -199,6 +245,26 @@ object HomeListCardSettings {
             .putInt(KEY_PROFILE_BG_ALPHA, DEFAULT_PROFILE_BG_ALPHA)
             .apply()
     }
+
+    fun resetContactProfileStyle(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_CONTACT_PROFILE_GLASS, DEFAULT_CONTACT_PROFILE_GLASS)
+            .putInt(KEY_CONTACT_PROFILE_BLUR_RADIUS, DEFAULT_CONTACT_PROFILE_BLUR_RADIUS)
+            .putInt(KEY_CONTACT_PROFILE_CORNER_RADIUS, DEFAULT_CONTACT_PROFILE_CORNER_RADIUS)
+            .putInt(KEY_CONTACT_PROFILE_SIDE_MARGIN, DEFAULT_CONTACT_PROFILE_SIDE_MARGIN)
+            .putInt(KEY_CONTACT_PROFILE_VERTICAL_PADDING, DEFAULT_CONTACT_PROFILE_VERTICAL_PADDING)
+            .putInt(KEY_CONTACT_PROFILE_BG_ALPHA, DEFAULT_CONTACT_PROFILE_BG_ALPHA)
+            .apply()
+    }
+
+    fun isContactProfilePreferenceKey(key: String?): Boolean =
+        key == KEY_CONTACT_PROFILE_ENABLE ||
+            key == KEY_CONTACT_PROFILE_GLASS ||
+            key == KEY_CONTACT_PROFILE_BLUR_RADIUS ||
+            key == KEY_CONTACT_PROFILE_CORNER_RADIUS ||
+            key == KEY_CONTACT_PROFILE_SIDE_MARGIN ||
+            key == KEY_CONTACT_PROFILE_VERTICAL_PADDING ||
+            key == KEY_CONTACT_PROFILE_BG_ALPHA
 
     fun isListPreferenceKey(key: String?): Boolean =
         key == KEY_ENABLE ||

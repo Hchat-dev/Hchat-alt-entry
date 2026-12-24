@@ -318,6 +318,7 @@ public class DexFinder {
         resolveGroupSolitaireApi();
         resolveLocalMessageApi();
         resolveSendVideoTaskApi();
+        resolveSendVideoApi();
         resolveVideoPathApi();
         resolveVideoInfoApi();
         resolveSendVoiceApi();
@@ -1421,7 +1422,7 @@ public class DexFinder {
     }
 
     public void resolveSendVideoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && sendVideoMethod != null) return;
         try {
             if (sendVideoMethod != null) return;
 
@@ -1458,7 +1459,7 @@ public class DexFinder {
     }
 
     public void resolveVideoPathApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && isVideoPathMethod(videoPathMethod)) return;
         try {
             if (!isVideoPathMethod(videoPathMethod)) {
                 videoPathMethod = null;
@@ -1533,7 +1534,8 @@ public class DexFinder {
     }
 
     public void resolveVideoInfoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded()
+                && isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass)) return;
         try {
             if (isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass)) return;
             videoInfoByFileNameMethod = null;

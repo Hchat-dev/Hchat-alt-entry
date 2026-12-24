@@ -17,6 +17,7 @@ import h.Hchat.hooks.api.sns.SnsForwardContentResolver
 import h.Hchat.hooks.api.sns.SnsForwardSnapshot
 import h.Hchat.hooks.api.media.FavoriteMenuItemResolver
 import h.Hchat.hooks.api.media.FavoriteMenuLocator
+import h.Hchat.hooks.api.media.WeChatVideoApi
 import h.Hchat.hooks.api.message.MultiSelectMessageMenuLocator
 import h.Hchat.hooks.api.message.MultiSelectMessageResolver
 import h.Hchat.hooks.api.message.MultiSelectMessageUi
@@ -46,7 +47,9 @@ import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MessageForwardFeature : BaseFeature() {
@@ -119,6 +122,7 @@ private class MessageForwardHooker(
     }
     private val systemShare = MessageForwardSystemShare(context)
     private val chatLivePhotoResolver = ChatLivePhotoResolver(context, logger)
+    private val downloadedVideoPaths = ConcurrentHashMap<Long, String>()
 
     @Synchronized
     fun install(): Boolean {
@@ -278,23 +282,12 @@ private class MessageForwardHooker(
             toast(activity, "部分选中消息无法读取")
             return
         }
-        val preparation = prepareMomentsIntent(activity, snapshots)
-        val intent = preparation.intent
-        if (intent == null) {
-            toast(activity, preparation.error)
-            return
-        }
         val exitTarget = MultiSelectMessageUi.resolveExitTarget(param.thisObject, exitMethod, logger)
         if (exitTarget == null) {
             toast(activity, "无法退出多选状态，请稍后重试")
             return
         }
-        exitTarget.exit(logger)
-        main.post {
-            if (!activity.isFinishing && !activity.isDestroyed) {
-                startMomentsEditor(activity, intent)
-            }
-        }
+        prepareAndOpenMoments(activity, snapshots) { exitTarget.exit(logger) }
     }
 
     private fun addFavoriteForwardMenu(param: XC_MethodHook.MethodHookParam) {
@@ -864,13 +857,98 @@ private class MessageForwardHooker(
     }
 
     private fun forwardToMoments(activity: Activity, snapshot: SelectedMessageSnapshot) {
-        val preparation = prepareMomentsIntent(activity, listOf(snapshot))
-        val intent = preparation.intent
-        if (intent == null) {
-            toast(activity, preparation.error)
+        prepareAndOpenMoments(activity, listOf(snapshot))
+    }
+
+    private fun prepareAndOpenMoments(
+        activity: Activity,
+        snapshots: List<SelectedMessageSnapshot>,
+        beforeOpen: (() -> Unit)? = null
+    ) {
+        val preparation = prepareMomentsIntent(activity, snapshots)
+        if (preparation.intent != null) {
+            beforeOpen?.invoke()
+            startMomentsEditor(activity, preparation.intent)
             return
         }
-        startMomentsEditor(activity, intent)
+        val videoSnapshot = snapshots.firstOrNull {
+            WeChatMessageTypes.normalize(it.type) in MOMENTS_VIDEO_TYPES
+        }
+        if (videoSnapshot != null && resolveSelectedVideoPath(videoSnapshot).isBlank()) {
+            downloadChatVideoForMoments(activity, videoSnapshot) { ok ->
+                main.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    val retry = prepareMomentsIntent(activity, snapshots)
+                    if (retry.intent != null) {
+                        beforeOpen?.invoke()
+                        startMomentsEditor(activity, retry.intent)
+                    } else {
+                        toast(activity, retry.error)
+                    }
+                }
+            }
+            return
+        }
+        toast(activity, preparation.error)
+    }
+
+    private fun downloadChatVideoForMoments(
+        activity: Activity,
+        snapshot: SelectedMessageSnapshot,
+        onDone: (Boolean) -> Unit
+    ) {
+        val tokens = listOf(snapshot.retransmit?.fileName.orEmpty(), snapshot.imagePath)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        toast(activity, "正在下载视频...")
+        executor.execute {
+            var ok = false
+            try {
+                val videos = WeChatApis.media()?.videos()
+                if (videos != null) {
+                    val info = tokens.firstNotNullOfOrNull { token ->
+                        runCatching { videos.resolveDownloadInfo(token) }.getOrNull()
+                    }
+                    if (info != null && info.cdnUrl.isNotBlank() && info.aesKey.isNotBlank()) {
+                        val target = File(
+                            context.hostContext().cacheDir,
+                            "Hchat_message_video/chat_${snapshot.msgId}.mp4"
+                        )
+                        if (!target.isFile || target.length() <= 0L) {
+                            target.parentFile?.mkdirs()
+                            val latch = CountDownLatch(1)
+                            val submitted = videos.downloadCdn(
+                                info.md5,
+                                info.cdnUrl,
+                                info.aesKey,
+                                target.absolutePath,
+                                object : WeChatVideoApi.DownloadCallback {
+                                    override fun onSuccess(file: File?) {
+                                        latch.countDown()
+                                    }
+
+                                    override fun onError(message: String?) {
+                                        latch.countDown()
+                                    }
+                                }
+                            )
+                            if (submitted) latch.await(90, TimeUnit.SECONDS)
+                        }
+                        if (target.isFile && target.length() > 0L) {
+                            downloadedVideoPaths[snapshot.msgId] = target.absolutePath
+                            tokens.forEach { token ->
+                                videos.rememberResolvedPath(token, target.absolutePath)
+                            }
+                            ok = true
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                logger("下载聊天视频失败: ${e.message}", e)
+            }
+            onDone(ok)
+        }
     }
 
     private fun prepareMomentsIntent(
@@ -957,6 +1035,9 @@ private class MessageForwardHooker(
     }
 
     private fun resolveSelectedVideoPath(snapshot: SelectedMessageSnapshot): String {
+        downloadedVideoPaths[snapshot.msgId]?.takeIf { File(it).isFile }?.let {
+            return File(it).absolutePath
+        }
         val candidates = listOf(snapshot.retransmit?.fileName.orEmpty(), snapshot.imagePath)
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -1283,6 +1364,21 @@ private class MessageForwardHooker(
         val targets = targetIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (targets.isEmpty()) {
             toast(activity, "请选择转发对象")
+            return
+        }
+        if (WeChatMessageTypes.normalize(snapshot.type) in MOMENTS_VIDEO_TYPES &&
+            resolveSelectedVideoPath(snapshot).isBlank()
+        ) {
+            downloadChatVideoForMoments(activity, snapshot) { ok ->
+                main.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    if (ok) {
+                        sendSnapshots(activity, snapshot, targetIds, channel, title)
+                    } else {
+                        toast(activity, "选中视频文件不存在")
+                    }
+                }
+            }
             return
         }
         var handle: SelectedMessageSendHandle? = null

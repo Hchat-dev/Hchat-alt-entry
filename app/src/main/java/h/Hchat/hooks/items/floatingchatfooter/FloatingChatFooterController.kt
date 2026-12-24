@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -20,6 +22,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.AbsListView
 import android.widget.Button
 import android.widget.EditText
@@ -175,6 +179,11 @@ internal class FloatingChatFooterController(
     private val appliedPanelFallbackBg = WeakHashMap<View, Boolean>()
     private var hiddenFooterDividerRef: WeakReference<View>? = null
     private var originalFooterDividerVisibility: Int? = null
+    private var savedNavBarState: SavedNavBarState? = null
+    private var lastAppliedNavBarColor: Int = AndroidColor.TRANSPARENT
+    private var lastNavBarPanelExpanded: Boolean = false
+    private var cachedWallpaperDrawableRef: WeakReference<Drawable>? = null
+    private var cachedWallpaperBottomColor: Int? = null
 
     private val tmpFooterLoc = IntArray(2)
     private val tmpLoc = IntArray(2)
@@ -190,7 +199,7 @@ internal class FloatingChatFooterController(
         if (!destroyed && attached &&
             chatFooter.isAttachedToWindow &&
             chatFooter.windowVisibility == View.VISIBLE &&
-            active
+            (active || savedNavBarState != null)
         ) {
             fastPathValid = false
             applyCurrentState()
@@ -280,7 +289,7 @@ internal class FloatingChatFooterController(
         if (destroyed) return
         configState = config
         fastPathValid = false
-        if (!config.enabled) {
+        if (!config.enabled && !config.immersiveNavBar) {
             detachListeners()
             attached = false
             restore()
@@ -295,8 +304,10 @@ internal class FloatingChatFooterController(
 
     fun notifyConversationChanged() {
         checkMainThread()
-        if (destroyed || !configState.enabled) return
+        if (destroyed || (!configState.enabled && !configState.immersiveNavBar)) return
         refsCache = null
+        cachedWallpaperDrawableRef = null
+        cachedWallpaperBottomColor = null
         fastPathValid = false
         backdropRefreshToken++
         if (!attached && chatFooter.isAttachedToWindow) {
@@ -308,7 +319,7 @@ internal class FloatingChatFooterController(
 
     fun notifyWindowResumed() {
         checkMainThread()
-        if (destroyed || !attached || !configState.enabled) return
+        if (destroyed || !attached || (!configState.enabled && !configState.immersiveNavBar)) return
         if (chatFooter.windowVisibility != View.VISIBLE) return
         fastPathValid = false
         host.removeCallbacks(resumeRefreshRunnable)
@@ -359,9 +370,10 @@ internal class FloatingChatFooterController(
     }
 
     private fun canSkipPreDraw(): Boolean {
-        if (!fastPathValid || !active) return false
+        if (!fastPathValid) return false
         val config = configState
-        if (!config.enabled || config != lastAppliedConfig) return false
+        if (config != lastAppliedConfig) return false
+        if (!config.enabled && !config.immersiveNavBar) return false
         val footerGroup = chatFooter as? ViewGroup ?: return false
         if (!footerGroup.isAttachedToWindow ||
             footerGroup.windowVisibility != View.VISIBLE ||
@@ -371,15 +383,32 @@ internal class FloatingChatFooterController(
         ) {
             return false
         }
-        if (host.parent !== footerGroup || host.visibility != View.VISIBLE) return false
         val refs = refsCache ?: return false
         if (refsChildSnapshot != footerGroup.childCount ||
-            refs.chattingContent?.isAttachedToWindow != true ||
-            refs.scrollList?.isAttachedToWindow != true
+            refs.chattingContent?.isAttachedToWindow != true
         ) {
             return false
         }
         if (isNightMode(activity ?: context) != isDarkState) return false
+        if (config.immersiveNavBar) {
+            val win = activity?.window
+            if (win == null || savedNavBarState == null || win.navigationBarColor != lastAppliedNavBarColor) {
+                return false
+            }
+            val panelExpandedNow = refs.chatFooterBottom?.let(::isBottomPanelExpanded) == true
+            if (panelExpandedNow != lastNavBarPanelExpanded) return false
+        } else if (savedNavBarState != null) {
+            return false
+        }
+        if (!config.enabled) {
+            return !active &&
+                footerGroup.left == lastFooterLeft &&
+                footerGroup.width == lastFooterW &&
+                footerGroup.translationX == lastFooterTransX
+        }
+        if (!active) return false
+        if (host.parent !== footerGroup || host.visibility != View.VISIBLE) return false
+        if (refs.scrollList?.isAttachedToWindow != true) return false
         return footerGroup.width == lastFooterW &&
             footerGroup.height == lastFooterH &&
             footerGroup.left == lastFooterLeft &&
@@ -452,7 +481,7 @@ internal class FloatingChatFooterController(
             restore()
             return
         }
-        if (!config.enabled || !footerGroup.isAttachedToWindow) {
+        if ((!config.enabled && !config.immersiveNavBar) || !footerGroup.isAttachedToWindow) {
             restore()
             return
         }
@@ -464,10 +493,8 @@ internal class FloatingChatFooterController(
             return
         }
         val refs = getOrResolveRefs(footerGroup)
-        val shouldEnable = isChatFooterOnScreen() &&
-            refs.inputRowBar != null &&
-            refs.chattingContent != null
-        if (!shouldEnable) {
+        val onScreen = isChatFooterOnScreen() && refs.chattingContent != null
+        if (!onScreen) {
             restore()
             return
         }
@@ -477,8 +504,21 @@ internal class FloatingChatFooterController(
             windowBackgrounded = false
         }
 
-        val wasActive = active
         isDarkState = isNightMode(activity ?: context)
+
+        if (config.immersiveNavBar) {
+            applyImmersiveNavBar(refs)
+        } else {
+            restoreImmersiveNavBar()
+        }
+
+        if (!config.enabled || refs.inputRowBar == null) {
+            restoreFloatingFooterVisuals()
+            recordFastPathSnapshot(footerGroup, refs, config)
+            return
+        }
+
+        val wasActive = active
         ensureHostMounted(footerGroup)
         if (!wasActive) {
             backdropRefreshToken++
@@ -505,6 +545,11 @@ internal class FloatingChatFooterController(
     }
 
     private fun restore() {
+        restoreImmersiveNavBar()
+        restoreFloatingFooterVisuals()
+    }
+
+    private fun restoreFloatingFooterVisuals() {
         fastPathValid = false
         host.removeCallbacks(resumeRefreshRunnable)
         val hadMutations = active || host.parent != null || savedBackgrounds.isNotEmpty() ||
@@ -1534,6 +1579,210 @@ internal class FloatingChatFooterController(
         return null
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyImmersiveNavBar(refs: ChatFooterViewRefs) {
+        val window = activity?.window ?: return
+        val content = refs.chattingContent ?: return
+        val panelExpanded = refs.chatFooterBottom?.let(::isBottomPanelExpanded) == true
+        lastNavBarPanelExpanded = panelExpanded
+
+        val targetColor = if (panelExpanded) {
+            if (isDarkState) AndroidColor.rgb(30, 30, 30) else AndroidColor.rgb(247, 247, 247)
+        } else {
+            resolveChatNavBarColor(content, isDarkState)
+        }
+
+        if (savedNavBarState == null) {
+            val attrs = window.attributes
+            val lightNavAppearance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    window.insetsController?.systemBarsAppearance?.and(
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            savedNavBarState = SavedNavBarState(
+                navigationBarColor = window.navigationBarColor,
+                navigationBarDividerColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.navigationBarDividerColor
+                } else {
+                    null
+                },
+                contrastEnforced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced
+                } else {
+                    null
+                },
+                hadDrawsSystemBarBackgrounds =
+                    (attrs.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) != 0,
+                hadTranslucentNavigation =
+                    (attrs.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION) != 0,
+                originalSystemUiVisibility = window.decorView.systemUiVisibility,
+                originalLightNavAppearance = lightNavAppearance
+            )
+        }
+
+        if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION) != 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+        }
+        if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        }
+        if (window.navigationBarColor != targetColor) {
+            window.navigationBarColor = targetColor
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            window.navigationBarDividerColor != AndroidColor.TRANSPARENT
+        ) {
+            window.navigationBarDividerColor = AndroidColor.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && window.isNavigationBarContrastEnforced) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        val lightIcons = isLightColorArgb(targetColor)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                window.insetsController?.setSystemBarsAppearance(
+                    if (lightIcons) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val decor = window.decorView
+            val curFlags = decor.systemUiVisibility
+            val nextFlags = if (lightIcons) {
+                curFlags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                curFlags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            }
+            if (nextFlags != curFlags) {
+                decor.systemUiVisibility = nextFlags
+            }
+        }
+        lastAppliedNavBarColor = targetColor
+    }
+
+    @Suppress("DEPRECATION")
+    private fun restoreImmersiveNavBar() {
+        val saved = savedNavBarState ?: return
+        savedNavBarState = null
+        lastNavBarPanelExpanded = false
+        val window = activity?.window ?: return
+        runCatching {
+            window.navigationBarColor = saved.navigationBarColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && saved.navigationBarDividerColor != null) {
+                window.navigationBarDividerColor = saved.navigationBarDividerColor
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && saved.contrastEnforced != null) {
+                window.isNavigationBarContrastEnforced = saved.contrastEnforced
+            }
+            if (!saved.hadDrawsSystemBarBackgrounds) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            }
+            if (saved.hadTranslucentNavigation) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && saved.originalLightNavAppearance != null) {
+                window.insetsController?.setSystemBarsAppearance(
+                    saved.originalLightNavAppearance,
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val decor = window.decorView
+                val mask = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                val origBit = saved.originalSystemUiVisibility and mask
+                val nextFlags = (decor.systemUiVisibility and mask.inv()) or origBit
+                if (decor.systemUiVisibility != nextFlags) {
+                    decor.systemUiVisibility = nextFlags
+                }
+            }
+        }
+    }
+
+    private fun resolveChatNavBarColor(chattingContent: ViewGroup, isDark: Boolean): Int {
+        val wallpaperDrawable = findChatWallpaperDrawable(chattingContent)
+        if (wallpaperDrawable != null) {
+            val cachedDrawable = cachedWallpaperDrawableRef?.get()
+            val cachedColor = cachedWallpaperBottomColor
+            if (cachedDrawable === wallpaperDrawable && cachedColor != null) {
+                return cachedColor
+            }
+            val sampled = sampleDrawableBottomColor(wallpaperDrawable)
+            if (sampled != null) {
+                cachedWallpaperDrawableRef = WeakReference(wallpaperDrawable)
+                cachedWallpaperBottomColor = sampled
+                return sampled
+            }
+        }
+        return resolveOpaqueChatBackgroundColor(
+            chattingContent,
+            isDark = isDark,
+            defaultColor = if (isDark) Color(0xFF111111) else Color(0xFFEDEDED)
+        ).toArgb()
+    }
+
+    private fun findChatWallpaperDrawable(chattingContent: ViewGroup): Drawable? {
+        val minW = (chattingContent.width * 0.85f).roundToInt().coerceAtLeast(1)
+        val minH = (chattingContent.height * 0.70f).roundToInt().coerceAtLeast(1)
+        val ownBg = chattingContent.background
+        if (ownBg != null && ownBg !is ColorDrawable) return ownBg
+        for (i in 0 until chattingContent.childCount) {
+            val child = chattingContent.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.width < minW || child.height < minH) continue
+            if (child is ImageView) {
+                val d = child.drawable
+                if (d != null && d !is ColorDrawable) return d
+            }
+            val bg = child.background
+            if (bg != null && bg !is ColorDrawable) return bg
+        }
+        return null
+    }
+
+    private fun sampleDrawableBottomColor(drawable: Drawable): Int? = runCatching {
+        val size = 16
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bmp)
+            val oldBounds = drawable.copyBounds()
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            drawable.bounds = oldBounds
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var count = 0L
+            for (y in 12 until size) {
+                for (x in 0 until size) {
+                    val px = bmp.getPixel(x, y)
+                    if (AndroidColor.alpha(px) < 16) continue
+                    rSum += AndroidColor.red(px)
+                    gSum += AndroidColor.green(px)
+                    bSum += AndroidColor.blue(px)
+                    count++
+                }
+            }
+            if (count <= 0L) null else AndroidColor.rgb(
+                (rSum / count).toInt(),
+                (gSum / count).toInt(),
+                (bSum / count).toInt()
+            )
+        } finally {
+            bmp.recycle()
+        }
+    }.getOrNull()
+
+    private fun isLightColorArgb(argb: Int): Boolean {
+        val r = AndroidColor.red(argb) / 255.0
+        val g = AndroidColor.green(argb) / 255.0
+        val b = AndroidColor.blue(argb) / 255.0
+        val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance >= 0.5
+    }
+
     private fun isNightMode(ctx: Context): Boolean =
         (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -1564,6 +1813,16 @@ internal class FloatingChatFooterController(
         var restoreTop: Boolean,
         var restoreRight: Boolean,
         var restoreBottom: Boolean
+    )
+
+    private data class SavedNavBarState(
+        val navigationBarColor: Int,
+        val navigationBarDividerColor: Int?,
+        val contrastEnforced: Boolean?,
+        val hadDrawsSystemBarBackgrounds: Boolean,
+        val hadTranslucentNavigation: Boolean,
+        val originalSystemUiVisibility: Int,
+        val originalLightNavAppearance: Int?
     )
 
     companion object {

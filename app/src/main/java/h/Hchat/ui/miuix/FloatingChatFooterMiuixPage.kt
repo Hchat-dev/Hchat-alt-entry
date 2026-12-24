@@ -39,6 +39,7 @@ internal fun FloatingChatFooterMiuixPage(
 
     var enabled by remember { mutableStateOf(initial.enabled) }
     var unifiedBar by remember { mutableStateOf(initial.unifiedBar) }
+    var immersiveNavBar by remember { mutableStateOf(initial.immersiveNavBar) }
     var glassEnabled by remember { mutableStateOf(initial.glassEnabled) }
     var blurRadius by remember { mutableIntStateOf(initial.blurRadius) }
     var glassAlpha by remember { mutableIntStateOf(initial.glassAlpha) }
@@ -99,6 +100,16 @@ internal fun FloatingChatFooterMiuixPage(
                             }
                         )
                     }
+                    InsetDivider()
+                    SwitchRow(
+                        checked = immersiveNavBar,
+                        title = "沉浸式导航栏",
+                        summary = "让聊天界面底部导航栏背景色与聊天背景一致",
+                        onCheckedChange = {
+                            immersiveNavBar = it
+                            sp.edit().putBoolean(FloatingChatFooterSettings.KEY_IMMERSIVE_NAV_BAR, it).apply()
+                        }
+                    )
                 }
             }
 

@@ -8,6 +8,7 @@ import h.Hchat.preferences.HchatStorage
 data class FloatingChatFooterConfig(
     val enabled: Boolean,
     val unifiedBar: Boolean,
+    val immersiveNavBar: Boolean,
     val glassEnabled: Boolean,
     val blurRadius: Int,
     val glassAlpha: Int,
@@ -32,6 +33,7 @@ object FloatingChatFooterSettings {
 
     const val KEY_ENABLE = "enable"
     const val KEY_UNIFIED_BAR = "unified_bar"
+    const val KEY_IMMERSIVE_NAV_BAR = "immersive_nav_bar"
     const val KEY_GLASS = "glass_enabled"
     const val KEY_BLUR_RADIUS = "blur_radius"
     const val KEY_GLASS_ALPHA = "glass_alpha"
@@ -55,6 +57,7 @@ object FloatingChatFooterSettings {
 
     const val DEFAULT_ENABLE = false
     const val DEFAULT_UNIFIED_BAR = true
+    const val DEFAULT_IMMERSIVE_NAV_BAR = false
     const val DEFAULT_GLASS = true
     const val DEFAULT_BLUR_RADIUS = 6
     const val DEFAULT_GLASS_ALPHA = 24
@@ -103,6 +106,7 @@ object FloatingChatFooterSettings {
         return FloatingChatFooterConfig(
             enabled = prefs.getBoolean(KEY_ENABLE, DEFAULT_ENABLE),
             unifiedBar = prefs.getBoolean(KEY_UNIFIED_BAR, DEFAULT_UNIFIED_BAR),
+            immersiveNavBar = prefs.getBoolean(KEY_IMMERSIVE_NAV_BAR, DEFAULT_IMMERSIVE_NAV_BAR),
             glassEnabled = prefs.getBoolean(KEY_GLASS, DEFAULT_GLASS),
             blurRadius = normalizeBlurRadius(prefs.getInt(KEY_BLUR_RADIUS, DEFAULT_BLUR_RADIUS)),
             glassAlpha = normalizeGlassAlpha(prefs.getInt(KEY_GLASS_ALPHA, DEFAULT_GLASS_ALPHA)),
@@ -162,6 +166,7 @@ object FloatingChatFooterSettings {
     fun isLayoutPreferenceKey(key: String?): Boolean {
         return key == KEY_ENABLE ||
             key == KEY_UNIFIED_BAR ||
+            key == KEY_IMMERSIVE_NAV_BAR ||
             key == KEY_GLASS ||
             key == KEY_BLUR_RADIUS ||
             key == KEY_GLASS_ALPHA ||

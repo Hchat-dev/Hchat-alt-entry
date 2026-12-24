@@ -88,7 +88,7 @@ private class FloatingChatFooterRuntime(
             mainHandler.post {
                 if (!active || activity.isFinishing || activity.isDestroyed) return@post
                 val config = FloatingChatFooterSettings.read(prefs)
-                if (!config.enabled) return@post
+                if (!shouldRunController(config)) return@post
                 val cls = chatFooterClassRef ?: return@post
                 if (synchronized(attachedFooters) { attachedFooters.isEmpty() }) {
                     discoverLiveFootersOnMain()
@@ -129,7 +129,7 @@ private class FloatingChatFooterRuntime(
                 contextMenuController.updateConfig(config)
             }
             if (!layoutChanged) return@post
-            if (!config.enabled) {
+            if (!shouldRunController(config)) {
                 val snapshot = synchronized(controllers) {
                     controllers.values.toList().also { controllers.clear() }
                 }
@@ -252,7 +252,7 @@ private class FloatingChatFooterRuntime(
             if (!active) return@post
             discoverLiveFootersOnMain()
             val config = FloatingChatFooterSettings.read(prefs)
-            if (!config.enabled) return@post
+            if (!shouldRunController(config)) return@post
             val cls = chatFooterClassRef
             val liveFooters = synchronized(attachedFooters) {
                 attachedFooters.keys.filter {
@@ -312,7 +312,7 @@ private class FloatingChatFooterRuntime(
         val runOnMain = {
             if (active && footer.isAttachedToWindow) {
                 val config = FloatingChatFooterSettings.read(prefs)
-                if (config.enabled) {
+                if (shouldRunController(config)) {
                     val controller = ensureControllerAndApply(footer, config)
                     if (conversationChanged) {
                         controller.notifyConversationChanged()
@@ -326,6 +326,9 @@ private class FloatingChatFooterRuntime(
             mainHandler.post(runOnMain)
         }
     }
+
+    private fun shouldRunController(config: FloatingChatFooterConfig): Boolean =
+        config.enabled || config.immersiveNavBar
 
     private fun ensureControllerAndApply(
         footer: View,

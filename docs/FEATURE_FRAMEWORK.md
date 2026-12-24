@@ -24,6 +24,7 @@
 - Release notes 只列出上一个发行版之后的提交标题列表，不显示模块版本、版本 Code、构建提交、构建编号或提交哈希；模块关于页和脚本变量 `moduleVer` 只显示 `versionName`，不主动拼接 `versionCode`。
 - 首次打开模块设置页必须弹出使用协议与免责声明，确认按钮显示 30 秒倒计时，倒计时结束且用户输入“我同意”后才写入同意状态；取消只关闭配置页，不写入同意状态，下次打开仍需弹出协议。未同意前普通功能不安装，只保留设置入口，避免用户绕过协议直接启用模块。协议状态必须同步提交并立即回读；如果用户在微信进程存活期间从外部删除 FastKV 配置文件，确认时要关闭旧映射、重建配置实例后再写入，不能只更新已脱离磁盘文件的内存实例。协议内容变更需要提升 `TermsGate.TERMS_VERSION`，让旧用户重新确认。
 - 设置页关于区域除版本、宿主、作者外，还应在其后显示“配置”分组，提供模块配置导入/导出；再显示“群组”分组，包含可点击跳转的 Telegram Channel `Hchat_ci` 和 Telegram Group `Hchat_Group`；并显示“致谢”分组，只列出实际依赖或明确参考的项目：KavaRef、DexKit、FastKV、WeChat Pad、LSPosed、Miuix、BeanShell-Android、Silk Codec。
+- 关于页的“历史版本”打开本地“更新日志”弹窗，只显示 Hchat 自身新增功能和修复的版本记录（`HchatUpdateHistory.kt`），不请求线上历史版本接口，不显示版本大小或下载按钮；弹窗只提供关闭操作。
 - Release notes 在工作流准备构建配置阶段只生成一次，必须先 fetch 全部 `v*` tag，再按当前构建分支 `HEAD` 可达的最近版本 tag 计算 `tag..HEAD`，写入 `HCAT_CHANGE_LOG`。版本号递增可以继续使用全仓库最高版本 tag，但更新说明不能用不可达的其它频道 tag 做范围，否则单频道/双频道交替构建时会把历史提交全列出来。Release 发布和 Telegram 推送共用同一份内容，避免 Release 创建后重新查询 tag 导致更新说明为空。
 - GitHub Actions 构建成功后，用 `scripts/download_release_apk.sh` 将当前 Latest Release 的 APK 下载到本地 `dist/` 目录。主线产物文件名是 `Hchat-release-signed.apk`，`alt-entry` 产物文件名是 `Hchat-alt-entry-release-signed.apk`，避免两个频道下载时互相覆盖。
 - 仓库配置 `TG_BOT_TOKEN`、`TG_CHAT_ID` 两个 Actions Secret 后，工作流会在发布成功后向该 Telegram 私聊推送一组文件消息：第一个 APK 的 caption 仅展示版本号和更新说明，组内同时附带主线包与 `alt-entry` 包；不发送失败通知。由于 Telegram `caption` 最长 `1024` 字符，更新说明超长时会自动截断。

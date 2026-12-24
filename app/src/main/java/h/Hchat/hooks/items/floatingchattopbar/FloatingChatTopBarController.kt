@@ -113,6 +113,7 @@ internal class FloatingChatTopBarController(
     private val context: Context = chatFooter.context
     private val activity: Activity? = findActivity(context)
     private val owner = ChatEmbeddedComposeOwner()
+    private val bannerOwner = ChatEmbeddedComposeOwner()
 
     private var configState by mutableStateOf(initialConfig)
     private var capsulesState by mutableStateOf<List<TopBarGlassCapsule>>(emptyList())
@@ -131,6 +132,8 @@ internal class FloatingChatTopBarController(
     private var bannerContentBound = false
     private var windowBackgrounded = false
     private var layoutSyncScheduled = false
+    private var titleLayoutMutatedThisPass = false
+    private var skippedPreDrawForTitleAlign = false
 
     private var fastPathValid = false
     private var lastAppliedConfig: FloatingChatTopBarConfig? = null
@@ -147,6 +150,7 @@ internal class FloatingChatTopBarController(
     private var lastFooterTransY = Float.NaN
     private var lastCustomChildCount = -1
     private var lastMenuChildCount = -1
+    private var lastTitleSignature = 0
     private var lastContentTopSignature = 0
     private var lastContentSigCheckMs = 0L
     private var observedActionBarRef: WeakReference<View>? = null
@@ -262,7 +266,7 @@ internal class FloatingChatTopBarController(
     }
 
     private val bannerComposeView = ComposeView(context).apply {
-        owner.install(this)
+        bannerOwner.install(this)
         isClickable = false
         isFocusable = false
         isFocusableInTouchMode = false
@@ -273,7 +277,7 @@ internal class FloatingChatTopBarController(
     private val bannerHost = object : FrameLayout(context) {
         init {
             tag = TOP_BANNER_GLASS_HOST_TAG
-            owner.install(this)
+            bannerOwner.install(this)
             clipChildren = false
             clipToPadding = false
             isClickable = false
@@ -293,16 +297,21 @@ internal class FloatingChatTopBarController(
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            owner.install(this)
-            owner.install(bannerComposeView)
-            owner.installComposition(bannerComposeView)
+            bannerOwner.install(this)
+            bannerOwner.install(bannerComposeView)
+            bannerOwner.installComposition(bannerComposeView)
         }
     }
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         if (!destroyed && attached && !canSkipPreDraw()) {
             applyCurrentState()
+            if (titleLayoutMutatedThisPass && !skippedPreDrawForTitleAlign) {
+                skippedPreDrawForTitleAlign = true
+                return@OnPreDrawListener false
+            }
         }
+        skippedPreDrawForTitleAlign = false
         true
     }
 
@@ -373,9 +382,10 @@ internal class FloatingChatTopBarController(
         bannerContentBound = false
         owner.clear(composeView)
         owner.clear(host)
-        owner.clear(bannerComposeView)
-        owner.clear(bannerHost)
         owner.destroy()
+        bannerOwner.clear(bannerComposeView)
+        bannerOwner.clear(bannerHost)
+        bannerOwner.destroy()
     }
 
     private fun scheduleLayoutSync() {
@@ -501,7 +511,8 @@ internal class FloatingChatTopBarController(
             toolbar.width != lastToolbarW ||
             toolbar.height != lastToolbarH ||
             (refs.customRoot?.childCount ?: -1) != lastCustomChildCount ||
-            (refs.actionMenuView?.childCount ?: -1) != lastMenuChildCount
+            (refs.actionMenuView?.childCount ?: -1) != lastMenuChildCount ||
+            computeTitleSignature(refs.customRoot) != lastTitleSignature
         ) {
             return false
         }
@@ -535,6 +546,7 @@ internal class FloatingChatTopBarController(
         lastToolbarH = toolbar.height
         lastCustomChildCount = refs.customRoot?.childCount ?: -1
         lastMenuChildCount = refs.actionMenuView?.childCount ?: -1
+        lastTitleSignature = computeTitleSignature(refs.customRoot)
         lastContentTopSignature = computeContentTopSignature(
             refs.contentHost,
             refs.chattingContent,
@@ -542,6 +554,27 @@ internal class FloatingChatTopBarController(
         )
         lastContentSigCheckMs = SystemClock.uptimeMillis()
         fastPathValid = true
+    }
+
+    private fun computeTitleSignature(customRoot: ViewGroup?): Int {
+        if (customRoot == null) return 0
+        var sig = 17
+        fun walk(v: View, depth: Int) {
+            if (depth > 4 || v.visibility != View.VISIBLE) return
+            if (v is TextView) {
+                sig = sig * 31 + (v.text?.hashCode() ?: 0)
+                sig = sig * 31 + v.width
+                sig = sig * 31 + v.left
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+        walk(customRoot, 0)
+        return sig
     }
 
     private fun isChatOnScreen(): Boolean {
@@ -561,6 +594,7 @@ internal class FloatingChatTopBarController(
     }
 
     private fun applyCurrentState() {
+        titleLayoutMutatedThisPass = false
         val config = configState
         val footerGroup = chatFooter as? ViewGroup ?: run {
             restore()
@@ -618,7 +652,11 @@ internal class FloatingChatTopBarController(
             scrollList = refs.scrollList
         )
         active = true
-        recordFastPathSnapshot(refs, actionBar, toolbar, config)
+        if (titleLayoutMutatedThisPass) {
+            fastPathValid = false
+        } else {
+            recordFastPathSnapshot(refs, actionBar, toolbar, config)
+        }
     }
 
     private fun restore() {
@@ -1144,14 +1182,22 @@ internal class FloatingChatTopBarController(
         val gapPx = (6f * density).roundToInt()
         val maxBannerHeightPx = (240f * density).roundToInt()
         val maxListCoverExtraPx = (140f * density).roundToInt()
-        val maxNaturalTopPx = (64f * density).roundToInt()
+        val maxNaturalTopPx = (160f * density).roundToInt()
         val matched = HashSet<View>()
         val wideBanners = ArrayList<Pair<ViewGroup, Int>>(2)
         var bannerHostContainer: ViewGroup? = null
 
-        fun shiftContainer(container: ViewGroup?, baseOffsetPx: Int): Int {
-            if (container == null) return 0
-            var extraWideBannerPx = 0
+        val containers = ArrayList<ViewGroup>(2)
+        if (contentHost != null && contentHost !== content) {
+            containers.add(contentHost)
+        }
+        if (content != null) {
+            containers.add(content)
+        }
+
+        val wideTargets = ArrayList<Pair<ViewGroup, View>>(2)
+        val narrowTargets = ArrayList<Pair<ViewGroup, View>>(2)
+        for (container in containers) {
             for (i in 0 until container.childCount) {
                 val child = container.getChildAt(i)
                 if (!isTopAnchoredContentOverlay(
@@ -1164,34 +1210,57 @@ internal class FloatingChatTopBarController(
                 ) {
                     continue
                 }
-                val lp = child.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
+                if (child.layoutParams !is ViewGroup.MarginLayoutParams) continue
                 matched.add(child)
-                val savedTop = savedContentTopMargins.getOrPut(child) { lp.topMargin }
-                val oldTopMargin = lp.topMargin
-                val desiredTop = savedTop + baseOffsetPx + gapPx
-                val marginDelta = desiredTop - oldTopMargin
-                if (marginDelta != 0) {
-                    lp.topMargin = desiredTop
-                    child.layoutParams = lp
-                }
-                if (container.width > 0 && child.width >= (container.width * 0.55f).roundToInt()) {
-                    val coverAddition = (child.height + gapPx).coerceAtMost(maxListCoverExtraPx)
-                    extraWideBannerPx = maxOf(extraWideBannerPx, coverAddition)
-                    if (child is ViewGroup && (bannerHostContainer == null || bannerHostContainer === container)) {
-                        bannerHostContainer = container
-                        wideBanners.add(child to marginDelta)
-                    }
+                val isWide = container.width > 0 && child.width >= (container.width * 0.55f).roundToInt()
+                if (isWide) {
+                    wideTargets.add(container to child)
+                } else {
+                    narrowTargets.add(container to child)
                 }
             }
-            return extraWideBannerPx
         }
 
-        val hostWideBannerPx = if (contentHost != null && contentHost !== content) {
-            shiftContainer(contentHost, barBottomPx)
-        } else {
-            0
+        // Pass 1: shift wide pinned banners first and accumulate their vertical height.
+        var accumulatedWidePx = 0
+        for ((container, child) in wideTargets) {
+            val lp = child.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
+            val savedTop = savedContentTopMargins.getOrPut(child) { lp.topMargin }
+            val oldTopMargin = lp.topMargin
+            val desiredTop = savedTop + barBottomPx + accumulatedWidePx + gapPx
+            val marginDelta = desiredTop - oldTopMargin
+            if (marginDelta != 0) {
+                lp.topMargin = desiredTop
+                child.layoutParams = lp
+            }
+            val effectiveBannerH = if (child is ViewGroup) {
+                val rv = findDescendantRecyclerView(child)
+                val card = if (rv != null) findDirectWideChildContaining(child, rv) else null
+                (card?.height?.takeIf { it > 0 } ?: child.height)
+            } else {
+                child.height
+            }
+            val coverAddition = (effectiveBannerH + gapPx).coerceAtMost(maxListCoverExtraPx)
+            accumulatedWidePx += coverAddition
+            if (child is ViewGroup && (bannerHostContainer == null || bannerHostContainer === container)) {
+                bannerHostContainer = container
+                wideBanners.add(child to marginDelta)
+            }
         }
-        val contentWideBannerPx = shiftContainer(content, barBottomPx + hostWideBannerPx)
+
+        // Pass 2: shift narrow overlays (e.g. unread-jump pills like "^ 26条新消息", "@提醒")
+        // strictly below all visible wide pinned banners without double-counting WeChat's own
+        // topMargin bump when a pinned message is present.
+        val minBelowBannersPx = barBottomPx + accumulatedWidePx + (12f * density).roundToInt()
+        for ((_, child) in narrowTargets) {
+            val lp = child.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
+            val savedTop = savedContentTopMargins.getOrPut(child) { lp.topMargin }
+            val desiredTop = maxOf(savedTop + barBottomPx + gapPx, minBelowBannersPx)
+            if (lp.topMargin != desiredTop) {
+                lp.topMargin = desiredTop
+                child.layoutParams = lp
+            }
+        }
 
         val iterator = savedContentTopMargins.entries.iterator()
         while (iterator.hasNext()) {
@@ -1213,7 +1282,7 @@ internal class FloatingChatTopBarController(
             banners = wideBanners,
             density = density
         )
-        return hostWideBannerPx + contentWideBannerPx
+        return accumulatedWidePx
     }
 
     private fun syncTopBannerGlass(
@@ -1311,9 +1380,9 @@ internal class FloatingChatTopBarController(
         }
         if (bannerContentBound) return
         bannerContentBound = true
-        owner.attach()
+        bannerOwner.attach()
         bannerComposeView.setContent {
-            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides bannerOwner) {
                 val cfg = configState
                 val capsules = bannerCapsulesState
                 val isDark = isDarkState
@@ -1358,7 +1427,6 @@ internal class FloatingChatTopBarController(
         makeBackgroundTransparent(banner)
 
         val maxStripHeightPx = (96f * density).roundToInt()
-        val thinDividerPx = (2f * density).roundToInt().coerceAtLeast(2)
 
         fun cleanTree(group: ViewGroup, depth: Int) {
             if (depth > 5) return
@@ -1396,12 +1464,11 @@ internal class FloatingChatTopBarController(
                         cleanTree(child, depth + 1)
                     }
                 } else {
-                    // Non-ViewGroup decorative strip (e.g. ChatTipsBarGroup top color strip or
-                    // stacked-card shadow peek) — clear it while leaving tall dim scrims intact.
+                    // Non-ViewGroup decorative strip or 1px full-width bottom hairline
+                    // (e.g. ChatTipsBarGroup top strip, stacked-card shadow peek, or bottom divider)
+                    // — clear it while leaving tall full-screen dim scrims intact.
                     val isWide = banner.width > 0 && child.width >= (banner.width * 0.55f).roundToInt()
-                    if (isWide && child.height in (thinDividerPx + 1)..maxStripHeightPx) {
-                        makeBackgroundTransparent(child)
-                    } else if (isWide && child.height == 0 && child.background != null) {
+                    if (isWide && child.height in 0..maxStripHeightPx && child.background != null) {
                         makeBackgroundTransparent(child)
                     }
                 }
@@ -1571,7 +1638,7 @@ internal class FloatingChatTopBarController(
     ): Int {
         val density = context.resources.displayMetrics.density
         val maxBannerHeightPx = (240f * density).roundToInt()
-        val maxNaturalTopPx = (64f * density).roundToInt()
+        val maxNaturalTopPx = (160f * density).roundToInt()
         var sig = 17
         fun hasOpaqueBackground(view: View): Int {
             val bg = view.background ?: return 0
@@ -1664,7 +1731,9 @@ internal class FloatingChatTopBarController(
         val nextCapsules = ArrayList<TopBarGlassCapsule>(3)
         val customRoot = refs.customRoot
         val menuView = refs.actionMenuView
-        val leftContent = findLeftGroupBounds(customRoot, toolbar, barLeft, barTop, barWidth)
+        val leftGroup = findLeftGroup(customRoot, toolbar, barLeft, barTop, barWidth)
+        val leftContent = leftGroup?.second
+        val leftGroupView = leftGroup?.first
         val rightContent = findRightGroupBounds(menuView, customRoot, barLeft, barTop, barWidth)
 
         if (!config.separatedPills) {
@@ -1679,7 +1748,14 @@ internal class FloatingChatTopBarController(
                     cornerRadiusPx = pillCorner
                 )
             )
-            val centerContainer = findCenterGroupContainer(customRoot, barLeft, barTop, leftContent, rightContent)
+            val centerContainer = findCenterGroupContainer(
+                customRoot,
+                barLeft,
+                barTop,
+                leftGroupView,
+                leftContent,
+                rightContent
+            )
             if (customRoot != null && centerContainer != null) {
                 val unifiedSlotLeft = (leftContent?.right ?: (edgeInsetPx + (12f * density).roundToInt())) + gapPx
                 val unifiedSlotRight = (rightContent?.left ?: (barWidth - edgeInsetPx - (12f * density).roundToInt())) - gapPx
@@ -1744,7 +1820,14 @@ internal class FloatingChatTopBarController(
             val hPad = (12f * density).roundToInt()
             val minLeft = if (leftCapsule != null) leftCapsule.right + gapPx else edgeInsetPx
             val maxRight = if (rightCapsule != null) rightCapsule.left - gapPx else barWidth - edgeInsetPx
-            val centerContainer = findCenterGroupContainer(customRoot, barLeft, barTop, leftContent, rightContent)
+            val centerContainer = findCenterGroupContainer(
+                customRoot,
+                barLeft,
+                barTop,
+                leftGroupView,
+                leftContent,
+                rightContent
+            )
             val alignedBounds = if (customRoot != null && centerContainer != null) {
                 alignCenterTitleContainer(
                     customRoot = customRoot,
@@ -1869,9 +1952,12 @@ internal class FloatingChatTopBarController(
             layoutMutated = true
         }
 
-        centerTitleHierarchy(centerContainer)
+        if (centerTitleHierarchy(centerContainer)) {
+            layoutMutated = true
+        }
 
         if (layoutMutated) {
+            titleLayoutMutatedThisPass = true
             scheduleLayoutSync()
             // Return predicted centered bounds immediately so the capsule doesn't jump for 1 frame.
             val targetWidth = (targetRight - targetLeft).coerceAtLeast(1)
@@ -1892,7 +1978,8 @@ internal class FloatingChatTopBarController(
         }
     }
 
-    private fun centerTitleHierarchy(root: View) {
+    private fun centerTitleHierarchy(root: View): Boolean {
+        var changed = false
         when (root) {
             is LinearLayout -> {
                 if (!savedLinearGravities.containsKey(root)) {
@@ -1900,6 +1987,7 @@ internal class FloatingChatTopBarController(
                 }
                 if (root.gravity != Gravity.CENTER) {
                     root.gravity = Gravity.CENTER
+                    changed = true
                 }
             }
             is RelativeLayout -> {
@@ -1908,6 +1996,7 @@ internal class FloatingChatTopBarController(
                 }
                 if (root.gravity != Gravity.CENTER) {
                     root.gravity = Gravity.CENTER
+                    changed = true
                 }
             }
             is TextView -> {
@@ -1916,14 +2005,18 @@ internal class FloatingChatTopBarController(
                 }
                 if (root.gravity != Gravity.CENTER) {
                     root.gravity = Gravity.CENTER
+                    changed = true
                 }
             }
         }
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
-                centerTitleHierarchy(root.getChildAt(i))
+                if (centerTitleHierarchy(root.getChildAt(i))) {
+                    changed = true
+                }
             }
         }
+        return changed
     }
 
     private fun estimateNaturalTitleWidth(centerContainer: View): Int {
@@ -1978,13 +2071,13 @@ internal class FloatingChatTopBarController(
         }
     }
 
-    private fun findLeftGroupBounds(
+    private fun findLeftGroup(
         customRoot: ViewGroup?,
         toolbar: ViewGroup,
         barLeft: Int,
         barTop: Int,
         barWidth: Int
-    ): SimpleRect? {
+    ): Pair<View, SimpleRect>? {
         if (customRoot != null) {
             // In ba.xml / bk.xml, child 0 of customRoot (RelativeLayout) is the left back+unread LinearLayout.
             for (i in 0 until customRoot.childCount) {
@@ -2003,7 +2096,7 @@ internal class FloatingChatTopBarController(
                         )
                     if (!isCentered && !isRightAligned) {
                         val tight = measureVisibleLeavesBounds(child, barLeft, barTop)
-                        if (tight != null) return tight
+                        if (tight != null) return child to tight
                     }
                 }
             }
@@ -2012,7 +2105,7 @@ internal class FloatingChatTopBarController(
         for (i in 0 until toolbar.childCount) {
             val child = toolbar.getChildAt(i)
             if (child is ImageButton && isVisibleOnScreen(child)) {
-                return measureLeafContentBounds(child, barLeft, barTop)
+                return child to measureLeafContentBounds(child, barLeft, barTop)
             }
         }
         return null
@@ -2051,14 +2144,27 @@ internal class FloatingChatTopBarController(
         customRoot: ViewGroup?,
         barLeft: Int,
         barTop: Int,
+        leftGroupView: View?,
         leftBounds: SimpleRect?,
         rightBounds: SimpleRect?
     ): View? {
         if (customRoot == null) return null
+        fun isExcludedEdgeGroup(child: View): Boolean {
+            if (child === leftGroupView) return true
+            val lp = child.layoutParams as? RelativeLayout.LayoutParams
+            if (lp != null && (
+                    lp.getRule(RelativeLayout.ALIGN_PARENT_RIGHT) != 0 ||
+                        lp.getRule(RelativeLayout.ALIGN_PARENT_END) != 0
+                    )
+            ) {
+                return true
+            }
+            return false
+        }
         // 1) Explicitly centered child (e.g. title LinearLayout in 8.0.49 ba.xml).
         for (i in 0 until customRoot.childCount) {
             val child = customRoot.getChildAt(i)
-            if (!isVisibleOnScreen(child)) continue
+            if (isExcludedEdgeGroup(child) || !isVisibleOnScreen(child)) continue
             val lp = child.layoutParams as? RelativeLayout.LayoutParams
             val isCentered = lp != null && (
                 lp.getRule(RelativeLayout.CENTER_IN_PARENT) != 0 ||
@@ -2071,6 +2177,7 @@ internal class FloatingChatTopBarController(
         // 2) Full-width centered title container (e.g. RelativeLayout in 8.0.81 bk.xml).
         for (i in 0 until customRoot.childCount) {
             val child = customRoot.getChildAt(i)
+            if (isExcludedEdgeGroup(child)) continue
             if (child is ViewGroup && isVisibleOnScreen(child) &&
                 child.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT &&
                 findWidestVisibleTextView(child) != null
@@ -2083,7 +2190,7 @@ internal class FloatingChatTopBarController(
         var bestTextWidth = 0
         for (i in 0 until customRoot.childCount) {
             val child = customRoot.getChildAt(i)
-            if (!isVisibleOnScreen(child)) continue
+            if (isExcludedEdgeGroup(child) || !isVisibleOnScreen(child)) continue
             val rect = localBoundsIn(child, barLeft, barTop)
             if (leftBounds != null && rect.right <= leftBounds.right + 4) continue
             if (rightBounds != null && rect.left >= rightBounds.left - 4) continue

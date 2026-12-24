@@ -2252,16 +2252,24 @@ private class LauncherListCardController(
             if (saved.hadTranslucentStatus) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && saved.originalLightStatusAppearance != null) {
+            // Always restore status bar icon contrast matching current day/night mode so leaving the
+            // Me tab (e.g. entering chat UI) never overwrites dark icons with white when WeChat's
+            // legacy systemUiVisibility originally left insetsController.systemBarsAppearance at 0.
+            val wantDarkIcons = !isNightMode(activity)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.insetsController?.setSystemBarsAppearance(
-                    saved.originalLightStatusAppearance,
+                    if (wantDarkIcons) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
                     WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val decor = window.decorView
                 val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                val origBit = saved.originalSystemUiVisibility and mask
-                val nextFlags = (decor.systemUiVisibility and mask.inv()) or origBit
+                val nextFlags = if (wantDarkIcons) {
+                    decor.systemUiVisibility or mask
+                } else {
+                    decor.systemUiVisibility and mask.inv()
+                }
                 if (decor.systemUiVisibility != nextFlags) {
                     decor.systemUiVisibility = nextFlags
                 }
@@ -4129,16 +4137,21 @@ private class ContactProfileCardController(
             if (saved.hadTranslucentStatus) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && saved.originalLightStatusAppearance != null) {
+            val wantDarkIcons = !isNightMode(activity)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.insetsController?.setSystemBarsAppearance(
-                    saved.originalLightStatusAppearance,
+                    if (wantDarkIcons) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
                     WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val decor = window.decorView
                 val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                val origBit = saved.originalSystemUiVisibility and mask
-                val nextFlags = (decor.systemUiVisibility and mask.inv()) or origBit
+                val nextFlags = if (wantDarkIcons) {
+                    decor.systemUiVisibility or mask
+                } else {
+                    decor.systemUiVisibility and mask.inv()
+                }
                 if (decor.systemUiVisibility != nextFlags) {
                     decor.systemUiVisibility = nextFlags
                 }

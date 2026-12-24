@@ -1057,7 +1057,6 @@ Object request = KavaReflector.newInstanceByArgs(clazz, args);
 - `hooks/items/payment/grab`: 静默网络领取流程和 UI 领取兜底。
 - `hooks/items/payment/reply`: 领取成功后的自动文本回复。
 - `hooks/items/payment/notify`: Toast/系统通知输出和模板变量格式化。
-- `hooks/items/payment/fake`: 假红包/拆包兼容。
 
 当前转账功能结构：
 
@@ -1418,7 +1417,7 @@ APKSIGNER=$(find "$SDK/build-tools" -path '*/apksigner' -type f 2>/dev/null | so
 - 如果功能为了性能缓存设置，必须在处理事件前刷新缓存，或在设置页保存时接收明确刷新信号。
 - 保存设置时必须先写入值，再让运行时代码读取。下一步操作立即依赖新值时使用 `commit()`。
 - 开关控件可以点击即保存，但保存按钮仍必须写入完整表单。
-- 普通运行时设置包括启用开关、通知开关、自动回复、自动关闭、跳过自己、自动屏蔽新进群、延迟、模式、白名单/黑名单、关键词过滤、假红包选项和文本/媒体回复模板。红包助手总开关、自动关闭页面、通知、随机回复等开关默认关闭，必须由用户主动开启。
+- 普通运行时设置包括启用开关、通知开关、自动回复、自动关闭、跳过自己、自动屏蔽新进群、延迟、模式、白名单/黑名单、关键词过滤和文本/媒体回复模板。红包助手总开关、自动关闭页面、通知、随机回复等开关默认关闭，必须由用户主动开启。
 - 红包助手的模板和适用聊天属于运行时规则配置，保存后必须被下一条红包识别立即读取；不要只在启动时构造一次规则快照。
 - 红包助手和自动收款的白名单/黑名单联系人选择支持好友、群聊和标签分组；标签分组只选择标签下好友，联系人行底部显示所属标签，并支持对当前筛选结果全选/取消全选。选择页保存时必须用当前勾选结果覆盖原名单，允许空选保存为空，不能只追加旧名单。
 - DexKit 定位、Hook 安装和其它只在启动期决定的结构性能力仍可能需要重启，但普通功能行为不应该需要重启。
@@ -2151,7 +2150,7 @@ DexClub 横向核验如下，表内混淆名称仅作 APK 证据，运行时代�
   - `悬浮聊天底栏`（`floating_chat_footer`）：将微信原生 `ChatFooter` 转为悬浮圆角液态玻璃胶囊（默认整体胶囊；关闭「合并为整条胶囊」后，语音、输入框、表情键与加号键按 `emojiContainer`/`plusContainer` 水平间距与双独立圆形胶囊彻底分离为四颗胶囊），并通过 `ChatFooterChromeCoordinator` 与 `快捷工具栏` 协调 `ChattingContent` / 列表底部内边距与扩展高度。新增 `加号面板液态玻璃`（`plus_panel_glass`）与 `表情面板液态玻璃`（`emoji_panel_glass`）开关：经 8.0.49 与 8.0.81 `ChattingScrollLayout` 字节码核验，展开面板时微信已通过 `ChatFooter.setTranslationY(-f)` 将面板滑移至全高 `ChattingContent` 上方，因此 `applyScrollOverlap` 仅保留输入栏高度的负 `topMargin`（不得叠加 `panel.height`，否则双重上移导致底部大片留白）；同时可逆剥离 `AppPanel`/`SmileyPanelImpl`（含顶部表情标签栏底条）全宽不透明背景与分割线，切换至 `ChatBackdropBand.BOTTOM_PANEL(460dp)` 并在 `ChatFooterBottom` 后方渲染悬浮圆角液态玻璃卡片。
   - `悬浮聊天顶栏`（`floating_chat_topbar`）：将聊天页 `ActionBarContainer` + `Toolbar` 转为类 Telegram 的悬浮圆角液态玻璃胶囊（默认三段分离胶囊，可选整体胶囊与状态栏沉浸），同时支持首页内嵌会话（`LauncherUI` 内 `ChattingUILayout` 直属 `ActionBarContainer`）与搜索/群聊/私聊头像跳转进入的独立 `ChattingUI`（及其变体 Activity：在非 `LauncherUI` 宿主中向上越过 `android.R.id.content` 定位 `ActionBarOverlayLayout` 与 `EdgeToEdgeWrapperLayout`，并清除 `FullScreenHelper` 为 `ChattingUIFragment` `bodyView` 施加的 `actionBarHeight` 顶部内边距、仅按需恢复原 `paddingTop` 以保留动态底部 IME/导航栏内边距），并将 `contentHost`（含 `ChatTipsBarGroup`、`LiveTalkRoomTipsBar`、`TalkRoomPopupNav`）与 `ChattingContent` 顶部锚定的置顶消息/提示条和右上角未读跳转胶囊同步下移至顶栏胶囊下方（排除 `Hchat_` 自身浮层与经 `translationY` 定位到底部的视图），避免遮挡置顶消息或误移快捷工具栏。针对长会话名因 `Toolbar` 右侧 `ActionMenuView` 占位和微信 `ba.xml` 左对齐容器导致的偏左问题，`FloatingChatTopBarController` 按左右控件边界与 `customRoot` 可用区间动态计算中间标题通道并统一居中对齐，关闭功能时按记录恢复原有宽度、内边距与对齐属性。
   - `消息气泡`（`message_bubble`）新增 `液态玻璃气泡` 模式：在 `MessageBubbleFeature` 现有 `MvvmChattingItem.onBindView` Hook 上复用原位目标识别、内边距保持、深浅色文字对比度自适应与 ViewHolder 回收还原，面向普通消息与系统消息渲染硬件加速原生 `LiquidGlassDrawable`（不在 RecyclerView 内嵌 `ComposeView`），组合 0.25× 共享预模糊壁纸缓存 + 1.22× 饱和度提亮 + Android 13+ AGSL 边缘折射 + 三段透亮玻璃主体 + 对角高光 + 双角 `BloomStroke` 内发光描边 + 外侧对比细边 + `getOutline` 硬件浮动阴影（可逆关闭气泡父容器两层裁切并在复用时还原），即使在纯色聊天背景上也与顶栏/工具栏保持一致的液态玻璃立体质感，且不覆盖红包/转账卡片。
-  - `液态玻璃长按菜单`（`liquid_glass_menu`）：位于 `美化` 分组独立开关与设置页。通过 DexKit + `DexMethodCache` 以 `"MicroMsg.MMPopupMenu"` + `"is swiping, PASS tryShow"` 锚点定位 `MMPopupMenu.tryShow(int, int)`（已核验 8.0.49 与 8.0.81），在弹出后遍历显示中的 `PopupWindow` 与 `MMListPopupWindow`：隐藏网格长按菜单的原生黑底三角指示器、剥离菜单项不透明背景并将分割线转为半透明玻璃细线，捕获宿主窗口下方区域的一次性模糊背景并用 `LiquidGlassDrawable` 渲染圆角液态玻璃卡片（视图脱离窗口时自动回收位图），浅色模式下支持自适应白玻璃并将网格菜单硬编码白色图文（`TextView` 与 `WeImageView`）自动翻转为深色。
+  - `液态玻璃长按菜单`（`liquid_glass_menu`）：位于 `美化` 分组独立开关与设置页。通过 DexKit + `DexMethodCache` 以 `"MicroMsg.MMPopupMenu"` + `"is swiping, PASS tryShow"` 锚点定位 `MMPopupMenu.tryShow(int, int)`（已核验 8.0.49 与 8.0.81），在弹出后遍历显示中的 `PopupWindow` 与 `MMListPopupWindow`：解包 `MMPopupWindow` 内部单子级 `FrameLayout` 包装层，隐藏网格长按菜单的原生黑底三角指示器、剥离菜单项不透明背景并将分割线转为半透明玻璃细线，通过 `PixelCopy`（Android 8+ GPU 帧缓冲采图 + 后台线程 3 遍高斯近似模糊，规避 `HARDWARE` 位图与 Compose `RuntimeShader` 软绘异常）捕获宿主窗口下方区域的一次性模糊背景并用 `LiquidGlassDrawable` 渲染圆角液态玻璃卡片（视图脱离窗口时自动回收位图，清除 `PopupWindow` 与卡片 `elevation` 避免矩形窗口边缘硬切投影），浅色模式下支持自适应白玻璃并将网格菜单硬编码白色图文（`TextView` 与 `WeImageView`）自动翻转为深色。
 - 独立激活与热切换：三项功能除 Hook `ChatFooter.onAttachedToWindow()` / `onDetachedFromWindow()` 外，同步订阅 `Events.DexReady`、Hook `ChatFooter.setUserName(String)`，并注册轻量 `Application.ActivityLifecycleCallbacks.onActivityResumed` 配合实时扫描 `Activity.window.decorView` 已挂载的 `ChatFooter` 补装控制器。所有 `ChatFooter` 方法定位显式拒绝落入 `android.*` 父类方法（例如 8.0.49 `ChatFooter` 未覆写 `onWindowFocusChanged`，绝不可误 Hook `android.view.View.onWindowFocusChanged` 导致全视图树数千个 `View` 触发控制器创建与主线程 ANR / 掉帧），回调入口均再次校验 `chatFooterClass.isInstance(...)`。`QuickToolbarOverlay` 查找挂载容器时显式排除 `ScrollView` / `HorizontalScrollView` / `NestedScrollView` 等单子节点 `FrameLayout` 子类，后台调参期间不强行挂载；`ChatEmbeddedComposeOwner.destroy()` 仅在生命周期至少达到 `CREATED` 时才切到 `DESTROYED`，避免未展示即关闭时触发 `LifecycleRegistry` 状态异常。
 - 切后台回前台稳定与滚动帧率：
   - `ChatFooterChromeCoordinator` 仅统一协调列表 `paddingBottom`（微信 `MMChattingListView` 的 `getBottomSpace()` / `isAtBottom()` 原生支持 `paddingBottom`），不再修改列表 `paddingTop`（微信 8.0.49 `MMChattingListView.G0()` 与 8.0.81 `K0()` 的顶部下拉翻页判断写死 `firstChild.getTop() == 0`，修改 `paddingTop` 会导致无法上翻加载更早历史消息）。

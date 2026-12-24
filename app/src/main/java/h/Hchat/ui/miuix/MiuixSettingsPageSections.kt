@@ -11207,7 +11207,6 @@ internal fun RedPacketMiuixPage(
     var whitelist by remember { mutableStateOf(sp.getString(RedPacketSettings.KEY_WHITELIST, "") ?: "") }
     var blacklist by remember { mutableStateOf(sp.getString(RedPacketSettings.KEY_BLACKLIST, "") ?: "") }
     var listMode by remember { mutableStateOf(sp.getInt(RedPacketSettings.KEY_MODE, 0)) }
-    var wishText by remember { mutableStateOf(sp.getString(RedPacketSettings.KEY_WISH_TEXT, "谢谢老板") ?: "谢谢老板") }
     var privateReplySteps by remember { mutableStateOf(loadGlobalRedPacketReplySteps(sp)) }
     var groupReplySteps by remember { mutableStateOf(loadGlobalGroupRedPacketReplySteps(sp)) }
     var notifyText by remember { mutableStateOf(sp.getString(RedPacketSettings.KEY_NOTIFY_TEXT, "抢到红包 {amount} 元") ?: "") }
@@ -11236,7 +11235,6 @@ internal fun RedPacketMiuixPage(
             )
         )
     }
-    var wishEnabled by remember { mutableStateOf(sp.getBoolean(RedPacketSettings.KEY_WISH_ENABLE, false)) }
     var replyEnabled by remember { mutableStateOf(sp.getBoolean(RedPacketSettings.KEY_REPLY_ENABLE, false)) }
     var notifySystemEnabled by remember { mutableStateOf(sp.getBoolean(RedPacketSettings.KEY_NOTIFY_SYSTEM_ENABLE, false)) }
     var notifyToastEnabled by remember { mutableStateOf(sp.getBoolean(RedPacketSettings.KEY_NOTIFY_TOAST_ENABLE, false)) }
@@ -11503,7 +11501,6 @@ internal fun RedPacketMiuixPage(
                         .putString(RedPacketSettings.KEY_KEYWORDS, if (keywordMode == 0) "" else keywords)
                         .putString(RedPacketSettings.KEY_WHITELIST, whitelist)
                         .putString(RedPacketSettings.KEY_BLACKLIST, blacklist)
-                        .putString(RedPacketSettings.KEY_WISH_TEXT, wishText)
                         .putInt(RedPacketSettings.KEY_REPLY_TYPE, firstReplyMode)
                         .putString(RedPacketSettings.KEY_REPLY_TEMPLATES, if (redPacketReplyUsesText(firstReplyMode)) firstReplyText else "")
                         .putString(RedPacketSettings.KEY_REPLY_TEXT, if (redPacketReplyUsesText(firstReplyMode)) firstTemplate(firstReplyText) else "")
@@ -11720,21 +11717,6 @@ internal fun RedPacketMiuixPage(
                     ) { timeFormat = it }
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "自动祝福") }
-            item {
-                SettingsCard {
-                    SwitchRow(wishEnabled, "自动发送祝福语", "抢到红包后发送祝福语") {
-                        wishEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_WISH_ENABLE, it).apply()
-                    }
-                    if (wishEnabled) {
-                        InsetDivider()
-                        InputRow("祝福语内容", "抢到红包后发送的文字", wishText) { wishText = it }
-                        InsetDivider()
-                        SwitchRow(sp, RedPacketSettings.KEY_WISH_RANDOM, "随机祝福语", "从模板中随机选择", false)
-                    }
-                }
-            }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "自动回复") }
             item {
                 SettingsCard {
@@ -11890,14 +11872,6 @@ internal fun RedPacketMiuixPage(
                             onValueChange = { failToastText = it }
                         )
                     }
-                }
-            }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "假红包兼容") }
-            item {
-                SettingsCard {
-                    SwitchRow(sp, RedPacketSettings.KEY_FAKE_PACKET_ENABLE, "开启假红包", "发送假红包时修正请求和响应", false)
-                    InsetDivider()
-                    SwitchRow(sp, RedPacketSettings.KEY_FAKE_PACKET_RECEIVE_ENABLE, "领取假红包", "收到异常群 ID 红包时尝试修正", false)
                 }
             }
             item { StatsCard(sp) }

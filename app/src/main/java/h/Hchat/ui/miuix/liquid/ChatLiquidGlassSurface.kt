@@ -87,7 +87,7 @@ import top.yukonga.miuix.kmp.blur.highlight.LightPosition
 import top.yukonga.miuix.kmp.blur.highlight.LightSource
 
 internal enum class ChatBackdropBand(val maxHeightDp: Float) {
-    TOP(240f),
+    TOP(184f),
     BOTTOM(156f),
     BOTTOM_PANEL(460f)
 }
@@ -123,10 +123,10 @@ private const val CHAT_LIGHT_REF_X = 0.5f
 private const val CHAT_LIGHT_REF_Y = 0.7f
 private const val BACKDROP_CAPTURE_SCALE = 0.25f
 private const val SLOW_SCROLL_CAPTURE_INTERVAL_MS = 56L
-private const val FAST_FLING_CAPTURE_INTERVAL_MS = 120L
+private const val FAST_FLING_CAPTURE_INTERVAL_MS = 100L
 private const val FAST_FLING_DELTA_DP = 26f
-private const val MIN_CROSS_BAND_GAP_MS = 20L
-private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 40L
+private const val MIN_CROSS_BAND_GAP_MS = 28L
+private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 32L
 private const val WALLPAPER_CHECK_INTERVAL_MS = 1800L
 private const val BAND_OVERLAP_SLOP_PX = 24f
 
@@ -372,6 +372,7 @@ internal fun rememberOpaqueViewBackdrop(
 private object SharedChatBackdropHub {
     private val hubs = WeakHashMap<View, EnumMap<ChatBackdropBand, SharedBandSession>>()
     var lastAnyBandCaptureMs: Long = 0L
+    var lastCapturedBand: ChatBackdropBand? = null
 
     fun acquire(
         sourceView: View,
@@ -470,6 +471,8 @@ private class SharedBandSession(
     private var prevTrackChildCount = -1
     private var prevFirstTop = Int.MIN_VALUE
     private var prevLastBottom = Int.MIN_VALUE
+    private var prevFirstId = 0
+    private var prevLastId = 0
     private var prevTrackScrollY = Int.MIN_VALUE
     private var prevParentTransY = Float.NaN
     private var prevParentScrollY = Int.MIN_VALUE
@@ -493,6 +496,8 @@ private class SharedBandSession(
     private var wasWindowHidden = false
     private var captureScheduled = false
     private var pendingForce = false
+    private var pendingPreDrawCapture = false
+    private var versionBumpScheduled = false
     private var scrollSettlePending = false
     private var subscribedObserver: ViewTreeObserver? = null
     private var settleTask: Runnable? = null
@@ -505,7 +510,15 @@ private class SharedBandSession(
         captureScheduled = false
         val force = pendingForce
         pendingForce = false
-        captureIfNeeded(force = force)
+        captureIfNeeded(force = force, fromPreDraw = false)
+    }
+
+    private val versionBumpRunnable = Runnable {
+        versionBumpScheduled = false
+        if (disposed) return@Runnable
+        for (i in 0 until leases.size) {
+            leases[i].backdrop.bumpVersionOnly()
+        }
     }
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
@@ -646,6 +659,11 @@ private class SharedBandSession(
             captureScheduled = false
             pendingForce = false
         }
+        pendingPreDrawCapture = false
+        if (versionBumpScheduled) {
+            sourceView.removeCallbacks(versionBumpRunnable)
+            versionBumpScheduled = false
+        }
         settleTask?.let(sourceView::removeCallbacks)
         settleTask = null
         if (scrollSettlePending) {
@@ -684,9 +702,17 @@ private class SharedBandSession(
         }
     }
 
+    private fun scheduleVersionBump() {
+        if (!versionBumpScheduled && !disposed) {
+            versionBumpScheduled = true
+            sourceView.post(versionBumpRunnable)
+        }
+    }
+
     /**
-     * Ultra-lightweight O(1) check executed at VSync rate inside OnPreDrawListener.
-     * Never records graphics layers or mutates Compose Snapshot state synchronously here.
+     * Executed in OnPreDrawListener right after measure/layout has settled (`isLayoutRequested == false`).
+     * Captures the GPU RenderNode directly when due (never starved by next-frame layout requests) and
+     * defers Compose Snapshot `version++` via `sourceView.post` so traversal stays re-entrancy free.
      */
     private fun onPreDrawCheck() {
         if (disposed || !sourceView.isAttachedToWindow) return
@@ -698,7 +724,7 @@ private class SharedBandSession(
         if (wasWindowHidden) {
             wasWindowHidden = false
             updateCachedSourceLocation()
-            scheduleFrameCapture(force = true)
+            captureIfNeeded(force = true, fromPreDraw = true)
             return
         }
         if (!hasRawRecorded ||
@@ -706,15 +732,26 @@ private class SharedBandSession(
             recordedHeight != sourceView.height ||
             recordedFillColor != fillColorArgb
         ) {
-            scheduleFrameCapture(force = true)
+            captureIfNeeded(force = true, fromPreDraw = true)
+            return
+        }
+        if (pendingPreDrawCapture) {
+            val force = pendingForce
+            pendingPreDrawCapture = false
+            pendingForce = false
+            captureIfNeeded(force = force, fromPreDraw = true)
             return
         }
 
         val tracker = scrollTrackView
         val trackerGroup = tracker as? ViewGroup
         val cc = trackerGroup?.childCount ?: 0
-        val firstTop = if (cc > 0) trackerGroup!!.getChildAt(0).top else 0
-        val lastBottom = if (cc > 0) trackerGroup!!.getChildAt(cc - 1).bottom else 0
+        val firstChild = if (cc > 0) trackerGroup!!.getChildAt(0) else null
+        val lastChild = if (cc > 0) trackerGroup!!.getChildAt(cc - 1) else null
+        val firstTop = firstChild?.top ?: 0
+        val lastBottom = lastChild?.bottom ?: 0
+        val firstId = if (firstChild != null) System.identityHashCode(firstChild) else 0
+        val lastId = if (lastChild != null) System.identityHashCode(lastChild) else 0
         val scrollY = tracker?.scrollY ?: sourceView.scrollY
         val parentView = tracker?.parent as? View
         val parentTransY = parentView?.translationY ?: 0f
@@ -723,6 +760,8 @@ private class SharedBandSession(
         if (cc == prevTrackChildCount &&
             firstTop == prevFirstTop &&
             lastBottom == prevLastBottom &&
+            firstId == prevFirstId &&
+            lastId == prevLastId &&
             scrollY == prevTrackScrollY &&
             parentTransY == prevParentTransY &&
             parentScrollY == prevParentScrollY
@@ -730,17 +769,17 @@ private class SharedBandSession(
             return
         }
 
-        // Track approximate frame-to-frame scroll velocity so fast flings stay locked at 120fps.
-        val dFirst = if (prevFirstTop != Int.MIN_VALUE) abs(firstTop - prevFirstTop) else 0
-        val dLast = if (prevLastBottom != Int.MIN_VALUE) abs(lastBottom - prevLastBottom) else 0
+        // Track decayed frame-to-frame scroll velocity so slowing scrolls immediately regain crisp cadence.
+        val dFirst = if (prevFirstTop != Int.MIN_VALUE && firstId == prevFirstId) abs(firstTop - prevFirstTop) else 0
+        val dLast = if (prevLastBottom != Int.MIN_VALUE && lastId == prevLastId) abs(lastBottom - prevLastBottom) else 0
         val frameMove = maxOf(dFirst, dLast)
-        if (frameMove > recentMaxMovePx) {
-            recentMaxMovePx = frameMove
-        }
+        recentMaxMovePx = maxOf(frameMove, (recentMaxMovePx * 3) / 4)
 
         prevTrackChildCount = cc
         prevFirstTop = firstTop
         prevLastBottom = lastBottom
+        prevFirstId = firstId
+        prevLastId = lastId
         prevTrackScrollY = scrollY
         prevParentTransY = parentTransY
         prevParentScrollY = parentScrollY
@@ -755,10 +794,11 @@ private class SharedBandSession(
         } else {
             SLOW_SCROLL_CAPTURE_INTERVAL_MS
         }
-        if ((now - lastCaptureMs) >= intervalMs &&
-            (now - SharedChatBackdropHub.lastAnyBandCaptureMs) >= MIN_CROSS_BAND_GAP_MS
-        ) {
-            scheduleFrameCapture(force = false)
+        val sinceAny = now - SharedChatBackdropHub.lastAnyBandCaptureMs
+        val canTakeTurn = sinceAny >= MIN_CROSS_BAND_GAP_MS &&
+            (SharedChatBackdropHub.lastCapturedBand != band || sinceAny >= MIN_CROSS_BAND_GAP_MS * 2)
+        if ((now - lastCaptureMs) >= intervalMs && canTakeTurn) {
+            captureIfNeeded(force = false, fromPreDraw = true)
         }
     }
 
@@ -845,7 +885,7 @@ private class SharedBandSession(
         return sig
     }
 
-    private fun captureIfNeeded(force: Boolean) {
+    private fun captureIfNeeded(force: Boolean, fromPreDraw: Boolean = false) {
         if (disposed || recording || !sourceView.isAttachedToWindow) return
         if (sourceView.windowVisibility != View.VISIBLE || !sourceView.isShown) {
             wasWindowHidden = true
@@ -853,7 +893,10 @@ private class SharedBandSession(
             return
         }
         if (sourceView.isLayoutRequested || sourceView.isInLayout) {
-            scheduleFrameCapture(force = force)
+            // A layout pass is already queued; capture immediately in the upcoming OnPreDrawListener
+            // right after layout finishes instead of bouncing endlessly in CALLBACK_ANIMATION.
+            pendingPreDrawCapture = true
+            pendingForce = pendingForce || force
             return
         }
         val w = sourceView.width
@@ -952,11 +995,11 @@ private class SharedBandSession(
             recordedFillColor = fillColorArgb
             lastCaptureMs = now
             SharedChatBackdropHub.lastAnyBandCaptureMs = now
+            SharedChatBackdropHub.lastCapturedBand = band
             lastX = cachedSourceX
             lastY = cachedSourceY
             lastBandSignature = bandSig
             lastWallpaperHash = wallpaperHash
-            recentMaxMovePx = 0
             for (i in 0 until leases.size) {
                 leases[i].backdrop.syncRecordedMetadata(
                     width = w,
@@ -965,8 +1008,12 @@ private class SharedBandSession(
                     bandHeightPx = bandHeightPx,
                     scaleX = scaleX,
                     scaleY = scaleY,
-                    fillColor = fillColorArgb
+                    fillColor = fillColorArgb,
+                    deferVersionBump = fromPreDraw
                 )
+            }
+            if (fromPreDraw) {
+                scheduleVersionBump()
             }
         }
     }
@@ -1173,6 +1220,12 @@ internal class OpaqueViewBackdrop(
         }
     }
 
+    internal fun bumpVersionOnly() {
+        if (hasRecorded) {
+            version++
+        }
+    }
+
     internal fun syncRecordedMetadata(
         width: Int,
         height: Int,
@@ -1180,7 +1233,8 @@ internal class OpaqueViewBackdrop(
         bandHeightPx: Int,
         scaleX: Float,
         scaleY: Float,
-        fillColor: Int
+        fillColor: Int,
+        deferVersionBump: Boolean = false
     ) {
         hasRecorded = true
         recordedWidth = width
@@ -1191,7 +1245,9 @@ internal class OpaqueViewBackdrop(
         recordedScaleY = scaleY
         recordedFillColor = fillColor
         recordBlurredLayer()
-        version++
+        if (!deferVersionBump) {
+            version++
+        }
     }
 
     private fun recordBlurredLayer() {

@@ -49,7 +49,6 @@ public class DexFinder {
     private static final String CACHE_SEND_TEXT_LOCATOR_RESOLVED = "locator.send.text.resolved";
     private static final String SNS_VIDEO_LOCATOR_VERSION_KEY = "sns.video.locator.version";
     private static final String SNS_VIDEO_LOCATOR_VERSION = "1";
-    private static final String LOCATOR_WISH_COMPLETE = "locator.wish.complete";
     private static final String LOCATOR_PACKET_COMPLETE = "locator.packet.complete";
     private static final String LOCATOR_ECS_COMPLETE = "locator.ecs.complete";
     private static final String LOCATOR_MSG_DESC_COMPLETE = "locator.msg.desc.complete";
@@ -86,8 +85,6 @@ public class DexFinder {
     public Class<?> netQueueClass;
     public List<Class<?>> netQueueCandidateClasses = new ArrayList<>();
     public List<Class<?>> packetBaseClasses = new ArrayList<>();
-    public List<Class<?>> packetQueueClasses = new ArrayList<>();
-    public List<Class<?>> fakePacketClasses = new ArrayList<>();
     private Class<?> protobufBaseClass;
     public Class<?> protobufRawReqClass;
     public Class<?> protobufGenericRespClass;
@@ -100,9 +97,6 @@ public class DexFinder {
     public Class<?> protobufNetSceneBaseClass;
     public Method protobufStaticDispatchMethod;
     public List<Method> protobufSceneEndMethods = new ArrayList<>();
-    // 祝福语
-    public Class<?> wishWxHbClass;
-    public Constructor<?> wishWxHbCtor;
     // 文本消息发送
     public Class<?> sendTextMsgClass;
     public Constructor<?> sendTextMsgCtorLong;
@@ -266,7 +260,6 @@ public class DexFinder {
     private boolean openUnionLocatorResolved;
     private boolean networkQueueLocatorResolved;
     private boolean snsVideoLocatorResolved;
-    private boolean wishLocatorResolved;
     private boolean packetCompatLocatorResolved;
     private boolean ecsGiftLocatorResolved;
     private boolean msgDescLocatorResolved;
@@ -343,7 +336,6 @@ public class DexFinder {
         resolveSnsUploadApi();
         resolveChatPageApi();
         resolveScriptSendHookApi();
-        resolveWishWxHb();
         resolvePacketCompatClasses();
         resolveProtobufPacketApi();
         resolveEcsGiftApi();
@@ -639,42 +631,6 @@ public class DexFinder {
                     + " candidates=" + netQueueCandidateClasses.size());
         } catch (Throwable e) {
             h.Hchat.utils.HLog.e(TAG + " resolveQueue 失败: " + e.getMessage(), e);
-        }
-    }
-
-    // ============ 祝福语 ============
-    private void resolveWishWxHb() {
-        if (wishLocatorResolved) return;
-        if (wishWxHbClass != null) {
-            wishLocatorResolved = true;
-            return;
-        }
-        try {
-            String[][] anchors = {
-                    {"/cgi-bin/mmpay-bin/wishwxhb"},
-                    {"wishwxhb"},
-                    {"NetSceneWishWxHb"}
-            };
-            for (String[] anchor : anchors) {
-                List<ClassData> classes = dexKit.findClass(mkClassUsingStrings(anchor));
-                for (ClassData cd : classes) {
-                    try {
-                        Class<?> cl = KavaReflector.loadClass(cd.getName(), classLoader);
-                        Constructor<?> ctor = findCtorByArgCount(cl, 4);
-                        if (ctor != null) {
-                            wishWxHbClass = cl;
-                            wishWxHbCtor = ctor;
-                            break;
-                        }
-                    } catch (Throwable ignored) {}
-                }
-                if (wishWxHbClass != null) break;
-            }
-            logDetail("祝福语类: " +
-                    (wishWxHbClass != null ? wishWxHbClass.getName() : "null"));
-            wishLocatorResolved = true;
-        } catch (Throwable e) {
-            h.Hchat.utils.HLog.e(TAG + " resolveWish 失败: " + e.getMessage(), e);
         }
     }
 
@@ -3631,8 +3587,6 @@ public class DexFinder {
                     cachePrefs.getString(NETWORK_QUEUE_LOCATOR_VERSION_KEY, ""))
                     && netQueueClass != null;
             packetBaseClasses = loadClassList("packetBaseClasses");
-            packetQueueClasses = loadClassList("packetQueueClasses");
-            fakePacketClasses = loadClassList("fakePacketClasses");
             protobufBaseClass = loadClass("protobufBaseClass");
             protobufRawReqClass = loadClass("protobufRawReqClass");
             protobufGenericRespClass = loadClass("protobufGenericRespClass");
@@ -3645,12 +3599,10 @@ public class DexFinder {
             protobufNetSceneBaseClass = loadClass("protobufNetSceneBaseClass");
             protobufStaticDispatchMethod = loadMethod("protobufStaticDispatchMethod");
             protobufSceneEndMethods = loadMethodList("protobufSceneEndMethods");
-            wishWxHbClass = loadClass("wishWxHbClass");
             ecsGiftTaskClass = loadClass("ecsGiftTaskClass");
             ecsGiftServiceClass = loadClass("ecsGiftServiceClass");
             ecsGiftMsgClass = loadClass("ecsGiftMsgClass");
             msgDescTextMethods = loadMethodList("msgDescTextMethods");
-            wishLocatorResolved = cachePrefs.getBoolean(LOCATOR_WISH_COMPLETE, false);
             packetCompatLocatorResolved = cachePrefs.getBoolean(LOCATOR_PACKET_COMPLETE, false);
             ecsGiftLocatorResolved = cachePrefs.getBoolean(LOCATOR_ECS_COMPLETE, false);
             msgDescLocatorResolved = cachePrefs.getBoolean(LOCATOR_MSG_DESC_COMPLETE, false);
@@ -3761,7 +3713,6 @@ public class DexFinder {
             openCtor8 = findCtorByArgCount(openLuckyMoneyClass, 8);
             unionOpenCtor10 = findCtorByArgCount(openLuckyMoneyUnionClass, 10);
             unionOpenCtor9 = findCtorByArgCount(openLuckyMoneyUnionClass, 9);
-            wishWxHbCtor = findCtorByArgCount(wishWxHbClass, 4);
             sendTextMsgCtorLong = findSendTextConstructor(sendTextMsgClass, long.class);
             sendTextMsgCtorObject = findSendTextConstructor(sendTextMsgClass, Object.class);
             restoreSendTextLocatorCacheState();
@@ -4890,8 +4841,6 @@ public class DexFinder {
             putClass(editor, "netQueueClass", netQueueClass);
             editor.putString("netQueueCandidateClasses", joinClassNames(netQueueCandidateClasses));
             editor.putString("packetBaseClasses", joinClassNames(packetBaseClasses));
-            editor.putString("packetQueueClasses", joinClassNames(packetQueueClasses));
-            editor.putString("fakePacketClasses", joinClassNames(fakePacketClasses));
             putClass(editor, "protobufBaseClass", protobufBaseClass);
             putClass(editor, "protobufRawReqClass", protobufRawReqClass);
             putClass(editor, "protobufGenericRespClass", protobufGenericRespClass);
@@ -4904,7 +4853,6 @@ public class DexFinder {
             putClass(editor, "protobufNetSceneBaseClass", protobufNetSceneBaseClass);
             putMethod(editor, "protobufStaticDispatchMethod", protobufStaticDispatchMethod);
             putMethodList(editor, "protobufSceneEndMethods", protobufSceneEndMethods);
-            putClass(editor, "wishWxHbClass", wishWxHbClass);
             putClass(editor, "ecsGiftTaskClass", ecsGiftTaskClass);
             putClass(editor, "ecsGiftServiceClass", ecsGiftServiceClass);
             putClass(editor, "ecsGiftMsgClass", ecsGiftMsgClass);
@@ -5030,7 +4978,6 @@ public class DexFinder {
             putMethod(editor, "chatPageFragmentEnterMethod", chatPageFragmentEnterMethod);
             putMethod(editor, "chatPageFragmentExitMethod", chatPageFragmentExitMethod);
             putMethod(editor, "chatFooterSendClickMethod", chatFooterSendClickMethod);
-            editor.putBoolean(LOCATOR_WISH_COMPLETE, wishLocatorResolved);
             editor.putBoolean(LOCATOR_PACKET_COMPLETE, packetCompatLocatorResolved);
             editor.putBoolean(LOCATOR_ECS_COMPLETE, ecsGiftLocatorResolved);
             editor.putBoolean(LOCATOR_MSG_DESC_COMPLETE, msgDescLocatorResolved);
@@ -5212,28 +5159,16 @@ public class DexFinder {
         return key.length() <= 80 ? key : key.substring(0, 80) + "...";
     }
 
-    // ============ 伪造/分裂红包与网络包兼容 ============
+    // ============ 网络包基类兼容 ============
     private void resolvePacketCompatClasses() {
         if (packetCompatLocatorResolved) return;
         try {
             packetBaseClasses.clear();
-            packetQueueClasses.clear();
-            fakePacketClasses.clear();
 
             collectClassCandidates(packetBaseClasses, 10,
                     new String[][]{{"MicroMsg.NetSceneBase"}});
-            collectClassCandidates(packetQueueClasses, 10,
-                    new String[][]{{"doSceneImp mmcgi"}});
-            collectClassCandidates(fakePacketClasses, 10,
-                    new String[][]{
-                            {"/cgi-bin/mmpay-bin/requestwxhb"},
-                            {"NetScenePrepareLuckyMoney"},
-                            {"sendMsgXml"}
-                    });
 
-            logDetail("包兼容类: base=" + packetBaseClasses.size()
-                    + " queue=" + packetQueueClasses.size()
-                    + " fake=" + fakePacketClasses.size());
+            logDetail("包兼容类: base=" + packetBaseClasses.size());
             packetCompatLocatorResolved = true;
         } catch (Throwable e) {
             h.Hchat.utils.HLog.e(TAG + " resolvePacketCompat 失败: " + e.getMessage(), e);

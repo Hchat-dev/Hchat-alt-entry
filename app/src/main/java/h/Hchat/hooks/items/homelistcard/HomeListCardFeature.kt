@@ -2,8 +2,10 @@ package h.Hchat.hooks.items.homelistcard
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -11,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -20,7 +23,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
@@ -47,6 +52,7 @@ import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 class HomeListCardFeature : BaseFeature() {
@@ -182,6 +188,7 @@ private class HomeListCardRuntime(
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         application?.registerActivityLifecycleCallbacks(activityCallbacks)
         installListMenuPopupHooks()
+        installMeProfileTouchHook()
         mainHandler.post {
             if (!active) return@post
             val cur = WeChatApis.currentActivity()?.currentActivity() ?: return@post
@@ -190,6 +197,36 @@ private class HomeListCardRuntime(
             } else if (isContactProfileActivity(cur)) {
                 syncContactProfileActivity(cur, config)
             }
+        }
+    }
+
+    @Synchronized
+    private fun installMeProfileTouchHook() {
+        if (!active) return
+        val dispatchMethod = KavaReflector.findMethod(
+            Activity::class.java,
+            "dispatchTouchEvent",
+            MotionEvent::class.java
+        ) ?: return
+        runCatching {
+            val unhook = HookRegistry.get().hook(dispatchMethod, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!active || !config.profileEnabled) return
+                    val act = param.thisObject as? Activity ?: return
+                    if (!isLauncherActivity(act)) return
+                    val ev = param.args?.getOrNull(0) as? MotionEvent ?: return
+                    controllers[act]?.onBeforeDispatchTouch(ev)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!active || !config.profileEnabled) return
+                    val act = param.thisObject as? Activity ?: return
+                    if (!isLauncherActivity(act)) return
+                    val ev = param.args?.getOrNull(0) as? MotionEvent ?: return
+                    controllers[act]?.onAfterDispatchTouch(ev)
+                }
+            })
+            popupHooks.add(unhook)
         }
     }
 
@@ -470,6 +507,15 @@ private class LauncherListCardController(
     private val savedProfileTouchDelegates = WeakHashMap<View, android.view.TouchDelegate?>()
     private val savedMeListOverscroll = WeakHashMap<ListView, Drawable?>()
     private val solidWhiteDrawableCache = WeakHashMap<Drawable, Boolean>()
+    private var activeMeProfileRef = WeakReference<View>(null)
+    private var pendingQrTapActive = false
+    private var pendingQrDownX = 0f
+    private var pendingQrDownY = 0f
+    private var pendingQrDownMs = 0L
+    private var pendingQrNativePressed = false
+    private val pendingQrHitRect = Rect()
+    private var pendingQrIconRef = WeakReference<View>(null)
+    private var pendingQrClickableRef = WeakReference<View>(null)
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         if (!destroyed && (config.enabled || config.profileEnabled)) {
@@ -1297,6 +1343,7 @@ private class LauncherListCardController(
         val existing = styledProfiles[profile]
         val hasOurDrawable = profile.background is LiquidGlassCardDrawable
         val profileSig = styleSignature * 31 + insetTopDp
+        activeMeProfileRef = WeakReference(profile)
         if (existing != null && existing.signature == profileSig && hasOurDrawable && !forceRefresh) {
             // Re-strip inner white backgrounds even on cache hit in case WeChat re-binds the header view.
             cleanProfileDescendants(profile, isDark, density)
@@ -1661,27 +1708,51 @@ private class LauncherListCardController(
     ) {
         val screenW = activity.resources.displayMetrics.widthPixels
         val minW = (screenW * 0.65f).roundToInt()
-        val maxTopY = statusBarH + (20f * density).roundToInt()
-        val minH = (24f * density).roundToInt()
-        val maxH = statusBarH + (96f * density).roundToInt()
+        val maxTopY = statusBarH + (24f * density).roundToInt()
+        val minH = (20f * density).roundToInt()
+        val maxH = statusBarH + (112f * density).roundToInt()
+        val profile = activeMeProfileRef.get()
+        val profileRightTopY = if (profile != null && profile.isAttachedToWindow && profile.height > 0) {
+            profile.getLocationInWindow(tmpLoc)
+            tmpLoc[1] + (profile.height * 0.6f).roundToInt()
+        } else {
+            statusBarH + (96f * density).roundToInt()
+        }
 
         fun walk(v: View, depth: Int) {
-            if (depth > 7 || v === meList || v.visibility != View.VISIBLE) return
+            if (depth > 8 || v === meList || v.visibility != View.VISIBLE) return
             val tag = v.tag as? String
             if (tag != null && tag.startsWith("Hchat_")) return
             val clsName = v.javaClass.name
+            if (clsName.endsWith("LauncherUIBottomTabView") || clsName.contains("ComposeView")) return
+
             val isActionBarLike = clsName.contains("ActionBar", ignoreCase = true) ||
                 clsName.contains("Toolbar", ignoreCase = true)
-            if (isActionBarLike && v.width >= minW && v.height in minH..maxH &&
-                !isAncestorOf(v, meList)
-            ) {
-                v.getLocationInWindow(tmpLoc)
-                if (tmpLoc[1] <= maxTopY && !hasEffectiveVisibleContent(v, density)) {
-                    if (!hiddenMeActionBars.containsKey(v)) {
-                        hiddenMeActionBars[v] = v.visibility
+            if (!isAncestorOf(v, meList) && !isAncestorOf(meList, v)) {
+                if (isActionBarLike && v.width >= minW && v.height in minH..maxH) {
+                    v.getLocationInWindow(tmpLoc)
+                    if (tmpLoc[1] <= maxTopY && !hasAnyVisibleNonBlankText(v)) {
+                        if (!hiddenMeActionBars.containsKey(v)) {
+                            hiddenMeActionBars[v] = v.visibility
+                        }
+                        v.visibility = View.GONE
+                        return
                     }
-                    v.visibility = View.GONE
-                    return
+                } else if (v.width >= (screenW * 0.15f).roundToInt() && v.height in minH..maxH &&
+                    isDrawnAboveTarget(v, meList)
+                ) {
+                    v.getLocationInWindow(tmpLoc)
+                    val topY = tmpLoc[1]
+                    val bottomY = topY + v.height
+                    if (topY <= maxTopY && bottomY >= statusBarH + (12f * density).roundToInt() &&
+                        topY < profileRightTopY && !hasEffectiveVisibleContent(v, density)
+                    ) {
+                        if (!hiddenMeActionBars.containsKey(v)) {
+                            hiddenMeActionBars[v] = v.visibility
+                        }
+                        v.visibility = View.GONE
+                        return
+                    }
                 }
             }
             if (v is ViewGroup) {
@@ -1691,6 +1762,251 @@ private class LauncherListCardController(
             }
         }
         walk(decor, 0)
+    }
+
+    private fun isDrawnAboveTarget(candidate: View, target: View): Boolean {
+        val targetAncestors = HashSet<View>(16)
+        var cur: Any? = target
+        while (cur is View) {
+            targetAncestors.add(cur)
+            cur = cur.parent
+        }
+        var childOnCandBranch: View = candidate
+        var parent: Any? = candidate.parent
+        while (parent is ViewGroup) {
+            if (targetAncestors.contains(parent)) {
+                var targetChild: View = target
+                var tp: Any? = target.parent
+                while (tp is View && tp !== parent) {
+                    targetChild = tp
+                    tp = tp.parent
+                }
+                val candIdx = parent.indexOfChild(childOnCandBranch)
+                val targetIdx = parent.indexOfChild(targetChild)
+                return candIdx > targetIdx || childOnCandBranch.z > targetChild.z
+            }
+            childOnCandBranch = parent
+            parent = parent.parent
+        }
+        return false
+    }
+
+    private fun hasAnyVisibleNonBlankText(view: View): Boolean {
+        if (view.visibility != View.VISIBLE || view.alpha <= 0.05f) return false
+        if (view is TextView && !view.text.isNullOrBlank() && view.width > 0 && view.height > 0) {
+            return true
+        }
+        val n = view.javaClass.name
+        if ((n.contains("NoMeasuredTextView") || n.contains("NeatTextView")) &&
+            view.width > 0 && view.height > 0
+        ) {
+            return true
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (hasAnyVisibleNonBlankText(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    fun onBeforeDispatchTouch(ev: MotionEvent) {
+        if (destroyed || !config.profileEnabled) {
+            pendingQrTapActive = false
+            return
+        }
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            pendingQrTapActive = false
+            pendingQrNativePressed = false
+            pendingQrIconRef = WeakReference(null)
+            pendingQrClickableRef = WeakReference(null)
+
+            val profile = activeMeProfileRef.get() ?: return
+            if (!profile.isAttachedToWindow || !profile.isShown || profile.width <= 0 || profile.height <= 0) return
+            val decor = activity.window?.decorView ?: return
+            if (hasVisibleChattingOverlay(decor)) return
+
+            val density = activity.resources.displayMetrics.density
+            val qrInfo = findMeProfileQrTarget(profile, density) ?: return
+            val rawX = ev.rawX.roundToInt()
+            val rawY = ev.rawY.roundToInt()
+            if (!qrInfo.hitRect.contains(rawX, rawY)) return
+
+            pendingQrTapActive = true
+            pendingQrDownX = ev.rawX
+            pendingQrDownY = ev.rawY
+            pendingQrDownMs = SystemClock.uptimeMillis()
+            pendingQrHitRect.set(qrInfo.hitRect)
+            pendingQrIconRef = WeakReference(qrInfo.iconView)
+            pendingQrClickableRef = WeakReference(qrInfo.clickableTarget)
+        } else if (action == MotionEvent.ACTION_MOVE && pendingQrTapActive) {
+            val slop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+            if (hypot((ev.rawX - pendingQrDownX).toDouble(), (ev.rawY - pendingQrDownY).toDouble()) > slop) {
+                pendingQrTapActive = false
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            pendingQrTapActive = false
+        }
+    }
+
+    fun onAfterDispatchTouch(ev: MotionEvent) {
+        if (!pendingQrTapActive) return
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            // Record whether WeChat's native touch dispatch actually reached & pressed the QR button.
+            if (isQrTargetPressed()) {
+                pendingQrNativePressed = true
+            }
+            return
+        }
+        if (action != MotionEvent.ACTION_UP) return
+
+        val elapsed = SystemClock.uptimeMillis() - pendingQrDownMs
+        val slop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+        val moved = hypot((ev.rawX - pendingQrDownX).toDouble(), (ev.rawY - pendingQrDownY).toDouble())
+        val inRect = pendingQrHitRect.contains(ev.rawX.roundToInt(), ev.rawY.roundToInt())
+        val nativeHandled = pendingQrNativePressed
+        val clickable = pendingQrClickableRef.get()
+        pendingQrTapActive = false
+        pendingQrIconRef = WeakReference(null)
+        pendingQrClickableRef = WeakReference(null)
+
+        if (nativeHandled || !inRect || moved > slop || elapsed > 480L) return
+
+        // Wait 90ms to confirm WeChat did not already navigate away (e.g. fast tap <100ms inside
+        // ListView where isPressed is delayed by tapTimeout), preventing any double-launch while
+        // guaranteeing the QR code page always opens when touches are swallowed.
+        val decor = activity.window?.decorView ?: return
+        decor.postDelayed({
+            if (destroyed || !config.profileEnabled) return@postDelayed
+            if (!isLauncherStillInForeground()) return@postDelayed
+            val invoked = if (clickable != null && clickable.isAttachedToWindow && clickable.isShown) {
+                runCatching { clickable.performClick() }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!invoked) {
+                launchSelfQrCodeActivity()
+            } else {
+                decor.postDelayed({
+                    if (!destroyed && config.profileEnabled && isLauncherStillInForeground()) {
+                        launchSelfQrCodeActivity()
+                    }
+                }, 110L)
+            }
+        }, 90L)
+    }
+
+    private fun isLauncherStillInForeground(): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val cur = WeChatApis.currentActivity()?.currentActivity()
+        if (cur != null && cur !== activity) return false
+        val decor = activity.window?.decorView ?: return false
+        if (!decor.isAttachedToWindow || !activity.hasWindowFocus()) return false
+        if (hasVisibleChattingOverlay(decor)) return false
+        val profile = activeMeProfileRef.get() ?: return false
+        return profile.isAttachedToWindow && profile.isShown
+    }
+
+    private fun isQrTargetPressed(): Boolean {
+        val profile = activeMeProfileRef.get()
+        var cur: View? = pendingQrClickableRef.get() ?: pendingQrIconRef.get()
+        var hops = 0
+        while (cur != null && cur !== profile && hops < 4) {
+            if (cur.isPressed) return true
+            if (profile != null && cur.width >= profile.width * 0.55f) break
+            cur = cur.parent as? View
+            hops++
+        }
+        return false
+    }
+
+    private fun launchSelfQrCodeActivity() {
+        runCatching {
+            val intent = Intent().apply {
+                component = ComponentName(
+                    activity.packageName,
+                    "com.tencent.mm.plugin.setting.ui.setting.SelfQRCodeUI"
+                )
+            }
+            activity.startActivity(intent)
+        }
+    }
+
+    private data class MeQrTargetInfo(
+        val iconView: View,
+        val clickableTarget: View?,
+        val hitRect: Rect
+    )
+
+    private fun findMeProfileQrTarget(profile: View, density: Float): MeQrTargetInfo? {
+        profile.getLocationInWindow(tmpLoc)
+        val pLeft = tmpLoc[0]
+        val pTop = tmpLoc[1]
+        val pRight = pLeft + profile.width
+        val pBottom = pTop + profile.height
+        val minRightX = pLeft + (profile.width * 0.68f).roundToInt()
+        val maxQrCenterY = pTop + (profile.height * 0.65f).roundToInt()
+        val minIconPx = (10f * density).roundToInt()
+        val maxIconPx = (48f * density).roundToInt()
+        val loc = IntArray(2)
+        val rightIcons = ArrayList<Pair<View, Rect>>(4)
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE || v.alpha <= 0.05f || v.width <= 0 || v.height <= 0) return
+            if (v is ImageView && v.drawable != null &&
+                v.width in minIconPx..maxIconPx && v.height in minIconPx..maxIconPx
+            ) {
+                v.getLocationInWindow(loc)
+                val cx = loc[0] + v.width / 2
+                val cy = loc[1] + v.height / 2
+                if (cx >= minRightX && cy in pTop..maxQrCenterY) {
+                    rightIcons.add(v to Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
+                }
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(profile)
+        if (rightIcons.isEmpty()) return null
+
+        // The QR code icon is the top-most icon on the right side (above the ">" chevron).
+        rightIcons.sortBy { it.second.centerY() }
+        val (qrIcon, iconRect) = rightIcons[0]
+        val padPx = (14f * density).roundToInt()
+        var maxHitBottom = (iconRect.bottom + padPx).coerceAtMost(pBottom)
+        if (rightIcons.size >= 2) {
+            val secondRect = rightIcons[1].second
+            if (secondRect.centerY() > iconRect.centerY() + (8f * density).roundToInt()) {
+                val midY = (iconRect.bottom + secondRect.top) / 2
+                maxHitBottom = maxHitBottom.coerceAtMost(midY.coerceAtLeast(iconRect.bottom))
+            }
+        }
+        val hitRect = Rect(
+            (iconRect.left - padPx).coerceAtLeast(pLeft),
+            (iconRect.top - padPx).coerceAtLeast(0),
+            (iconRect.right + padPx).coerceAtMost(pRight),
+            maxHitBottom
+        )
+
+        // Find the narrowest clickable view wrapping the QR icon (never the full-width profile row).
+        var clickable: View? = null
+        var cur: View? = qrIcon
+        var hops = 0
+        while (cur != null && cur !== profile && hops < 4) {
+            if (cur.width < profile.width * 0.42f && cur.height < profile.height * 0.55f &&
+                cur.hasOnClickListeners()
+            ) {
+                clickable = cur
+                break
+            }
+            cur = cur.parent as? View
+            hops++
+        }
+        return MeQrTargetInfo(qrIcon, clickable, hitRect)
     }
 
     private fun isAncestorOf(candidate: View, target: View): Boolean {
@@ -1872,6 +2188,8 @@ private class LauncherListCardController(
 
     @Suppress("DEPRECATION")
     private fun restoreMeTabStatusBar() {
+        activeMeProfileRef = WeakReference(null)
+        pendingQrTapActive = false
         savedMeStatusBarLayouts.forEach { (layout, origColor) ->
             invokeStatusBarLayoutColor(layout, origColor)
             layout.invalidate()
@@ -2476,11 +2794,12 @@ private class ContactProfileCardController(
             scanAndApply(forceRefresh = force)
             return
         }
-        if (!scrolling && cachedList != null) {
-            applyChromeImmersive(decor, cachedList, isDark)
+        val activeList = cachedList ?: return
+        if (activeList.isShown && activeList.visibility == View.VISIBLE) {
+            applyToList(activeList, isDark, forceRefresh = force, isScrolling = scrolling)
         }
-        if (cachedList != null && cachedList.isShown && cachedList.visibility == View.VISIBLE) {
-            applyToList(cachedList, isDark, forceRefresh = force, isScrolling = scrolling)
+        if (!scrolling) {
+            applyChromeImmersive(decor, activeList, isDark)
         }
     }
 
@@ -2909,27 +3228,25 @@ private class ContactProfileCardController(
         val existing = styledHeaders[header]
         val hasOurDrawable = header.background is LiquidGlassCardDrawable
 
-        // During active scrolling/flinging, never mutate paddings/margins/insets (zero requestLayout)
-        // to keep scrolling completely jitter-free.
-        if (isScrolling && existing != null && hasOurDrawable && !forceRefresh) {
+        // During active scrolling/flinging or when header is partially scrolled off-screen,
+        // never mutate paddings/margins/insets (zero requestLayout) so scrolling stays jitter-free.
+        if ((isScrolling || header.top < 0) && existing != null && hasOurDrawable && !forceRefresh) {
             cleanHeaderBackgroundsOnly(header, isDark, density)
             return
         }
 
-        if (existing == null || forceRefresh || !hasOurDrawable) {
-            cleanHeaderDescendants(header, isDark, density)
-        } else {
-            cleanHeaderBackgroundsOnly(header, isDark, density)
-        }
+        // While stationary at the top, always run cleanHeaderDescendants (idempotent: zero writes
+        // once collapsed) so async WeChat profile binds cannot re-introduce top spacer padding.
+        cleanHeaderDescendants(header, isDark, density)
 
-        // Measure and lock the symmetric extra top inset once while stationary at the top so
-        // subsequent frames never oscillate.
-        val extraTopInsetDp = lockedExtraTopInsetDp ?: run {
+        // While stationary at the top, keep the symmetric extra top inset up to date for async
+        // profile binds; during scrolling, freeze to the last stationary value.
+        val extraTopInsetDp = if (!isScrolling && header.top >= 0 && header.height > 0) {
             val measured = computeSymmetricExtraTopInsetDp(header, topGapPx, bottomGapPx, innerPadVPx, density)
-            if (existing != null && hasOurDrawable && header.height > 0 && header.top >= 0) {
-                lockedExtraTopInsetDp = measured
-            }
+            lockedExtraTopInsetDp = measured
             measured
+        } else {
+            lockedExtraTopInsetDp ?: 0
         }
         headerExtraTopInsetPx = (extraTopInsetDp * density).roundToInt()
         val headerSig = styleSignature * 31 + extraTopInsetDp

@@ -2276,8 +2276,10 @@ private class ContactProfileCardController(
     private val styledRows = WeakHashMap<View, RowSavedState>()
     private val savedInnerPaddings = WeakHashMap<View, SavedPadding>()
     private val savedInnerTopMargins = WeakHashMap<View, Int>()
+    private val savedInnerMinHeights = WeakHashMap<View, Int>()
     private val savedListTopMargins = WeakHashMap<ViewGroup, Int>()
     private val appliedListTopDeltas = WeakHashMap<ViewGroup, Int>()
+    private var headerExtraTopInsetPx = 0
     private var initialScrollAligned = false
     private val savedListDividers = WeakHashMap<ListView, SavedListDivider>()
     private val savedListOverscrolls = WeakHashMap<ListView, Drawable?>()
@@ -2595,7 +2597,10 @@ private class ContactProfileCardController(
         density: Float
     ) {
         val topChromeBottom = resolveTopActionBarBottomInWindow(decor, mainList, statusBarH, density)
-        val safeTopInWindow = topChromeBottom + (8f * density).roundToInt()
+        // Compensate if the header card's top border was inset downward so the visible card edge
+        // still sits cleanly 8dp below the top action bar.
+        val safeTopInWindow = (topChromeBottom + (8f * density).roundToInt() - headerExtraTopInsetPx)
+            .coerceAtLeast(topChromeBottom - headerExtraTopInsetPx)
         val lp = mainList.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val baseMargin = savedListTopMargins.getOrPut(mainList) { lp.topMargin }
         val prevDelta = appliedListTopDeltas[mainList] ?: 0
@@ -2751,10 +2756,24 @@ private class ContactProfileCardController(
         density: Float,
         forceRefresh: Boolean
     ) {
+        val topGapDp = 6
+        val bottomGapDp = 6
+        val topGapPx = (topGapDp * density).roundToInt()
+        val bottomGapPx = (bottomGapDp * density).roundToInt()
+        val innerPadVPx = (config.contactProfileVerticalPadding * density).roundToInt()
+
+        // Always clean internal white fills and collapse native top spacer padding/margins first.
+        cleanHeaderDescendants(header, isDark, density)
+
+        // Geometrically match the top card border gap to the bottom inner gap so top & bottom
+        // padding look perfectly symmetric even if WeChat retains an internal measure offset.
+        val extraTopInsetDp = computeSymmetricExtraTopInsetDp(header, topGapPx, bottomGapPx, innerPadVPx, density)
+        headerExtraTopInsetPx = (extraTopInsetDp * density).roundToInt()
+        val headerSig = styleSignature * 31 + extraTopInsetDp
+
         val existing = styledHeaders[header]
         val hasOurDrawable = header.background is LiquidGlassCardDrawable
-        if (existing != null && existing.signature == styleSignature && hasOurDrawable && !forceRefresh) {
-            cleanHeaderDescendants(header, isDark, density)
+        if (existing != null && existing.signature == headerSig && hasOurDrawable && !forceRefresh) {
             return
         }
 
@@ -2768,8 +2787,6 @@ private class ContactProfileCardController(
             signature = 0
         ).also { styledHeaders[header] = it }
 
-        val topGapDp = 6
-        val bottomGapDp = 6
         val style = LiquidGlassCardStyle(
             glassEnabled = config.contactProfileGlassEnabled,
             cornerRadiusDp = config.contactProfileCornerRadius,
@@ -2779,7 +2796,7 @@ private class ContactProfileCardController(
             dispersion = false,
             isDark = isDark,
             insetLeftDp = config.contactProfileSideMargin,
-            insetTopDp = topGapDp,
+            insetTopDp = topGapDp + extraTopInsetDp,
             insetRightDp = config.contactProfileSideMargin,
             insetBottomDp = bottomGapDp
         )
@@ -2792,9 +2809,6 @@ private class ContactProfileCardController(
         )
 
         val sidePx = (config.contactProfileSideMargin * density).roundToInt()
-        val topGapPx = (topGapDp * density).roundToInt()
-        val bottomGapPx = (bottomGapDp * density).roundToInt()
-        val innerPadVPx = (config.contactProfileVerticalPadding * density).roundToInt()
         val desiredL = saved.paddingLeft + sidePx
         val desiredR = saved.paddingRight + sidePx
         val desiredT = topGapPx + innerPadVPx
@@ -2805,8 +2819,58 @@ private class ContactProfileCardController(
             header.setPadding(desiredL, desiredT, desiredR, desiredB)
         }
 
-        cleanHeaderDescendants(header, isDark, density)
-        saved.signature = styleSignature
+        saved.signature = headerSig
+    }
+
+    private fun computeSymmetricExtraTopInsetDp(
+        header: View,
+        topGapPx: Int,
+        bottomGapPx: Int,
+        innerPadVPx: Int,
+        density: Float
+    ): Int {
+        if (header.height <= 0 || !header.isAttachedToWindow) return 0
+        val bounds = measureHeaderContentBounds(header, density) ?: return 0
+        val minContentTop = bounds.first
+        val maxContentBottom = bounds.second
+        val actualTopInner = minContentTop - topGapPx
+        val actualBottomInner = (header.height - bottomGapPx - maxContentBottom).coerceAtLeast(innerPadVPx)
+        val diff = actualTopInner - actualBottomInner
+        return if (diff > (3f * density).roundToInt()) {
+            (diff / density).roundToInt().coerceIn(0, 72)
+        } else {
+            0
+        }
+    }
+
+    private fun measureHeaderContentBounds(header: View, density: Float): Pair<Int, Int>? {
+        header.getLocationInWindow(tmpLoc)
+        val headerTopWin = tmpLoc[1]
+        val minImgPx = (14f * density).roundToInt()
+        val maxImgPx = (100f * density).roundToInt()
+        val loc = IntArray(2)
+        var minTop = Int.MAX_VALUE
+        var maxBottom = Int.MIN_VALUE
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE || v.height <= 0 || v.width <= 0) return
+            val isContentLeaf = (v is TextView && !v.text.isNullOrBlank()) ||
+                (v is ImageView && v.drawable != null && v.width in minImgPx..maxImgPx && v.height in minImgPx..maxImgPx)
+            if (isContentLeaf) {
+                v.getLocationInWindow(loc)
+                val relTop = loc[1] - headerTopWin
+                val relBottom = relTop + v.height
+                if (relTop < minTop) minTop = relTop
+                if (relBottom > maxBottom) maxBottom = relBottom
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(header)
+        if (minTop == Int.MAX_VALUE || maxBottom <= minTop) return null
+        return minTop to maxBottom
     }
 
     private fun styleContactItemRow(
@@ -2877,20 +2941,36 @@ private class ContactProfileCardController(
         if (header !is ViewGroup) return
         val headerW = header.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
-        val excessTopPadPx = (18f * density).roundToInt()
-        val excessBottomPadPx = (18f * density).roundToInt()
-        val excessTopMarginPx = (18f * density).roundToInt()
-        val minTopSpacerPx = (20f * density).roundToInt()
+        val excessTopPadPx = (6f * density).roundToInt()
+        val excessBottomPadPx = (14f * density).roundToInt()
+        val excessTopMarginPx = (6f * density).roundToInt()
+        val minTopSpacerPx = (10f * density).roundToInt()
 
-        fun collapseExcessTopMargin(v: View) {
+        header.getLocationInWindow(tmpLoc)
+        val headerTopWin = tmpLoc[1]
+        val contentBounds = if (header.isAttachedToWindow && header.height > 0) {
+            measureHeaderContentBounds(header, density)
+        } else {
+            null
+        }
+        val minContentTop = contentBounds?.first ?: Int.MAX_VALUE
+        val nodeLoc = IntArray(2)
+
+        fun collapseExcessTopMarginIfTopmost(v: View) {
             val lp = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-            if (lp.topMargin > excessTopMarginPx) {
-                if (!savedInnerTopMargins.containsKey(v)) {
-                    savedInnerTopMargins[v] = lp.topMargin
-                }
-                lp.topMargin = 0
-                v.layoutParams = lp
+            if (lp.topMargin <= excessTopMarginPx) return
+            if (contentBounds != null) {
+                v.getLocationInWindow(nodeLoc)
+                val relTop = nodeLoc[1] - headerTopWin
+                // Only collapse topMargin on topmost wrapper / first row so inter-line spacing
+                // between nickname / WeChat ID / region / wxid stays untouched.
+                if (relTop > minContentTop + (8f * density).roundToInt()) return
             }
+            if (!savedInnerTopMargins.containsKey(v)) {
+                savedInnerTopMargins[v] = lp.topMargin
+            }
+            lp.topMargin = 0
+            v.layoutParams = lp
         }
 
         fun walk(v: View, depth: Int) {
@@ -2904,11 +2984,15 @@ private class ContactProfileCardController(
                     v.visibility = View.INVISIBLE
                     return
                 }
-                // Collapse tall blank top spacer Views that WeChat inserts to clear the action bar.
-                if (depth <= 3 && v.height >= minTopSpacerPx && (headerW <= 0 || v.width >= headerW * 0.45f)) {
-                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
-                    v.visibility = View.GONE
-                    return
+                // Collapse blank top spacer Views sitting above the avatar/nickname.
+                if (depth <= 5 && v.height >= minTopSpacerPx && contentBounds != null) {
+                    v.getLocationInWindow(nodeLoc)
+                    val relBottom = (nodeLoc[1] - headerTopWin) + v.height
+                    if (relBottom <= minContentTop + (4f * density).roundToInt()) {
+                        if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                        v.visibility = View.GONE
+                        return
+                    }
                 }
                 val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
                     v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
@@ -2931,6 +3015,8 @@ private class ContactProfileCardController(
                         if (!clearedImageDrawables.containsKey(v)) clearedImageDrawables[v] = d
                         v.setImageDrawable(null)
                     }
+                } else if (depth <= 5) {
+                    collapseExcessTopMarginIfTopmost(v)
                 }
                 return
             }
@@ -2939,36 +3025,50 @@ private class ContactProfileCardController(
                 if (headerW > 0 && v.width >= headerW * 0.55f && v.background != null) {
                     clearInnerSolidBackground(v)
                 }
+                if (depth <= 5) {
+                    collapseExcessTopMarginIfTopmost(v)
+                }
                 return
             }
 
             if (v is ViewGroup) {
-                // Collapse empty tall placeholder ViewGroups sitting above the avatar.
-                if (depth <= 3 && v.childCount == 0 && v.height >= minTopSpacerPx &&
-                    (headerW <= 0 || v.width >= headerW * 0.45f)
+                // Collapse any pure-blank placeholder ViewGroup sitting strictly above the avatar/nickname
+                // (even when it wraps invisible/blank spacer children).
+                if (depth <= 5 && v.height >= minTopSpacerPx && contentBounds != null &&
+                    !hasAnyText(v) && !hasAnyVisualImage(v)
                 ) {
-                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
-                    v.visibility = View.GONE
-                    return
+                    v.getLocationInWindow(nodeLoc)
+                    val relBottom = (nodeLoc[1] - headerTopWin) + v.height
+                    if (relBottom <= minContentTop + (4f * density).roundToInt()) {
+                        if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                        v.visibility = View.GONE
+                        return
+                    }
                 }
                 val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
                     v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
                 if (isWide) {
                     clearInnerSolidBackground(v)
                     clearInnerForeground(v)
-                    if (depth <= 4) {
-                        if (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx) {
-                            val savedPad = savedInnerPaddings.getOrPut(v) {
-                                SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
-                            }
-                            val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
-                            val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
-                            if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
-                                v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
-                            }
+                }
+                if (depth <= 6) {
+                    if (v.minimumHeight > 0 && isWide) {
+                        if (!savedInnerMinHeights.containsKey(v)) {
+                            savedInnerMinHeights[v] = v.minimumHeight
                         }
-                        collapseExcessTopMargin(v)
+                        v.minimumHeight = 0
                     }
+                    if (v.paddingTop > excessTopPadPx || (isWide && v.paddingBottom > excessBottomPadPx)) {
+                        val savedPad = savedInnerPaddings.getOrPut(v) {
+                            SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                        }
+                        val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
+                        val nextBottom = if (isWide && savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
+                        if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
+                            v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+                        }
+                    }
+                    collapseExcessTopMarginIfTopmost(v)
                 }
                 for (i in 0 until v.childCount) {
                     walk(v.getChildAt(i), depth + 1)
@@ -3449,7 +3549,13 @@ private class ContactProfileCardController(
         }
         savedListTopMargins.clear()
         appliedListTopDeltas.clear()
+        headerExtraTopInsetPx = 0
         initialScrollAligned = false
+
+        savedInnerMinHeights.forEach { (v, origMinH) ->
+            v.minimumHeight = origMinH
+        }
+        savedInnerMinHeights.clear()
 
         savedInnerTopMargins.forEach { (v, origTopMargin) ->
             val lp = v.layoutParams as? ViewGroup.MarginLayoutParams

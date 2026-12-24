@@ -540,9 +540,13 @@ private class LauncherListCardController(
                 val pos = runCatching { list.getPositionForView(child) }.getOrDefault(-1)
                 pos in 0 until headerCount
             } else {
-                i <= 1 && child.top <= (140f * density).roundToInt() && !looksLikeConversationRow(child, density)
+                false
             }
-            if (isHeaderChild && tryStyleDeviceStatusBanners(child, list.width, backdropSource, isDark, density, forceRefresh)) {
+            val mayContainBanner = isHeaderChild || i <= 3
+            if (mayContainBanner &&
+                !looksLikeConversationRow(child, density) &&
+                tryStyleDeviceStatusBanners(child, list.width, backdropSource, isDark, density, forceRefresh)
+            ) {
                 continue
             }
             processPotentialRow(child, backdropSource, isDark, density, forceRefresh, depth = 0)
@@ -553,14 +557,14 @@ private class LauncherListCardController(
             for (i in 0 until parentGroup.childCount) {
                 val sibling = parentGroup.getChildAt(i)
                 if (sibling === list || sibling.visibility != View.VISIBLE ||
-                    sibling.height <= 0 || sibling.width < list.width * 0.75f
+                    sibling.height <= 0 || sibling.width < list.width * 0.72f
                 ) {
                     continue
                 }
                 val tag = sibling.tag as? String
                 if (tag != null && tag.startsWith("Hchat_")) continue
                 val hDp = sibling.height / density
-                if (hDp in 24f..140f && containsDeviceStatusKeyword(sibling)) {
+                if (hDp in 24f..220f && subtreeContainsDeviceStatusKeyword(sibling)) {
                     tryStyleDeviceStatusBanners(sibling, list.width, backdropSource, isDark, density, forceRefresh)
                 }
             }
@@ -580,14 +584,26 @@ private class LauncherListCardController(
         density: Float,
         forceRefresh: Boolean
     ): Boolean {
-        if (!containsDeviceStatusKeyword(root)) return false
-        val minBannerWidth = (listWidth * 0.72f).roundToInt()
+        if (!subtreeContainsDeviceStatusKeyword(root)) return false
+        val minBannerWidth = (listWidth * 0.68f).roundToInt()
         val matched = ArrayList<View>(2)
-        val wrappers = ArrayList<View>(4)
-        collectDeviceBannerRows(root, minBannerWidth, density, depth = 0, outRows = matched, outWrappers = wrappers)
+        val pureWrappers = ArrayList<View>(4)
+        val outerContainers = ArrayList<View>(4)
+        collectDeviceBannerRows(
+            view = root,
+            minWidth = minBannerWidth,
+            density = density,
+            depth = 0,
+            outRows = matched,
+            outPureWrappers = pureWrappers,
+            outOuterContainers = outerContainers
+        )
         if (matched.isEmpty()) return false
 
-        wrappers.forEach { wrapper ->
+        outerContainers.forEach { container ->
+            clearInnerSolidBackground(container)
+        }
+        pureWrappers.forEach { wrapper ->
             clearInnerSolidBackground(wrapper)
             compactBannerWrapper(wrapper, density)
         }
@@ -603,13 +619,14 @@ private class LauncherListCardController(
         density: Float,
         depth: Int,
         outRows: MutableList<View>,
-        outWrappers: MutableList<View>
+        outPureWrappers: MutableList<View>,
+        outOuterContainers: MutableList<View>
     ) {
         if (view.visibility != View.VISIBLE || view.width < minWidth || view.height <= 0) return
-        if (!containsDeviceStatusKeyword(view)) return
+        if (!subtreeContainsDeviceStatusKeyword(view)) return
         val hDp = view.height / density
 
-        if (view is ViewGroup && depth < 5) {
+        if (view is ViewGroup && depth < 7) {
             val matchingChildren = ArrayList<View>(view.childCount)
             var otherVisibleContentCount = 0
             for (i in 0 until view.childCount) {
@@ -617,27 +634,45 @@ private class LauncherListCardController(
                 if (c.visibility != View.VISIBLE || c.height <= 0 || c.width <= 0) continue
                 val chDp = c.height / density
                 if (chDp <= 3f) continue // hairline divider
-                if (c.width >= minWidth && containsDeviceStatusKeyword(c)) {
+                if (c.width >= minWidth && subtreeContainsDeviceStatusKeyword(c)) {
                     matchingChildren.add(c)
                 } else {
                     otherVisibleContentCount++
                 }
             }
-            // If this ViewGroup is a pure wrapper around one or more wide banner rows (or a tall header container),
-            // unwrap into the matching wide child(ren) so the card hugs the actual banner cleanly.
-            val canUnwrapSingle = matchingChildren.size == 1 && otherVisibleContentCount == 0 &&
-                (hDp > 42f || matchingChildren[0] is ViewGroup)
-            val canUnwrapMulti = matchingChildren.isNotEmpty() && hDp > 96f
-            if (canUnwrapSingle || canUnwrapMulti) {
-                outWrappers.add(view)
-                matchingChildren.forEach { child ->
-                    collectDeviceBannerRows(child, minWidth, density, depth + 1, outRows, outWrappers)
+            if (matchingChildren.isNotEmpty()) {
+                // Keep descending if:
+                // 1) Pure single-child wrapper (no other visible siblings), OR
+                // 2) Tall composite header container (e.g. pull-down / duplicate bar + banner), OR
+                // 3) The matching child itself is still a wide ViewGroup banner row.
+                val singlePureWrapper = matchingChildren.size == 1 && otherVisibleContentCount == 0
+                val childIsWideBannerGroup = matchingChildren.any {
+                    it is ViewGroup && it.width >= minWidth && (it.height / density) in 24f..110f
                 }
-                return
+                val shouldDescend = singlePureWrapper || hDp > 80f || childIsWideBannerGroup
+                if (shouldDescend) {
+                    if (singlePureWrapper) {
+                        outPureWrappers.add(view)
+                    } else {
+                        outOuterContainers.add(view)
+                    }
+                    matchingChildren.forEach { child ->
+                        collectDeviceBannerRows(
+                            child,
+                            minWidth,
+                            density,
+                            depth + 1,
+                            outRows,
+                            outPureWrappers,
+                            outOuterContainers
+                        )
+                    }
+                    return
+                }
             }
         }
 
-        if (hDp in 24f..110f) {
+        if (hDp in 24f..110f && isSingleBannerRow(view, density)) {
             outRows.add(view)
         }
     }
@@ -818,19 +853,52 @@ private class LauncherListCardController(
             paddingBottom = view.paddingBottom
         )
 
-    private fun containsDeviceStatusKeyword(view: View): Boolean {
+    private fun extractBannerText(view: View): String? {
+        if (view is TextView) {
+            return view.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val n = view.javaClass.name
+        if (n.contains("NoMeasuredTextView") || n.contains("NeatTextView")) {
+            val getter = customTextGetterCache.getOrPut(view.javaClass) {
+                KavaReflector.findMethodRecursive(view.javaClass, "getText")
+                    ?: KavaReflector.findMethodRecursive(view.javaClass, "getCharSequence")
+                    ?: NO_METHOD_SENTINEL
+            }
+            if (getter !== NO_METHOD_SENTINEL) {
+                return runCatching { getter.invoke(view)?.toString()?.trim() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    private fun subtreeContainsDeviceStatusKeyword(view: View): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        val text = extractBannerText(view)
+        if (text != null) {
+            return DEVICE_STATUS_BANNER_KEYWORDS.any { text.contains(it, ignoreCase = true) }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (subtreeContainsDeviceStatusKeyword(view.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    private fun isSingleBannerRow(view: View, density: Float): Boolean {
+        if (looksLikeConversationRow(view, density)) return false
         var matched = false
         var textNodes = 0
         fun walk(v: View) {
             if (v.visibility != View.VISIBLE) return
-            if (v is TextView) {
-                val text = v.text?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    textNodes++
-                    if (textNodes > 4) return
-                    if (DEVICE_STATUS_BANNER_KEYWORDS.any { text.contains(it, ignoreCase = true) }) {
-                        matched = true
-                    }
+            val text = extractBannerText(v)
+            if (text != null) {
+                textNodes++
+                if (textNodes > 4) return
+                if (DEVICE_STATUS_BANNER_KEYWORDS.any { text.contains(it, ignoreCase = true) }) {
+                    matched = true
                 }
                 return
             }
@@ -1288,6 +1356,7 @@ private class LauncherListCardController(
             "手机静音"
         )
         private val customTextColorSetterCache = ConcurrentHashMap<Class<*>, Method>()
+        private val customTextGetterCache = ConcurrentHashMap<Class<*>, Method>()
         private val NO_METHOD_SENTINEL: Method = Any::class.java.getMethod("toString")
     }
 }

@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -88,6 +89,7 @@ internal object ConversationTabsRuntime {
     private const val MAIN_VIEW_CLASS = "com.tencent.mm.ui.conversation.MainUIView"
     private const val CONTENT_ID_NAME = "jlt"
     private const val ACTION_BAR_ID_NAME = "ei"
+    private val WECHAT_TITLE_REGEX = Regex("^(微信|WeChat)(\\s*\\(\\d+\\+?\\))?$")
     private val main = Handler(Looper.getMainLooper())
     private val worker = ThreadPoolExecutor(
         1,
@@ -162,6 +164,8 @@ internal object ConversationTabsRuntime {
         var actionBar: View? = null,
         val titleLocation: IntArray = IntArray(2),
         val parentLocation: IntArray = IntArray(2),
+        val tmpLocation: IntArray = IntArray(2),
+        val hiddenDuplicateBars: WeakHashMap<View, Pair<Int, Float>> = WeakHashMap(),
         var enabled: Boolean = false,
         var dirty: Boolean = true,
         var observer: ViewTreeObserver? = null,
@@ -496,15 +500,180 @@ internal object ConversationTabsRuntime {
         val top = visibleTop + host.fixedParent.scrollY
         // Property translation follows the native pull-down without requesting another layout.
         if (host.strip.y != top.toFloat()) host.strip.y = top.toFloat()
-        host.strip.visibility = if (visibleTop >= 0 && visibleTop + stripHeight <= host.fixedParent.height) {
-            View.VISIBLE
-        } else {
-            View.INVISIBLE
+        val showStrip = visibleTop >= 0 && visibleTop + stripHeight <= host.fixedParent.height
+        host.strip.visibility = if (showStrip) View.VISIBLE else View.INVISIBLE
+        if (showStrip) {
+            val stripWindowTop = host.parentLocation[1] + visibleTop
+            val stripWindowBottom = stripWindowTop + stripHeight
+            hideDuplicateActionBarBehindStrip(host, actionBar, stripWindowTop, stripWindowBottom)
         }
         return true
     }
 
+    /**
+     * When the conversation list is shifted down by [stripHeight], WeChat's native mirror/placeholder
+     * title bar ("微信(N)" + search + "+") that normally sits hidden behind the real ActionBar gets
+     * exposed right behind the floating tabs strip. Hide only those overlapping duplicate bar views
+     * (never touching the real top ActionBar above the strip) while preserving their layout slot.
+     */
+    private fun hideDuplicateActionBarBehindStrip(
+        host: Host,
+        realActionBar: View,
+        stripWindowTop: Int,
+        stripWindowBottom: Int
+    ) {
+        val density = host.root.resources.displayMetrics.density
+        val minBarWidth = (host.root.width * 0.55f).toInt().coerceAtLeast(1)
+        val maxBarHeight = (120f * density).toInt()
+        val minBarHeight = (24f * density).toInt()
+        val topTol = (24f * density).toInt()
+        val bottomTol = (18f * density).toInt()
+        val loc = host.tmpLocation
+
+        fun isSelfOrDescendantOfRealActionBar(v: View): Boolean {
+            var cur: Any? = v
+            while (cur is View) {
+                if (cur === realActionBar) return true
+                cur = cur.parent
+            }
+            return false
+        }
+
+        fun isAncestorOfRealActionBar(v: View): Boolean {
+            var cur: Any? = realActionBar.parent
+            while (cur is View) {
+                if (cur === v) return true
+                cur = cur.parent
+            }
+            return false
+        }
+
+        fun looksLikeDuplicateTitleBar(v: View): Boolean {
+            var hasWeChatTitle = false
+            var hasSearchOrPlus = false
+            var hasLoginBanner = false
+            var textCount = 0
+            fun inspect(node: View, depth: Int) {
+                if (depth > 6 || node.visibility == View.GONE || hasLoginBanner) return
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (desc.isNotEmpty() && (desc.contains("搜索") || desc.contains("更多") || desc.contains("Search") || desc.contains("More"))) {
+                    hasSearchOrPlus = true
+                }
+                if (node is TextView) {
+                    val t = node.text?.toString()?.trim().orEmpty()
+                    if (t.isNotEmpty()) {
+                        textCount++
+                        if (t.contains("已登录") || t.contains("手机通知")) {
+                            hasLoginBanner = true
+                            return
+                        }
+                        if (WECHAT_TITLE_REGEX.matches(t)) {
+                            hasWeChatTitle = true
+                        }
+                    }
+                    return
+                }
+                if (node is ViewGroup) {
+                    for (i in 0 until node.childCount) {
+                        inspect(node.getChildAt(i), depth + 1)
+                        if (hasLoginBanner) return
+                    }
+                }
+            }
+            inspect(v, 0)
+            if (hasLoginBanner || textCount > 6) return false
+            return hasWeChatTitle || hasSearchOrPlus
+        }
+
+        fun hideView(v: View) {
+            if (!host.hiddenDuplicateBars.containsKey(v)) {
+                host.hiddenDuplicateBars[v] = v.visibility to v.alpha
+            }
+            if (v.alpha != 0f) v.alpha = 0f
+            if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
+        }
+
+        fun scan(v: View, depth: Int) {
+            if (depth > 8 || v.visibility == View.GONE) return
+            if (v === host.strip || isSelfOrDescendantOfRealActionBar(v)) return
+            val tag = v.tag as? String
+            if (tag != null && tag.startsWith("Hchat_")) return
+            if (v.width <= 0 || v.height <= 0) return
+
+            v.getLocationInWindow(loc)
+            val vTop = loc[1]
+            val vBottom = vTop + v.height
+            // Skip views completely above the strip or well below the strip.
+            if (vBottom <= stripWindowTop - topTol || vTop >= stripWindowBottom + bottomTol) return
+
+            // Candidate duplicate bar row: wide, action-bar-like height, overlapping strip vertical zone.
+            val overlapsStrip = vBottom > stripWindowTop + (4f * density).toInt() &&
+                vTop < stripWindowBottom + (8f * density).toInt()
+            if (overlapsStrip &&
+                !isAncestorOfRealActionBar(v) &&
+                v.width >= minBarWidth &&
+                v.height in minBarHeight..maxBarHeight &&
+                looksLikeDuplicateTitleBar(v)
+            ) {
+                // Only hide once we've unwrapped tall containers that also wrap the login banner or list.
+                if (v is ViewGroup && v.childCount > 1) {
+                    var childMatched = false
+                    for (i in 0 until v.childCount) {
+                        val c = v.getChildAt(i)
+                        if (c.visibility != View.GONE && c.width >= minBarWidth &&
+                            c.height in minBarHeight..maxBarHeight && looksLikeDuplicateTitleBar(c)
+                        ) {
+                            childMatched = true
+                            break
+                        }
+                    }
+                    if (!childMatched) {
+                        hideView(v)
+                        return
+                    }
+                } else {
+                    hideView(v)
+                    return
+                }
+            }
+
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    scan(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        // Scan list/root headers, fixedParent siblings, and realActionBar siblings.
+        scan(host.root, 0)
+        for (i in 0 until host.fixedParent.childCount) {
+            val child = host.fixedParent.getChildAt(i)
+            if (child !== host.root && child !== host.strip) {
+                scan(child, 0)
+            }
+        }
+        val actionBarParent = realActionBar.parent as? ViewGroup
+        if (actionBarParent != null && actionBarParent !== host.root && actionBarParent !== host.fixedParent) {
+            for (i in 0 until actionBarParent.childCount) {
+                val sibling = actionBarParent.getChildAt(i)
+                if (sibling !== realActionBar && sibling !== host.root && sibling !== host.fixedParent) {
+                    scan(sibling, 0)
+                }
+            }
+        }
+    }
+
+    private fun restoreDuplicateActionBars(host: Host) {
+        host.hiddenDuplicateBars.forEach { (view, saved) ->
+            val (origVis, origAlpha) = saved
+            if (view.alpha != origAlpha) view.alpha = origAlpha
+            if (view.visibility != origVis) view.visibility = origVis
+        }
+        host.hiddenDuplicateBars.clear()
+    }
+
     private fun restoreListGeometry(host: Host) {
+        restoreDuplicateActionBars(host)
         val list = host.list ?: return
         val params = list.layoutParams as? ViewGroup.MarginLayoutParams
         val base = host.baseTopMargin

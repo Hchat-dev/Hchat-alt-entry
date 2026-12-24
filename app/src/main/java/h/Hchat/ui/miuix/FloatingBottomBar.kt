@@ -28,6 +28,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -265,7 +266,12 @@ fun FloatingBottomBar(
         if (cornerRadius == null) {
             CircleShape
         } else {
-            RoundedCornerShape((cornerRadius - effectiveVerticalPadding).coerceAtLeast(0.dp))
+            val innerRadius = if (cornerRadius <= 4.dp) {
+                cornerRadius
+            } else {
+                (cornerRadius - effectiveVerticalPadding * 0.5f).coerceAtLeast(0.dp)
+            }
+            RoundedCornerShape(innerRadius)
         }
     }
     val accentColor = MiuixTheme.colorScheme.primary
@@ -393,6 +399,7 @@ fun FloatingBottomBar(
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
     CompositionLocalProvider(LocalFloatingBottomBarItemShape provides indicatorShape) {
+    key(barShape, indicatorShape) {
     Box(
         modifier = if (floating) modifier.width(IntrinsicSize.Min) else modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterStart
@@ -532,6 +539,7 @@ fun FloatingBottomBar(
                                 alpha = dampedDragAnimation.pressProgress,
                             )
                         }
+                        .clip(indicatorShape)
                         .height(indicatorHeight)
                         .width(tabWidthDp)
                 )
@@ -563,6 +571,7 @@ fun FloatingBottomBar(
                 content = overlayContent
             )
         }
+    }
     }
     }
 }

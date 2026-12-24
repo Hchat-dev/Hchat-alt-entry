@@ -3,120 +3,77 @@ package h.Hchat.hooks.items.conversationtabs
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.LruCache
-import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.AbsListView
 import android.widget.FrameLayout
-import android.widget.HeaderViewListAdapter
+import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.TextView
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import de.robv.android.xposed.XC_MethodHook
-import h.Hchat.hooks.api.conversation.WeChatConversationChangeApi
 import h.Hchat.hooks.api.core.WeChatApis
+import h.Hchat.hooks.api.runtime.WeChatDatabaseListenerApi
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.items.conversationgroup.ConversationGroupHomeProjection
-import h.Hchat.hooks.items.custombottombar.performBottomBarHaptic
 import h.Hchat.preferences.HchatStorage
-import h.Hchat.ui.miuix.FloatingBottomBar
-import h.Hchat.ui.miuix.FloatingBottomBarItem
 import h.Hchat.ui.miuix.liquid.ChatEmbeddedComposeOwner
-import h.Hchat.ui.miuix.rememberViewBackdrop
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import java.lang.ref.WeakReference
-import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme
 
-/**
- * Floating Liquid Glass conversation tabs bar below WeChat's home title bar,
- * matched 1:1 to [FloatingBottomBar] (liquid glass backdrop blur, elastic draggable
- * pill indicator, optional unread badges and haptic feedback).
- */
+/** A page-local floating Miuix Liquid Glass overlay below the native title. */
 internal object ConversationTabsRuntime {
     private const val TAG = "[Hchat:ConversationTabs]"
-    private const val ROOT_TAG = "Hchat_ConversationTabsRoot"
+    private const val ROOT_TAG = "hchat:conversation-tabs-root"
     private const val HOST_TAG_ID = 0x48435401
+    private const val SPACER_TAG_ID = 0x48435402
     private const val MAIN_VIEW_CLASS = "com.tencent.mm.ui.conversation.MainUIView"
     private const val CONTENT_ID_NAME = "jlt"
     private const val ACTION_BAR_ID_NAME = "ei"
-    private val WECHAT_TITLE_REGEX = Regex("^(微信|WeChat)(\\s*\\(\\d+\\+?\\))?$")
+    private const val UNREAD_REFRESH_DEBOUNCE_MS = 280L
+    private const val UNREAD_QUERY_SQL =
+        "SELECT c.username, IFNULL(c.unReadCount,0), IFNULL(c.unReadMuteCount,0), IFNULL(ct.verifyFlag,0) " +
+            "FROM rconversation AS c " +
+            "LEFT JOIN rcontact AS ct ON ct.username=c.username " +
+            "WHERE (IFNULL(c.unReadCount,0)>0 OR IFNULL(c.unReadMuteCount,0)>0) " +
+            "AND (c.parentRef IS NULL OR c.parentRef='' " +
+            "OR c.parentRef IN ('officialaccounts','service_officialaccounts','photoaccounts','message_fold') " +
+            "OR c.parentRef GLOB 'wxid_hchat_group_*' " +
+            "OR c.parentRef GLOB 'hchat_conv_group:*')"
     private val main = Handler(Looper.getMainLooper())
-    private val worker = ThreadPoolExecutor(
-        1,
-        1,
-        0L,
-        TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1),
+    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(1),
         { task -> Thread(task, "Hchat-ConversationTabs").apply { isDaemon = true } },
-        ThreadPoolExecutor.DiscardOldestPolicy()
-    )
-    private val badgeWorker = ThreadPoolExecutor(
-        1,
-        1,
-        0L,
-        TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1),
-        { task -> Thread(task, "Hchat-ConversationTabsBadges").apply { isDaemon = true } },
-        ThreadPoolExecutor.DiscardOldestPolicy()
-    )
+        ThreadPoolExecutor.DiscardOldestPolicy())
+    private val unreadWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(1),
+        { task -> Thread(task, "Hchat-ConversationTabs-Unread").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardOldestPolicy())
     private val reloadLock = Any()
     private val revision = AtomicLong()
+    private val unreadRevision = AtomicLong()
     private val lifecycle = AtomicLong()
     private var pendingDelivery: Runnable? = null
+    private var pendingUnreadDelivery: Runnable? = null
     // Host 由标签栏自身持有；全局索引不能经 View/Activity 反向保活 MainUI。
     private val hosts = WeakHashMap<Any, WeakReference<Host>>()
     private val bitmaps = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
@@ -124,40 +81,23 @@ internal object ConversationTabsRuntime {
     }
     @Volatile private var context: FeatureContext? = null
     private var hookedMainUi: Class<*>? = null
-    private val hookedListGuardClasses = HashSet<Class<*>>()
-    private val listGuardHooks = ArrayList<XC_MethodHook.Unhook>()
-    @Volatile private var globalTabSwitchGuardUntilMs: Long = 0L
-    private val rvGetLayoutManagerCache = WeakHashMap<Class<*>, Method>()
-    private val rvFindFirstVisibleCache = WeakHashMap<Class<*>, Method>()
-    private val rvScrollWithOffsetCache = WeakHashMap<Class<*>, Method>()
-    private val rvStopScrollCache = WeakHashMap<Class<*>, Method>()
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var badgeSubscription: WeChatConversationChangeApi.Subscription? = null
+    private var dbSubscription: WeChatDatabaseListenerApi.Subscription? = null
     private var account = ""
     private var selectedId = "all"
     private var config = ConversationTabsConfig()
     private var loadedIcons: Map<String, Bitmap> = emptyMap()
-    private var loadedBadges: Map<String, Int> = emptyMap()
     private var compiledFilters: Map<String, ConversationTabFilter> = emptyMap()
+    private var unreadCounts: Map<String, Int> = emptyMap()
     @Volatile private var filter: ConversationTabFilter? = null
     @Volatile private var ready = false
     private val refresh = Runnable { ConversationGroupHomeProjection.refresh() }
-    private val badgeRefreshRunnable = Runnable { queryBadgesAsync() }
+    private val unreadRefreshTask = Runnable { runUnreadQuery() }
 
-    @Stable
-    private class TabsUiState(
-        initialConfig: ConversationTabsConfig,
-        initialSelectedIndex: Int,
-        initialIcons: Map<String, Bitmap>,
-        initialBadges: Map<String, Int>,
-        initialDark: Boolean
-    ) {
-        var config by mutableStateOf(initialConfig)
-        var selectedIndex by mutableIntStateOf(initialSelectedIndex)
-        var icons by mutableStateOf(initialIcons)
-        var badges by mutableStateOf(initialBadges)
-        var isDark by mutableStateOf(initialDark)
-    }
+    private data class SpacerHeader(
+        val wrapper: LinearLayout,
+        val spacer: View
+    )
 
     private data class Host(
         val root: ViewGroup,
@@ -165,26 +105,13 @@ internal object ConversationTabsRuntime {
         val strip: FrameLayout,
         val composeView: ComposeView,
         val composeOwner: ChatEmbeddedComposeOwner,
-        val uiState: TabsUiState,
-        var composeBound: Boolean = false,
+        val barState: MutableState<ConversationTabsBarState>,
+        var contentBound: Boolean = false,
         var list: View? = null,
-        var baseTopMargin: Int? = null,
-        var appliedTopMargin: Int? = null,
-        var origFixedParentClipChildren: Boolean? = null,
         val actionBarId: Int,
         var actionBar: View? = null,
         val titleLocation: IntArray = IntArray(2),
         val parentLocation: IntArray = IntArray(2),
-        val tmpLocation: IntArray = IntArray(2),
-        val hiddenDuplicateBars: WeakHashMap<View, Pair<Int, Float>> = WeakHashMap(),
-        var lastDupBarScanMs: Long = 0L,
-        var safeTopPosition: Int = -1,
-        var safeTopOffset: Int = 0,
-        var cachedSafePos: Int = -1,
-        var cachedSafePosHeaderCount: Int = -1,
-        var normalActionBarTop: Int = Int.MIN_VALUE,
-        var tabSwitchGuardUntilMs: Long = 0L,
-        var guardPreDrawRejectCount: Int = 0,
         var enabled: Boolean = false,
         var dirty: Boolean = true,
         var observer: ViewTreeObserver? = null,
@@ -217,6 +144,11 @@ internal object ConversationTabsRuntime {
                 HLog.e("$TAG 未找到 com.tencent.mm.ui.conversation.MainUI，标签分组未安装")
                 return false
             }
+        ConversationTabsEmptyFooterGuard.install(
+            classLoader = classLoader,
+            isEnabled = { config.enabled && account.isNotBlank() && liveHosts().any { it.enabled } },
+            findActionBar = { list -> liveHosts().firstOrNull { it.list === list }?.actionBar }
+        )
         if (hookedMainUi == clazz) return true
         val layout = KavaReflector.findMethodRecursive(clazz, "getLayoutView") ?: run {
             HLog.e("$TAG 未找到 MainUI.getLayoutView，标签分组未安装")
@@ -257,12 +189,7 @@ internal object ConversationTabsRuntime {
                     hosts.remove(param.thisObject)?.get()?.let { removeHost(it) }
                     if (liveHosts().isEmpty()) synchronized(reloadLock) {
                         invalidateLoads()
-                        stopBadgeSubscription()
-                        filter = null
-                        loadedIcons = emptyMap()
-                        loadedBadges = emptyMap()
-                        compiledFilters = emptyMap()
-                        bitmaps.evictAll()
+                        filter = null; loadedIcons = emptyMap(); compiledFilters = emptyMap(); bitmaps.evictAll()
                     }
                 }
             })
@@ -279,9 +206,7 @@ internal object ConversationTabsRuntime {
         runCatching {
             val previous = hosts[owner]?.get()
             if (previous != null && previous.root === root &&
-                previous.strip.parent === previous.fixedParent &&
-                findFixedParent(root) === previous.fixedParent
-            ) {
+                previous.strip.parent === previous.fixedParent && findFixedParent(root) === previous.fixedParent) {
                 previous.dirty = true
                 return
             }
@@ -300,70 +225,78 @@ internal object ConversationTabsRuntime {
             HLog.e("$TAG MainUI.getLayoutView 返回的不是 ViewGroup: ${original.javaClass.name}")
             return null
         }
-        val fixedParent = findFixedParent(root) ?: return null
+        val fixedParent = findFixedParent(root) ?: run {
+            // getLayoutView() runs before MMActivityController adds the page to its
+            // content layer. Wait for onResume, when the native bounce hierarchy exists.
+            return null
+        }
         val actionBarId = root.resources.getIdentifier(ACTION_BAR_ID_NAME, "id", "com.tencent.mm")
         if (actionBarId == 0 || fixedParent.findViewWithTag<View>(ROOT_TAG) != null) return null
-
-        val ctx = original.context
         val composeOwner = ChatEmbeddedComposeOwner()
-        val composeView = ComposeView(ctx).apply {
+        composeOwner.attach()
+        val composeView = ComposeView(original.context).apply {
             composeOwner.install(this)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         }
-        val strip = object : FrameLayout(ctx) {
-            init {
-                tag = ROOT_TAG
-                id = View.generateViewId()
-                visibility = View.GONE
-                clipChildren = false
-                clipToPadding = false
-                composeOwner.install(this)
-                addView(
-                    composeView,
-                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP)
-                )
-            }
-
+        val strip = object : FrameLayout(original.context) {
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
+                composeOwner.attach()
                 composeOwner.install(this)
                 composeOwner.install(composeView)
                 composeOwner.installComposition(composeView)
             }
-        }
 
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+                val handled = super.dispatchTouchEvent(ev)
+                if (!handled && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                return handled
+            }
+        }.apply {
+            composeOwner.install(this)
+            background = null
+            clipChildren = false
+            clipToPadding = false
+            visibility = View.GONE
+            tag = ROOT_TAG
+            id = View.generateViewId()
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        fixedParent.clipChildren = false
         val stripParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        val origClip = fixedParent.clipChildren
-        if (fixedParent.clipChildren) fixedParent.clipChildren = false
         fixedParent.addView(strip, stripParams)
         strip.bringToFront()
-
-        val uiState = TabsUiState(
-            initialConfig = config,
-            initialSelectedIndex = resolveSelectedIndex(config, selectedId),
-            initialIcons = loadedIcons,
-            initialBadges = loadedBadges,
-            initialDark = isDarkMode(ctx)
-        )
         val host = Host(
             root = root,
             fixedParent = fixedParent,
             strip = strip,
             composeView = composeView,
             composeOwner = composeOwner,
-            uiState = uiState,
-            origFixedParentClipChildren = origClip,
+            barState = mutableStateOf(ConversationTabsBarState()),
             actionBarId = actionBarId
         )
         strip.setTag(HOST_TAG_ID, host)
         host.attachListener = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) {
-                observeGeometry(host)
-            }
-
+            override fun onViewAttachedToWindow(view: View) { observeGeometry(host) }
             override fun onViewDetachedFromWindow(view: View) {
                 stopObservingGeometry(host)
                 if (host.enabled) host.strip.visibility = View.INVISIBLE
@@ -386,11 +319,10 @@ internal object ConversationTabsRuntime {
         host.strip.setTag(HOST_TAG_ID, null)
         setHostEnabled(host, false)
         host.attachListener?.let(host.root::removeOnAttachStateChangeListener)
-        host.origFixedParentClipChildren?.let { host.fixedParent.clipChildren = it }
+        host.composeOwner.clear(host.composeView)
+        host.composeOwner.clear(host.strip)
         (host.strip.parent as? ViewGroup)?.removeView(host.strip)
-        runCatching { host.composeOwner.clear(host.composeView) }
-        runCatching { host.composeOwner.clear(host.strip) }
-        runCatching { host.composeOwner.destroy() }
+        host.composeOwner.destroy()
     }
 
     /** The controller's page-local content frame, outside any optional bounce wrapper. */
@@ -405,13 +337,29 @@ internal object ConversationTabsRuntime {
         return null
     }
 
+    private fun findBackdropSource(host: Host): View {
+        var best: View? = null
+        var bestArea = -1L
+        val parent = host.fixedParent
+        for (index in 0 until parent.childCount) {
+            val child = parent.getChildAt(index)
+            if (child === host.strip || child.visibility == View.GONE) continue
+            val area = child.width.coerceAtLeast(child.measuredWidth).coerceAtLeast(1).toLong() *
+                child.height.coerceAtLeast(child.measuredHeight).coerceAtLeast(1).toLong()
+            if (area > bestArea) {
+                bestArea = area
+                best = child
+            }
+        }
+        return best ?: host.root
+    }
+
     private fun findConversationList(root: ViewGroup): View? {
         for (index in 0 until root.childCount) {
             val child = root.getChildAt(index)
             val name = child.javaClass.name
             if (name == "com.tencent.mm.ui.conversation.ConversationListView" ||
-                name == "com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView"
-            ) {
+                name == "com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView") {
                 if (child.visibility != View.GONE) return child
             }
         }
@@ -419,18 +367,15 @@ internal object ConversationTabsRuntime {
     }
 
     private fun setHostEnabled(host: Host, enabled: Boolean) {
-        val changed = host.enabled != enabled
         host.enabled = enabled
         host.dirty = true
         if (enabled) {
-            if (changed || host.strip.visibility == View.GONE) {
-                // INVISIBLE participates in measurement but cannot flash over the status bar.
-                host.strip.visibility = View.INVISIBLE
-            }
+            // INVISIBLE participates in measurement but cannot flash over the status bar.
+            host.strip.visibility = View.INVISIBLE
             observeGeometry(host)
         } else {
             stopObservingGeometry(host)
-            restoreListGeometry(host)
+            collapseListSpacer(host.list)
             host.strip.visibility = View.GONE
         }
     }
@@ -465,28 +410,22 @@ internal object ConversationTabsRuntime {
 
     private fun updateGeometry(host: Host): Boolean {
         if (!host.enabled || host.strip.parent !== host.fixedParent) return true
-        val darkNow = isDarkMode(host.root.context)
-        if (host.uiState.isDark != darkNow) {
-            host.uiState.isDark = darkNow
-        }
-        val wasDirty = host.dirty
         if (host.dirty) {
             host.dirty = false
             val list = findConversationList(host.root)
             if (host.list !== list) {
-                restoreListGeometry(host)
+                collapseListSpacer(host.list)
                 host.list = list
-                host.cachedSafePos = -1
-                host.cachedSafePosHeaderCount = -1
-                if (list != null) {
-                    ensureListPositionZeroGuardHooks(list)
-                }
             }
             if (host.actionBar?.isAttachedToWindow != true ||
-                host.actionBar?.rootView !== host.root.rootView
-            ) {
+                host.actionBar?.rootView !== host.root.rootView) {
                 host.actionBar = host.root.rootView.findViewById(host.actionBarId)
-                host.normalActionBarTop = Int.MIN_VALUE
+            }
+            val source = findBackdropSource(host)
+            val pageBg = resolvePageBackgroundColor(host)
+            val current = host.barState.value
+            if (current.backdropSource !== source || current.pageBgColor != pageBg) {
+                host.barState.value = current.copy(backdropSource = source, pageBgColor = pageBg)
             }
         }
         val actionBar = host.actionBar
@@ -494,561 +433,150 @@ internal object ConversationTabsRuntime {
         val stripHeight = host.strip.measuredHeight
         if (!host.root.isShown || actionBar == null || !actionBar.isShown ||
             actionBar.height <= 0 || host.fixedParent.height <= 0 ||
-            list?.parent !== host.root || stripHeight <= 0
-        ) {
+            list?.parent !== host.root || stripHeight <= 0) {
             host.strip.visibility = View.INVISIBLE
             return true
         }
-
-        // Shift the conversation list via topMargin so native headers (e.g. "已登录Windows电脑"
-        // and pull-down mini-program header) always sit cleanly below the floating tabs strip.
-        val listParams = list.layoutParams as? ViewGroup.MarginLayoutParams ?: run {
+        val spacerHeightPx = (CONVERSATION_TABS_SPACER_HEIGHT_DP.value *
+            host.root.resources.displayMetrics.density + 0.5f).toInt()
+        if (ensureListSpacer(list, spacerHeightPx)) {
             host.strip.visibility = View.INVISIBLE
-            return true
-        }
-        val current = listParams.topMargin
-        if (host.appliedTopMargin != current) host.baseTopMargin = current
-        val base = host.baseTopMargin ?: current
-        val desired = base + stripHeight
-        if (desired != current) {
-            listParams.topMargin = desired
-            host.appliedTopMargin = desired
-            list.layoutParams = listParams
-            host.strip.visibility = View.INVISIBLE
-            // Let the native list lay out its header before displaying the added strip.
             return false
         }
-        host.appliedTopMargin = current
-
         actionBar.getLocationInWindow(host.titleLocation)
         host.fixedParent.getLocationInWindow(host.parentLocation)
         val visibleTop = host.titleLocation[1] + actionBar.height - host.parentLocation[1]
         val top = visibleTop + host.fixedParent.scrollY
         // Property translation follows the native pull-down without requesting another layout.
         if (host.strip.y != top.toFloat()) host.strip.y = top.toFloat()
-        val showStrip = visibleTop >= 0 && visibleTop + stripHeight <= host.fixedParent.height
-        host.strip.visibility = if (showStrip) View.VISIBLE else View.INVISIBLE
-        if (showStrip) {
-            val now = SystemClock.uptimeMillis()
-            val inGuard = now <= host.tabSwitchGuardUntilMs
-            if (!inGuard) {
-                if (host.normalActionBarTop == Int.MIN_VALUE || host.titleLocation[1] < host.normalActionBarTop) {
-                    host.normalActionBarTop = host.titleLocation[1]
-                }
-            }
-            // Fast O(1) maintenance of already-hidden duplicate bar; only run full tree scan when dirty or throttled.
-            maintainHiddenDuplicateBars(host)
-            if (wasDirty || (host.hiddenDuplicateBars.isEmpty() && (now - host.lastDupBarScanMs) >= 600L)) {
-                host.lastDupBarScanMs = now
-                val stripWindowTop = host.parentLocation[1] + visibleTop
-                val stripWindowBottom = stripWindowTop + stripHeight
-                hideDuplicateActionBarBehindStrip(host, actionBar, stripWindowTop, stripWindowBottom)
-            }
-            if (inGuard && guardMiniProgramHeaderDuringTabSwitch(host, list)) {
-                return false
-            }
-            if (wasDirty && !inGuard) {
-                observeNormalSafeTopPosition(host, list)
-            }
+        if (host.strip.alpha != actionBar.alpha) host.strip.alpha = actionBar.alpha
+        host.strip.visibility = if (actionBar.alpha > 0.02f &&
+            visibleTop >= 0 &&
+            visibleTop + stripHeight <= host.fixedParent.height) {
+            View.VISIBLE
+        } else {
+            View.INVISIBLE
         }
         return true
     }
 
-    private fun maintainHiddenDuplicateBars(host: Host) {
-        if (host.hiddenDuplicateBars.isEmpty()) return
-        val iter = host.hiddenDuplicateBars.entries.iterator()
-        while (iter.hasNext()) {
-            val v = iter.next().key
-            if (!v.isAttachedToWindow) {
-                iter.remove()
-                continue
+    /** Inserts a transparent HeaderView after TaskBarContainer so scrolled chats glide behind the floating glass bar. */
+    private fun ensureListSpacer(list: View, heightPx: Int): Boolean {
+        val existing = list.getTag(SPACER_TAG_ID) as? SpacerHeader
+        if (existing != null) {
+            var changed = false
+            val lp = existing.spacer.layoutParams
+            if (lp != null && lp.height != heightPx) {
+                lp.height = heightPx
+                existing.spacer.layoutParams = lp
+                changed = true
             }
-            if (v.alpha != 0f) v.alpha = 0f
-            if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
-        }
-    }
-
-    @Synchronized
-    private fun ensureListPositionZeroGuardHooks(list: View) {
-        val cls = list.javaClass
-        if (!hookedListGuardClasses.add(cls)) return
-        val intType = Integer.TYPE
-        val targets = listOfNotNull(
-            KavaReflector.findMethodRecursive(cls, "setSelection", intType),
-            KavaReflector.findMethodRecursive(cls, "setSelectionFromTop", intType, intType),
-            KavaReflector.findMethodRecursive(cls, "smoothScrollToPosition", intType),
-            KavaReflector.findMethodRecursive(cls, "smoothScrollToPositionFromTop", intType, intType),
-            KavaReflector.findMethodRecursive(cls, "smoothScrollToPositionFromTop", intType, intType, intType)
-        ).distinct()
-        targets.forEach { method ->
-            runCatching {
-                listGuardHooks += HookRegistry.get().hook(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (SystemClock.uptimeMillis() > globalTabSwitchGuardUntilMs) return
-                        val targetList = param.thisObject as? View ?: return
-                        val pos = param.args?.getOrNull(0) as? Int ?: return
-                        val matchingHost = liveHosts().firstOrNull { it.list === targetList } ?: return
-                        val safePos = resolveSafeTopPosition(matchingHost, targetList)
-                        if (safePos > 0 && pos < safePos) {
-                            param.args[0] = safePos
-                            if (param.args.size >= 2 && param.args[1] is Int) {
-                                param.args[1] = matchingHost.safeTopOffset
-                            }
-                        }
-                    }
-                })
+            if (existing.spacer.visibility != View.VISIBLE) {
+                existing.spacer.visibility = View.VISIBLE
+                changed = true
             }
-        }
-        // Also guard RecyclerView's LinearLayoutManager.scrollToPosition / scrollToPositionWithOffset during tab switch.
-        if (list !is ListView) {
-            val lm = getRecyclerLayoutManager(list)
-            if (lm != null && hookedListGuardClasses.add(lm.javaClass)) {
-                val lmTargets = listOfNotNull(
-                    KavaReflector.findMethodRecursive(lm.javaClass, "scrollToPosition", intType),
-                    KavaReflector.findMethodRecursive(lm.javaClass, "scrollToPositionWithOffset", intType, intType)
-                ).distinct()
-                lmTargets.forEach { method ->
-                    runCatching {
-                        listGuardHooks += HookRegistry.get().hook(method, object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                if (SystemClock.uptimeMillis() > globalTabSwitchGuardUntilMs) return
-                                val pos = param.args?.getOrNull(0) as? Int ?: return
-                                if (pos > 0) return
-                                val matchingHost = liveHosts().firstOrNull {
-                                    it.list != null && getRecyclerLayoutManager(it.list!!) === param.thisObject
-                                } ?: return
-                                val safePos = resolveSafeTopPosition(matchingHost, matchingHost.list!!)
-                                if (safePos > 0) {
-                                    param.args[0] = safePos
-                                }
-                            }
-                        })
-                    }
-                }
+            if (existing.wrapper.visibility != View.VISIBLE) {
+                existing.wrapper.visibility = View.VISIBLE
+                changed = true
             }
+            return changed
         }
-    }
-
-    private fun getRecyclerLayoutManager(list: View): Any? {
-        val m = rvGetLayoutManagerCache.getOrPut(list.javaClass) {
-            KavaReflector.findMethodRecursive(list.javaClass, "getLayoutManager")
-                ?: return null
+        val headerCount = readHeaderViewsCount(list)
+        if (headerCount < 1) return false
+        val ctx = list.context
+        val spacer = View(ctx).apply {
+            background = null
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx)
         }
-        return runCatching { m.invoke(list) }.getOrNull()
-    }
-
-    private fun getRecyclerFirstVisiblePosition(list: View): Int {
-        val lm = getRecyclerLayoutManager(list) ?: return -1
-        val m = rvFindFirstVisibleCache.getOrPut(lm.javaClass) {
-            KavaReflector.findMethodRecursive(lm.javaClass, "findFirstVisibleItemPosition")
-                ?: return -1
-        }
-        return runCatching { (m.invoke(lm) as? Int) ?: -1 }.getOrDefault(-1)
-    }
-
-    private fun scrollRecyclerToPositionWithOffset(list: View, pos: Int, offset: Int) {
-        val lm = getRecyclerLayoutManager(list)
-        if (lm != null) {
-            val m = rvScrollWithOffsetCache.getOrPut(lm.javaClass) {
-                KavaReflector.findMethodRecursive(
-                    lm.javaClass,
-                    "scrollToPositionWithOffset",
-                    Integer.TYPE,
-                    Integer.TYPE
-                ) ?: return
+        val wrapper = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = null
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            layoutParams = if (list is ListView) {
+                AbsListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            } else {
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             }
-            runCatching { m.invoke(lm, pos, offset) }
-            return
+            addView(spacer)
         }
-        runCatching {
-            KavaReflector.findMethodRecursive(list.javaClass, "scrollToPosition", Integer.TYPE)
-                ?.invoke(list, pos)
-        }
-    }
-
-    private fun stopRecyclerScroll(list: View) {
-        val m = rvStopScrollCache.getOrPut(list.javaClass) {
-            KavaReflector.findMethodRecursive(list.javaClass, "stopScroll") ?: return
-        }
-        runCatching { m.invoke(list) }
-    }
-
-    private fun isMiniProgramHeaderView(view: View, screenHeight: Int): Boolean {
-        val name = view.javaClass.name
-        if (name.contains("TaskBar", ignoreCase = true) ||
-            name.contains("AppBrand", ignoreCase = true) ||
-            name.contains("DynamicBg", ignoreCase = true) ||
-            name.contains("Desktop", ignoreCase = true) ||
-            name.contains("TwoLevel", ignoreCase = true) ||
-            name.contains("PullDown", ignoreCase = true) ||
-            name.contains("HeaderContainer", ignoreCase = true)
-        ) {
-            return true
-        }
-        val h = maxOf(view.height, view.measuredHeight)
-        return h >= (screenHeight * 0.28f).toInt().coerceAtLeast(1)
-    }
-
-    private fun resolveSafeTopPosition(host: Host, list: View): Int {
-        val screenHeight = list.resources.displayMetrics.heightPixels
-        if (list is ListView) {
-            val headerCount = list.headerViewsCount
-            if (headerCount <= 0) return 0
-            if (host.cachedSafePos >= 1 && host.cachedSafePosHeaderCount == headerCount) {
-                return host.cachedSafePos
-            }
-            // In WeChat ConversationListView, header 0 is always the pull-down TaskBar / mini-program container.
-            // Never return position 0 when headerViewsCount >= 1.
-            var resolved = -1
-            if (host.safeTopPosition in 1..headerCount) {
-                resolved = host.safeTopPosition
-            }
-            if (resolved < 1) {
-                val adapter = list.adapter
-                val headerInfos = if (adapter is HeaderViewListAdapter) {
-                    runCatching {
-                        val field = KavaReflector.findFieldRecursive(adapter.javaClass, "mHeaderViewInfos")
-                        field?.let { KavaReflector.readField(it, adapter) as? List<*> }
-                    }.getOrNull()
+        val added = runCatching {
+            if (list is ListView) {
+                list.addHeaderView(wrapper, null, false)
+                true
+            } else {
+                val method = KavaReflector.findMethodRecursive(list.javaClass, "addHeaderView", View::class.java)
+                if (method != null) {
+                    KavaReflector.invoke(method, list, wrapper)
+                    true
                 } else {
-                    null
-                }
-                if (headerInfos != null && headerInfos.size > 1) {
-                    for (pos in 1 until headerInfos.size) {
-                        val info = headerInfos[pos] ?: continue
-                        val headerView = runCatching {
-                            val vf = KavaReflector.findFieldRecursive(info.javaClass, "view")
-                            vf?.let { KavaReflector.readField(it, info) as? View }
-                        }.getOrNull() ?: continue
-                        if (headerView.visibility == View.GONE) continue
-                        if (isMiniProgramHeaderView(headerView, screenHeight)) continue
-                        val h = maxOf(headerView.height, headerView.measuredHeight)
-                        if (h > 0) {
-                            resolved = pos
-                            break
-                        }
-                    }
+                    false
                 }
             }
-            if (resolved < 1) {
-                val firstVis = list.firstVisiblePosition
-                for (pos in 1 until headerCount) {
-                    val idx = pos - firstVis
-                    if (idx in 0 until list.childCount) {
-                        val child = list.getChildAt(idx)
-                        if (child.visibility != View.GONE && child.height > 0 &&
-                            !isMiniProgramHeaderView(child, screenHeight)
-                        ) {
-                            resolved = pos
-                            break
-                        }
-                    }
-                }
-            }
-            val finalPos = if (resolved >= 1) resolved else headerCount.coerceAtLeast(1)
-            host.cachedSafePos = finalPos
-            host.cachedSafePosHeaderCount = headerCount
-            return finalPos
+        }.getOrElse {
+            HLog.e("$TAG 添加顶部透明占位 Header 失败", it)
+            false
         }
-        return if (host.safeTopPosition >= 1) host.safeTopPosition else 1
+        if (!added) return false
+        list.setTag(SPACER_TAG_ID, SpacerHeader(wrapper, spacer))
+        val firstVisible = readFirstVisiblePosition(list)
+        if (firstVisible in 1..headerCount + 1) {
+            anchorListToFirstHeader(list)
+        }
+        return true
     }
 
-    private fun observeNormalSafeTopPosition(host: Host, list: View) {
-        if (SystemClock.uptimeMillis() <= host.tabSwitchGuardUntilMs) return
-        val screenHeight = list.resources.displayMetrics.heightPixels
-        if (list is ListView) {
-            val headerCount = list.headerViewsCount
-            if (headerCount <= 0 || list.childCount == 0) return
-            val firstVis = list.firstVisiblePosition
-            if (firstVis in 1..headerCount) {
-                val child0 = list.getChildAt(0)
-                if (child0 != null && child0.top in -8..8 && !isMiniProgramHeaderView(child0, screenHeight)) {
-                    if (host.safeTopPosition < 1 || firstVis < host.safeTopPosition) {
-                        host.safeTopPosition = firstVis
-                        host.safeTopOffset = child0.top.coerceAtLeast(0)
-                        host.cachedSafePos = firstVis
-                        host.cachedSafePosHeaderCount = headerCount
-                    }
-                }
-            }
+    private fun collapseListSpacer(list: View?) {
+        val header = list?.getTag(SPACER_TAG_ID) as? SpacerHeader ?: return
+        val lp = header.spacer.layoutParams
+        if (lp != null && lp.height != 0) {
+            lp.height = 0
+            header.spacer.layoutParams = lp
+        }
+        header.spacer.visibility = View.GONE
+        header.wrapper.visibility = View.GONE
+    }
+
+    private fun readHeaderViewsCount(list: View): Int = if (list is ListView) {
+        list.headerViewsCount
+    } else {
+        (KavaReflector.invokeMethod(list, "getHeaderViewsCount") as? Int) ?: 0
+    }
+
+    private fun readFirstVisiblePosition(list: View): Int = if (list is ListView) {
+        list.firstVisiblePosition
+    } else {
+        (KavaReflector.invokeMethod(list, "getFirstVisiblePosition") as? Int) ?: -1
+    }
+
+    private fun anchorListToFirstHeader(list: View) {
+        val rvMethod = KavaReflector.findMethodRecursive(
+            list.javaClass,
+            "setSelectionWithOffset",
+            Int::class.javaPrimitiveType!!
+        )
+        if (rvMethod != null) {
+            KavaReflector.invoke(rvMethod, list, 1)
             return
         }
-        val firstVis = getRecyclerFirstVisiblePosition(list)
-        if (firstVis in 1..3 && list is ViewGroup && list.childCount > 0) {
-            val child0 = list.getChildAt(0)
-            if (child0 != null && child0.top in -8..8 && !isMiniProgramHeaderView(child0, screenHeight)) {
-                if (host.safeTopPosition < 1 || firstVis < host.safeTopPosition) {
-                    host.safeTopPosition = firstVis
-                    host.safeTopOffset = child0.top.coerceAtLeast(0)
-                }
-            }
+        val lvMethod = KavaReflector.findMethodRecursive(
+            list.javaClass,
+            "setSelection",
+            Int::class.javaPrimitiveType!!
+        )
+        if (lvMethod != null) {
+            KavaReflector.invoke(lvMethod, list, 1)
         }
-    }
-
-    private fun isMiniProgramHeaderExposed(host: Host, list: View, safePos: Int): Boolean {
-        val density = list.resources.displayMetrics.density
-        if (host.normalActionBarTop != Int.MIN_VALUE &&
-            host.titleLocation[1] > host.normalActionBarTop + (12f * density).toInt()
-        ) {
-            return true
-        }
-        val screenHeight = list.resources.displayMetrics.heightPixels
-        if (list is ListView) {
-            if (list.childCount == 0) return false
-            val firstVis = list.firstVisiblePosition
-            if (safePos > 0 && firstVis < safePos) return true
-            val child0 = list.getChildAt(0) ?: return false
-            return isMiniProgramHeaderView(child0, screenHeight) && child0.bottom > 4
-        }
-        val rvFirst = getRecyclerFirstVisiblePosition(list)
-        if (safePos > 0 && rvFirst in 0 until safePos) return true
-        if (list is ViewGroup && list.childCount > 0) {
-            val child0 = list.getChildAt(0)
-            if (child0 != null && isMiniProgramHeaderView(child0, screenHeight) && child0.bottom > 4) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun guardMiniProgramHeaderDuringTabSwitch(host: Host, list: View): Boolean {
-        val safePos = resolveSafeTopPosition(host, list)
-        if (!isMiniProgramHeaderExposed(host, list, safePos)) return false
-        snapListToSafeTop(host, list, force = true)
-        host.guardPreDrawRejectCount++
-        return host.guardPreDrawRejectCount <= 6
-    }
-
-    private fun snapListToSafeTop(host: Host, list: View, force: Boolean) {
-        val safePos = resolveSafeTopPosition(host, list)
-        val safeOffset = host.safeTopOffset
-        if (list is ListView) {
-            runCatching { list.smoothScrollBy(0, 0) }
-            val count = list.adapter?.count ?: 0
-            if (count <= 0) return
-            val targetPos = safePos.coerceIn(0, count - 1)
-            val needSnap = force || list.firstVisiblePosition != targetPos ||
-                (list.childCount > 0 && list.getChildAt(0).top < 0)
-            if (needSnap) {
-                if (isMiniProgramHeaderExposed(host, list, targetPos)) {
-                    runCatching {
-                        KavaReflector.findMethodRecursive(list.javaClass, "closeHeader")
-                            ?.takeIf { it.parameterTypes.isEmpty() }
-                            ?.invoke(list)
-                    }
-                }
-                runCatching { list.setSelectionFromTop(targetPos, safeOffset) }
-            }
-            return
-        }
-        // ConversationRecyclerView path.
-        stopRecyclerScroll(list)
-        if (force) {
-            if (isMiniProgramHeaderExposed(host, list, safePos)) {
-                runCatching {
-                    KavaReflector.findMethodRecursive(list.javaClass, "closeHeader")
-                        ?.takeIf { it.parameterTypes.isEmpty() }
-                        ?.invoke(list)
-                }
-            }
-            scrollRecyclerToPositionWithOffset(list, safePos, safeOffset)
-        }
-    }
-
-    private fun scheduleTabSwitchTopGuards() {
-        val check = Runnable {
-            val now = SystemClock.uptimeMillis()
-            liveHosts().forEach { h ->
-                if (!h.enabled || now > h.tabSwitchGuardUntilMs) return@forEach
-                val list = h.list ?: return@forEach
-                val safePos = resolveSafeTopPosition(h, list)
-                if (isMiniProgramHeaderExposed(h, list, safePos)) {
-                    snapListToSafeTop(h, list, force = true)
-                }
-            }
-        }
-        main.postDelayed(check, 60L)
-        main.postDelayed(check, 160L)
-        main.postDelayed(check, 320L)
-        main.postDelayed(check, 550L)
-        main.postDelayed(check, 800L)
-    }
-
-    /**
-     * When the conversation list is shifted down by [stripHeight], WeChat's native mirror/placeholder
-     * title bar ("微信(N)" + search + "+") that normally sits hidden behind the real ActionBar gets
-     * exposed right behind the floating tabs strip. Hide only those overlapping duplicate bar views
-     * (never touching the real top ActionBar above the strip) while preserving their layout slot.
-     */
-    private fun hideDuplicateActionBarBehindStrip(
-        host: Host,
-        realActionBar: View,
-        stripWindowTop: Int,
-        stripWindowBottom: Int
-    ) {
-        val density = host.root.resources.displayMetrics.density
-        val minBarWidth = (host.root.width * 0.55f).toInt().coerceAtLeast(1)
-        val maxBarHeight = (120f * density).toInt()
-        val minBarHeight = (24f * density).toInt()
-        val topTol = (24f * density).toInt()
-        val bottomTol = (18f * density).toInt()
-        val loc = host.tmpLocation
-
-        fun isSelfOrDescendantOfRealActionBar(v: View): Boolean {
-            var cur: Any? = v
-            while (cur is View) {
-                if (cur === realActionBar) return true
-                cur = cur.parent
-            }
-            return false
-        }
-
-        fun isAncestorOfRealActionBar(v: View): Boolean {
-            var cur: Any? = realActionBar.parent
-            while (cur is View) {
-                if (cur === v) return true
-                cur = cur.parent
-            }
-            return false
-        }
-
-        fun looksLikeDuplicateTitleBar(v: View): Boolean {
-            var hasWeChatTitle = false
-            var hasSearchOrPlus = false
-            var hasLoginBanner = false
-            var textCount = 0
-            fun inspect(node: View, depth: Int) {
-                if (depth > 6 || node.visibility == View.GONE || hasLoginBanner) return
-                val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                if (desc.isNotEmpty() && (desc.contains("搜索") || desc.contains("更多") || desc.contains("Search") || desc.contains("More"))) {
-                    hasSearchOrPlus = true
-                }
-                if (node is TextView) {
-                    val t = node.text?.toString()?.trim().orEmpty()
-                    if (t.isNotEmpty()) {
-                        textCount++
-                        if (t.contains("已登录") || t.contains("手机通知")) {
-                            hasLoginBanner = true
-                            return
-                        }
-                        if (WECHAT_TITLE_REGEX.matches(t)) {
-                            hasWeChatTitle = true
-                        }
-                    }
-                    return
-                }
-                if (node is ViewGroup) {
-                    for (i in 0 until node.childCount) {
-                        inspect(node.getChildAt(i), depth + 1)
-                        if (hasLoginBanner) return
-                    }
-                }
-            }
-            inspect(v, 0)
-            if (hasLoginBanner || textCount > 6) return false
-            return hasWeChatTitle || hasSearchOrPlus
-        }
-
-        fun hideView(v: View) {
-            if (!host.hiddenDuplicateBars.containsKey(v)) {
-                host.hiddenDuplicateBars[v] = v.visibility to v.alpha
-            }
-            if (v.alpha != 0f) v.alpha = 0f
-            if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
-        }
-
-        fun scan(v: View, depth: Int) {
-            if (depth > 8 || v.visibility == View.GONE) return
-            if (v === host.strip || isSelfOrDescendantOfRealActionBar(v)) return
-            val tag = v.tag as? String
-            if (tag != null && tag.startsWith("Hchat_")) return
-            if (v.width <= 0 || v.height <= 0) return
-
-            v.getLocationInWindow(loc)
-            val vTop = loc[1]
-            val vBottom = vTop + v.height
-            // Skip views completely above the strip or well below the strip.
-            if (vBottom <= stripWindowTop - topTol || vTop >= stripWindowBottom + bottomTol) return
-
-            // Candidate duplicate bar row: wide, action-bar-like height, overlapping strip vertical zone.
-            val overlapsStrip = vBottom > stripWindowTop + (4f * density).toInt() &&
-                vTop < stripWindowBottom + (8f * density).toInt()
-            if (overlapsStrip &&
-                !isAncestorOfRealActionBar(v) &&
-                v.width >= minBarWidth &&
-                v.height in minBarHeight..maxBarHeight &&
-                looksLikeDuplicateTitleBar(v)
-            ) {
-                // Only hide once we've unwrapped tall containers that also wrap the login banner or list.
-                if (v is ViewGroup && v.childCount > 1) {
-                    var childMatched = false
-                    for (i in 0 until v.childCount) {
-                        val c = v.getChildAt(i)
-                        if (c.visibility != View.GONE && c.width >= minBarWidth &&
-                            c.height in minBarHeight..maxBarHeight && looksLikeDuplicateTitleBar(c)
-                        ) {
-                            childMatched = true
-                            break
-                        }
-                    }
-                    if (!childMatched) {
-                        hideView(v)
-                        return
-                    }
-                } else {
-                    hideView(v)
-                    return
-                }
-            }
-
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    scan(v.getChildAt(i), depth + 1)
-                }
-            }
-        }
-
-        // Scan list/root headers, fixedParent siblings, and realActionBar siblings.
-        scan(host.root, 0)
-        for (i in 0 until host.fixedParent.childCount) {
-            val child = host.fixedParent.getChildAt(i)
-            if (child !== host.root && child !== host.strip) {
-                scan(child, 0)
-            }
-        }
-        val actionBarParent = realActionBar.parent as? ViewGroup
-        if (actionBarParent != null && actionBarParent !== host.root && actionBarParent !== host.fixedParent) {
-            for (i in 0 until actionBarParent.childCount) {
-                val sibling = actionBarParent.getChildAt(i)
-                if (sibling !== realActionBar && sibling !== host.root && sibling !== host.fixedParent) {
-                    scan(sibling, 0)
-                }
-            }
-        }
-    }
-
-    private fun restoreDuplicateActionBars(host: Host) {
-        host.hiddenDuplicateBars.forEach { (view, saved) ->
-            val (origVis, origAlpha) = saved
-            if (view.alpha != origAlpha) view.alpha = origAlpha
-            if (view.visibility != origVis) view.visibility = origVis
-        }
-        host.hiddenDuplicateBars.clear()
-    }
-
-    private fun restoreListGeometry(host: Host) {
-        restoreDuplicateActionBars(host)
-        val list = host.list ?: return
-        val params = list.layoutParams as? ViewGroup.MarginLayoutParams
-        val base = host.baseTopMargin
-        if (params != null && base != null &&
-            params.topMargin == host.appliedTopMargin && params.topMargin != base
-        ) {
-            params.topMargin = base
-            list.layoutParams = params
-        }
-        host.baseTopMargin = null
-        host.appliedTopMargin = null
     }
 
     // 调用方持有 reloadLock；后台队列和主线程待交付结果都只保留最新一份。
@@ -1057,6 +585,95 @@ internal object ConversationTabsRuntime {
         worker.queue.clear()
         pendingDelivery?.let(main::removeCallbacks)
         pendingDelivery = null
+        invalidateUnreadLoads()
+    }
+
+    private fun invalidateUnreadLoads() {
+        unreadRevision.incrementAndGet()
+        unreadWorker.queue.clear()
+        main.removeCallbacks(unreadRefreshTask)
+        pendingUnreadDelivery?.let(main::removeCallbacks)
+        pendingUnreadDelivery = null
+    }
+
+    private fun ensureUnreadObserver() {
+        if (dbSubscription?.isActive == true) return
+        val api = WeChatApis.databaseChanges() ?: return
+        dbSubscription = api.subscribe { change ->
+            if (change == null || !"rconversation".equals(change.table, ignoreCase = true)) return@subscribe
+            scheduleUnreadRefresh(immediate = false)
+        }
+    }
+
+    private fun scheduleUnreadRefresh(immediate: Boolean) {
+        if (!config.enabled || !config.showUnreadBadges || account.isBlank() || context == null) return
+        ensureUnreadObserver()
+        main.removeCallbacks(unreadRefreshTask)
+        if (immediate) {
+            main.post(unreadRefreshTask)
+        } else {
+            main.postDelayed(unreadRefreshTask, UNREAD_REFRESH_DEBOUNCE_MS)
+        }
+    }
+
+    private fun runUnreadQuery() {
+        val snapshot = synchronized(reloadLock) {
+            val owner = context ?: return
+            if (!config.enabled || !config.showUnreadBadges || account.isBlank() || compiledFilters.isEmpty()) return
+            if (liveHosts().none { it.enabled }) return
+            val ticket = unreadRevision.incrementAndGet()
+            Triple(owner, ticket, compiledFilters.toMap())
+        }
+        val (owner, ticket, filters) = snapshot
+        unreadWorker.execute {
+            if (ticket != unreadRevision.get()) return@execute
+            val database = WeChatApis.database() ?: return@execute
+            val counts = HashMap<String, Int>(filters.size)
+            val ok = runCatching {
+                val cursor = database.rawQuery(UNREAD_QUERY_SQL, null) ?: return@runCatching false
+                cursor.use {
+                    while (it.moveToNext()) {
+                        if (ticket != unreadRevision.get()) return@runCatching false
+                        val username = it.getString(0).orEmpty()
+                        val unread = it.getInt(1).coerceAtLeast(0)
+                        val mutedUnread = it.getInt(2).coerceAtLeast(0)
+                        val verifyFlag = it.getInt(3)
+                        val rowCount = maxOf(unread, mutedUnread)
+                        if (rowCount <= 0) continue
+                        for ((tabId, tabFilter) in filters) {
+                            if (tabFilter.acceptsForUnreadCount(username, unread, mutedUnread, verifyFlag)) {
+                                counts[tabId] = (counts[tabId] ?: 0) + rowCount
+                            }
+                        }
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (!ok || ticket != unreadRevision.get()) return@execute
+            synchronized(reloadLock) {
+                if (ticket != unreadRevision.get() || context !== owner || !config.showUnreadBadges) return@synchronized
+                val delivery = Runnable {
+                    synchronized(reloadLock) {
+                        if (ticket != unreadRevision.get() || context !== owner || !config.showUnreadBadges) return@synchronized
+                        pendingUnreadDelivery = null
+                        if (unreadCounts != counts) {
+                            unreadCounts = counts
+                            liveHosts().forEach { host ->
+                                if (host.enabled) {
+                                    host.barState.value = host.barState.value.copy(
+                                        unreadCounts = counts,
+                                        showUnreadBadges = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                pendingUnreadDelivery?.let(main::removeCallbacks)
+                pendingUnreadDelivery = delivery
+                main.post(delivery)
+            }
+        }
     }
 
     private fun reload() = synchronized(reloadLock) {
@@ -1074,7 +691,7 @@ internal object ConversationTabsRuntime {
                 val images = if (!next.enabled) emptyMap() else buildMap {
                     for (tab in next.tabs) {
                         if (ticket != revision.get()) return@runCatching
-                        if (tab.iconPath.isBlank()) continue
+                        if (tab.display == ConversationTabDisplay.NAME || tab.iconPath.isBlank()) continue
                         val bitmap = bitmaps.get(tab.iconPath) ?: ConversationTabsIconStore.loadBitmap(tab.iconPath)
                         if (bitmap != null) {
                             synchronized(reloadLock) {
@@ -1094,20 +711,20 @@ internal object ConversationTabsRuntime {
                             if (account != nextAccount) {
                                 selectedId = "all"
                                 account = nextAccount
+                                unreadCounts = emptyMap()
                             }
-                            val filterRelevantChanged = config.enabled != next.enabled || config.tabs != next.tabs
+                            val changed = config != next
                             config = next
                             loadedIcons = images
                             compiledFilters = filters
-                            if (config.tabs.none { it.id == selectedId }) {
-                                selectedId = config.tabs.first { it.kind == ConversationTabKind.ALL }.id
+                            if (!config.enabled || !config.showUnreadBadges) {
+                                unreadCounts = emptyMap()
+                                dbSubscription?.unsubscribe()
+                                dbSubscription = null
                             }
+                            if (config.tabs.none { it.id == selectedId }) selectedId = config.tabs.first { it.kind == ConversationTabKind.ALL }.id
                             if (config.enabled && !ready) {
-                                DexInstallScheduler.schedule(
-                                    ConversationTabsFeature.ID,
-                                    "标签分组",
-                                    DexInstallScheduler.Stage.BRIDGE
-                                ) {
+                                DexInstallScheduler.schedule(ConversationTabsFeature.ID, "标签分组", DexInstallScheduler.Stage.BRIDGE) {
                                     if (context !== owner || lifecycle.get() != generation) return@schedule false
                                     val success = ConversationGroupHomeProjection.installTabs(owner)
                                     if (success) main.post {
@@ -1115,7 +732,11 @@ internal object ConversationTabsRuntime {
                                             if (context === owner && lifecycle.get() == generation) {
                                                 ready = true
                                                 publish()
-                                                liveHosts().forEach(::render)
+                                                liveHosts().forEach {
+                                                    render(it)
+                                                    ConversationTabsEmptyFooterGuard.markTabSwitching(it.list)
+                                                }
+                                                scheduleUnreadRefresh(immediate = true)
                                                 requestRefresh()
                                             }
                                         }
@@ -1124,10 +745,16 @@ internal object ConversationTabsRuntime {
                                 }
                             }
                             publish()
-                            syncBadgeTracking()
                             liveHosts().forEach(::render)
-                            if (filterRelevantChanged) requestRefresh()
-                            if (!config.enabled) bitmaps.evictAll()
+                            if (config.enabled && config.showUnreadBadges) {
+                                scheduleUnreadRefresh(immediate = true)
+                            } else if (!config.enabled) {
+                                bitmaps.evictAll()
+                            }
+                            if (changed) {
+                                liveHosts().forEach { ConversationTabsEmptyFooterGuard.markTabSwitching(it.list) }
+                                requestRefresh()
+                            }
                         }
                     }
                     pendingDelivery?.let(main::removeCallbacks)
@@ -1138,377 +765,128 @@ internal object ConversationTabsRuntime {
         }
     }
 
-    private fun syncBadgeTracking() {
-        val shouldTrack = config.enabled && config.showBadges && account.isNotBlank() && liveHosts().isNotEmpty()
-        if (!shouldTrack) {
-            stopBadgeSubscription()
-            if (loadedBadges.isNotEmpty()) {
-                loadedBadges = emptyMap()
-                liveHosts().forEach { it.uiState.badges = emptyMap() }
-            }
-            return
-        }
-        if (badgeSubscription?.isActive != true) {
-            val api = WeChatApis.conversationChanges()
-            if (api != null) {
-                badgeSubscription = api.subscribe { scheduleBadgeRefresh() }
-            }
-        }
-        scheduleBadgeRefresh(immediate = true)
-    }
-
-    private fun stopBadgeSubscription() {
-        main.removeCallbacks(badgeRefreshRunnable)
-        badgeWorker.queue.clear()
-        badgeSubscription?.unsubscribe()
-        badgeSubscription = null
-    }
-
-    private fun scheduleBadgeRefresh(immediate: Boolean = false) {
-        main.removeCallbacks(badgeRefreshRunnable)
-        main.postDelayed(badgeRefreshRunnable, if (immediate) 40L else 250L)
-    }
-
-    private fun queryBadgesAsync() {
-        val snapshotConfig = config
-        val snapshotFilters = compiledFilters
-        if (!snapshotConfig.enabled || !snapshotConfig.showBadges) return
-        val db = WeChatApis.database() ?: return
-        badgeWorker.execute {
-            val counts = runCatching {
-                buildMap<String, Int> {
-                    for (tab in snapshotConfig.tabs) {
-                        val sql = if (tab.kind == ConversationTabKind.ALL) {
-                            "SELECT IFNULL(SUM(unReadCount),0) AS total FROM rconversation " +
-                                "WHERE unReadCount>0 AND username NOT GLOB 'wxid_hchat_group_*'"
-                        } else {
-                            val tabFilter = snapshotFilters[tab.id] ?: ConversationTabFilter(tab)
-                            "SELECT IFNULL(SUM(unReadCount),0) AS total FROM rconversation " +
-                                "WHERE unReadCount>0 AND (${tabFilter.predicate})"
-                        }
-                        val total = db.queryFirstString(sql, null, "total")?.trim()?.toIntOrNull() ?: 0
-                        if (total > 0) put(tab.id, total)
-                    }
-                }
-            }.getOrElse { emptyMap() }
-            main.post {
-                if (!config.enabled || !config.showBadges) return@post
-                if (loadedBadges != counts) {
-                    loadedBadges = counts
-                    liveHosts().forEach { it.uiState.badges = counts }
-                }
-            }
-        }
-    }
-
     private fun publish() {
-        filter = if (!ready || !config.enabled || account.isBlank() || liveHosts().isEmpty()) {
-            null
-        } else {
+        filter = if (!ready || !config.enabled || account.isBlank() || liveHosts().isEmpty()) null else
             compiledFilters[selectedId]
-        }
     }
 
     private fun clearChangedAccount() {
         if (account == ConversationTabsStore.accountKey()) return
-        stopBadgeSubscription()
         filter = null
         selectedId = "all"
         config = ConversationTabsConfig()
         compiledFilters = emptyMap()
         loadedIcons = emptyMap()
-        loadedBadges = emptyMap()
-        liveHosts().forEach { host ->
-            setHostEnabled(host, false)
-            host.uiState.config = config
-            host.uiState.selectedIndex = 0
-            host.uiState.icons = emptyMap()
-            host.uiState.badges = emptyMap()
+        unreadCounts = emptyMap()
+        liveHosts().forEach {
+            setHostEnabled(it, false)
+            it.barState.value = ConversationTabsBarState()
         }
     }
 
-    private fun selectIndex(host: Host, index: Int) {
-        val tabs = config.tabs
-        val target = tabs.getOrNull(index) ?: return
-        performBottomBarHaptic(host.strip, config.vibrationEnabled, config.vibrationStrength)
-        if (target.id == selectedId) return
-        val guardUntil = SystemClock.uptimeMillis() + 900L
-        globalTabSwitchGuardUntilMs = guardUntil
-        liveHosts().forEach { h ->
-            h.tabSwitchGuardUntilMs = guardUntil
-            h.guardPreDrawRejectCount = 0
-            h.list?.let { list ->
-                ensureListPositionZeroGuardHooks(list)
-                val safePos = resolveSafeTopPosition(h, list)
-                val scrolledDown = if (list is ListView) {
-                    list.firstVisiblePosition != safePos ||
-                        (list.childCount > 0 && list.getChildAt(0).top < 0) ||
-                        isMiniProgramHeaderExposed(h, list, safePos)
-                } else {
-                    val rvFirst = getRecyclerFirstVisiblePosition(list)
-                    rvFirst != safePos || isMiniProgramHeaderExposed(h, list, safePos)
-                }
-                if (scrolledDown) {
-                    snapListToSafeTop(h, list, force = true)
+    private fun select(id: String) {
+        if (id == selectedId || config.tabs.none { it.id == id }) return
+        selectedId = id
+        publish()
+        liveHosts().forEach { host ->
+            ConversationTabsEmptyFooterGuard.markTabSwitching(host.list)
+            highlight(host)
+        }
+        scheduleUnreadRefresh(immediate = false)
+        requestRefresh()
+    }
+
+    private fun requestRefresh() {
+        main.removeCallbacks(refresh)
+        main.postDelayed(refresh, 80L)
+    }
+
+    private fun isDarkMode(host: Host): Boolean =
+        host.root.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun resolvePageBackgroundColor(host: Host): Int {
+        val dark = isDarkMode(host)
+        var current: View? = host.list ?: host.root
+        var depth = 0
+        while (current != null && depth < 4) {
+            val bg = current.background
+            if (bg is ColorDrawable && Color.alpha(bg.color) >= 240) {
+                val r = Color.red(bg.color) / 255f
+                val g = Color.green(bg.color) / 255f
+                val b = Color.blue(bg.color) / 255f
+                val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                if (if (dark) lum <= 0.35f else lum >= 0.65f) {
+                    return bg.color
                 }
             }
+            current = current.parent as? View
+            depth++
         }
-        selectedId = target.id
-        publish()
-        val resolvedIdx = resolveSelectedIndex(config, selectedId)
-        liveHosts().forEach { h ->
-            h.uiState.selectedIndex = resolvedIdx
-        }
-        requestRefresh(immediate = true)
-        scheduleTabSwitchTopGuards()
-    }
-
-    private fun requestRefresh(immediate: Boolean = false) {
-        main.removeCallbacks(refresh)
-        if (immediate) {
-            ConversationGroupHomeProjection.refresh()
-        } else {
-            main.postDelayed(refresh, 40L)
-        }
+        return if (dark) Color.rgb(17, 17, 17) else Color.WHITE
     }
 
     private fun render(host: Host) {
-        val active = config.enabled && account.isNotBlank() && config.tabs.isNotEmpty()
-        setHostEnabled(host, active)
-        if (!active) return
-        host.uiState.config = config
-        host.uiState.selectedIndex = resolveSelectedIndex(config, selectedId)
-        host.uiState.icons = loadedIcons
-        host.uiState.badges = loadedBadges
-        host.uiState.isDark = isDarkMode(host.root.context)
-        bindComposeIfNeeded(host)
-        host.dirty = true
-    }
-
-    private fun bindComposeIfNeeded(host: Host) {
-        if (host.composeBound) return
-        host.composeBound = true
-        host.composeOwner.attach()
-        host.composeView.setContent {
-            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides host.composeOwner) {
-                val state = host.uiState
-                MiuixTheme(
-                    colors = if (state.isDark) darkColorScheme() else lightColorScheme()
-                ) {
-                    FloatingConversationTabsBar(
-                        sourceView = host.root,
-                        state = state,
-                        onSelectIndex = { idx -> selectIndex(host, idx) }
+        setHostEnabled(host, config.enabled && account.isNotBlank())
+        if (!host.enabled) {
+            host.barState.value = ConversationTabsBarState()
+            return
+        }
+        if (!host.contentBound) {
+            host.contentBound = true
+            host.composeOwner.attach()
+            host.composeOwner.install(host.strip)
+            host.composeOwner.install(host.composeView)
+            host.composeView.setContent {
+                CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides host.composeOwner) {
+                    ConversationTabsGlassBar(
+                        state = host.barState.value,
+                        onSelect = ::select
                     )
                 }
             }
         }
+        host.barState.value = ConversationTabsBarState(
+            tabs = config.tabs,
+            selectedId = selectedId,
+            icons = loadedIcons,
+            unreadCounts = if (config.showUnreadBadges) unreadCounts else emptyMap(),
+            showUnreadBadges = config.showUnreadBadges,
+            isDark = isDarkMode(host),
+            backdropSource = findBackdropSource(host),
+            pageBgColor = resolvePageBackgroundColor(host)
+        )
     }
 
-    @Composable
-    private fun FloatingConversationTabsBar(
-        sourceView: View,
-        state: TabsUiState,
-        onSelectIndex: (Int) -> Unit
-    ) {
-        val cfg = state.config
-        val tabs = cfg.tabs
-        if (tabs.isEmpty()) return
-        val backdrop = rememberViewBackdrop(sourceView)
-        val contentColor = if (state.isDark) Color(0xFFE8E8E8) else Color(0xFF202020)
-        val selectedColor = MiuixTheme.colorScheme.primary
-        val showAnyLabel = !cfg.hideLabels && tabs.any { it.display != ConversationTabDisplay.ICON }
-        val baseSlotHeightDp = if (showAnyLabel) 46 else 36
-        val barHeight = (baseSlotHeightDp + cfg.verticalPadding * 2).dp
-        val verticalPad = cfg.verticalPadding.dp
-        val scrollable = tabs.size > 5
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = cfg.sideMargin.dp,
-                    end = cfg.sideMargin.dp,
-                    top = 4.dp,
-                    bottom = cfg.bottomSpacing.dp
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            val barContent: @Composable (Modifier) -> Unit = { barModifier ->
-                FloatingBottomBar(
-                    modifier = barModifier,
-                    selectedIndex = state.selectedIndex.coerceIn(0, tabs.lastIndex),
-                    onSelected = onSelectIndex,
-                    backdrop = backdrop,
-                    tabsCount = tabs.size,
-                    isBlurEnabled = cfg.glassEnabled,
-                    blurRadius = cfg.blurRadius.dp,
-                    floating = false,
-                    barHeight = barHeight,
-                    verticalPadding = verticalPad,
-                    cornerRadius = cfg.cornerRadius.dp,
-                    overlayContent = if (cfg.showBadges) {
-                        {
-                            tabs.forEach { tab ->
-                                val count = state.badges[tab.id] ?: 0
-                                ConversationTabBadgeOverlay(
-                                    count = count,
-                                    showLabelSlot = showAnyLabel
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    }
-                ) { selectTab ->
-                    tabs.forEachIndexed { index, tab ->
-                        val selected = state.selectedIndex == index
-                        val showLabel = !cfg.hideLabels && tab.display != ConversationTabDisplay.ICON
-                        val showIcon = cfg.hideLabels || tab.display != ConversationTabDisplay.NAME
-                        FloatingBottomBarItem(
-                            onClick = { selectTab(index) },
-                            modifier = Modifier.defaultMinSize(minWidth = 56.dp)
-                        ) {
-                            if (showIcon) {
-                                val bmp = state.icons[tab.iconPath]
-                                Box(
-                                    modifier = Modifier.size(width = 36.dp, height = 24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (bmp != null) {
-                                        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                                        Image(
-                                            bitmap = imageBitmap,
-                                            contentDescription = tab.name,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    } else {
-                                        BasicText(
-                                            text = tab.icon,
-                                            style = TextStyle(
-                                                color = if (selected) selectedColor else contentColor,
-                                                fontSize = 17.sp,
-                                                lineHeight = 20.sp,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                            if (showLabel) {
-                                BasicText(
-                                    text = tab.name,
-                                    style = TextStyle(
-                                        color = if (selected) selectedColor else contentColor,
-                                        fontSize = if (showIcon) 11.sp else 13.sp,
-                                        lineHeight = if (showIcon) 14.sp else 16.sp,
-                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                        textAlign = TextAlign.Center
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (scrollable) {
-                Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    barContent(Modifier.width((tabs.size * 76).dp))
-                }
-            } else {
-                barContent(Modifier.fillMaxWidth())
-            }
-        }
+    private fun highlight(host: Host) {
+        if (!host.enabled) return
+        val dark = isDarkMode(host)
+        host.barState.value = host.barState.value.copy(
+            selectedId = selectedId,
+            unreadCounts = if (config.showUnreadBadges) unreadCounts else emptyMap(),
+            showUnreadBadges = config.showUnreadBadges,
+            isDark = dark
+        )
     }
-
-    @Composable
-    private fun RowScope.ConversationTabBadgeOverlay(
-        count: Int,
-        showLabelSlot: Boolean
-    ) {
-        Column(
-            modifier = Modifier
-                .defaultMinSize(minWidth = 56.dp)
-                .fillMaxHeight()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(modifier = Modifier.size(width = 40.dp, height = 24.dp)) {
-                if (count > 0) {
-                    val text = if (count > 99) "99+" else count.toString()
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                            .background(Color(0xFFFF3B30), CircleShape)
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BasicText(
-                            text = text,
-                            style = TextStyle(
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-            if (showLabelSlot) Spacer(Modifier.height(14.dp))
-        }
-    }
-
-    private fun resolveSelectedIndex(cfg: ConversationTabsConfig, currentId: String): Int {
-        val idx = cfg.tabs.indexOfFirst { it.id == currentId }
-        return if (idx >= 0) idx else 0
-    }
-
-    private fun isDarkMode(ctx: android.content.Context): Boolean =
-        (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
 
     fun destroy(owner: FeatureContext) {
         val generation = synchronized(reloadLock) {
             if (context !== owner) return
             ConversationTabsIconPicker.cancelAll()
             invalidateLoads()
-            stopBadgeSubscription()
-            listener?.let {
-                HchatStorage.preferences(owner.hostContext(), ConversationTabsStore.PREFS_NAME)
-                    .unregisterOnSharedPreferenceChangeListener(it)
-            }
-            listener = null
-            context = null
-            filter = null
-            ready = false
-            account = ""
-            loadedIcons = emptyMap()
-            loadedBadges = emptyMap()
-            compiledFilters = emptyMap()
-            bitmaps.evictAll()
+            listener?.let { HchatStorage.preferences(owner.hostContext(), ConversationTabsStore.PREFS_NAME)
+                .unregisterOnSharedPreferenceChangeListener(it) }
+            dbSubscription?.unsubscribe()
+            dbSubscription = null
+            listener = null; context = null; filter = null; ready = false; account = ""
+            loadedIcons = emptyMap(); compiledFilters = emptyMap(); unreadCounts = emptyMap(); bitmaps.evictAll()
             hookedMainUi = null
-            globalTabSwitchGuardUntilMs = 0L
-            synchronized(this) {
-                listGuardHooks.forEach { HookRegistry.get().unhook(it) }
-                listGuardHooks.clear()
-                hookedListGuardClasses.clear()
-            }
             lifecycle.incrementAndGet()
         }
         main.post {
             synchronized(reloadLock) {
                 if (lifecycle.get() != generation || context != null) return@synchronized
                 main.removeCallbacks(refresh)
+                main.removeCallbacks(unreadRefreshTask)
                 liveHosts().forEach(::removeHost)
                 hosts.clear()
                 ConversationGroupHomeProjection.refresh()

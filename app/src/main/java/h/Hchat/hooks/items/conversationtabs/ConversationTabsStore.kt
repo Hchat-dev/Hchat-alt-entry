@@ -34,30 +34,9 @@ object ConversationTabsStore {
             }
             ConversationTabsConfig.normalize(
                 ConversationTabsConfig(
-                    enabled = json.optBoolean("enabled", ConversationTabsConfig.DEFAULT_ENABLE),
-                    tabs = tabs,
-                    glassEnabled = json.optBoolean("glassEnabled", ConversationTabsConfig.DEFAULT_GLASS),
-                    blurRadius = json.optInt("blurRadius", ConversationTabsConfig.DEFAULT_BLUR_RADIUS),
-                    cornerRadius = json.optInt("cornerRadius", ConversationTabsConfig.DEFAULT_CORNER_RADIUS),
-                    hideLabels = json.optBoolean("hideLabels", ConversationTabsConfig.DEFAULT_HIDE_LABELS),
-                    showBadges = json.optBoolean("showBadges", ConversationTabsConfig.DEFAULT_SHOW_BADGES),
-                    vibrationEnabled = json.optBoolean(
-                        "vibrationEnabled",
-                        ConversationTabsConfig.DEFAULT_VIBRATION_ENABLED
-                    ),
-                    vibrationStrength = json.optInt(
-                        "vibrationStrength",
-                        ConversationTabsConfig.DEFAULT_VIBRATION_STRENGTH
-                    ),
-                    sideMargin = json.optInt("sideMargin", ConversationTabsConfig.DEFAULT_SIDE_MARGIN),
-                    verticalPadding = json.optInt(
-                        "verticalPadding",
-                        ConversationTabsConfig.DEFAULT_VERTICAL_PADDING
-                    ),
-                    bottomSpacing = json.optInt(
-                        "bottomSpacing",
-                        ConversationTabsConfig.DEFAULT_BOTTOM_SPACING
-                    )
+                    enabled = json.optBoolean("enabled"),
+                    showUnreadBadges = json.optBoolean("showUnreadBadges", true),
+                    tabs = tabs
                 )
             )
         }.getOrElse { HLog.e("[Hchat:ConversationTabs] 读取标签配置失败", it); ConversationTabsConfig() }
@@ -78,18 +57,9 @@ object ConversationTabsStore {
             HchatStorage.preferences(context, PREFS_NAME).edit().putString(
                 account,
                 JSONObject()
-                    .put("version", 2)
+                    .put("version", 1)
                     .put("enabled", normalized.enabled)
-                    .put("glassEnabled", normalized.glassEnabled)
-                    .put("blurRadius", normalized.blurRadius)
-                    .put("cornerRadius", normalized.cornerRadius)
-                    .put("hideLabels", normalized.hideLabels)
-                    .put("showBadges", normalized.showBadges)
-                    .put("vibrationEnabled", normalized.vibrationEnabled)
-                    .put("vibrationStrength", normalized.vibrationStrength)
-                    .put("sideMargin", normalized.sideMargin)
-                    .put("verticalPadding", normalized.verticalPadding)
-                    .put("bottomSpacing", normalized.bottomSpacing)
+                    .put("showUnreadBadges", normalized.showUnreadBadges)
                     .put("tabs", array)
                     .toString()
             ).apply()

@@ -2275,6 +2275,10 @@ private class ContactProfileCardController(
     private val styledHeaders = WeakHashMap<View, RowSavedState>()
     private val styledRows = WeakHashMap<View, RowSavedState>()
     private val savedInnerPaddings = WeakHashMap<View, SavedPadding>()
+    private val savedInnerTopMargins = WeakHashMap<View, Int>()
+    private val savedListTopMargins = WeakHashMap<ViewGroup, Int>()
+    private val appliedListTopDeltas = WeakHashMap<ViewGroup, Int>()
+    private var initialScrollAligned = false
     private val savedListDividers = WeakHashMap<ListView, SavedListDivider>()
     private val savedListOverscrolls = WeakHashMap<ListView, Drawable?>()
     private val clearedInnerBgs = WeakHashMap<View, Drawable?>()
@@ -2478,16 +2482,29 @@ private class ContactProfileCardController(
             }
         }
 
-        // Sync DecorView & window chrome container white backdrops to page background so no white
-        // layer remains behind the status bar, top action bar, or profile cards.
+        // Sync DecorView, content root, list & immediate ancestors to page background so pulling
+        // down never exposes a white windowBackground / header strip.
+        val contentRoot = decor.findViewById<View>(android.R.id.content) ?: decor
         if (!hasWallpaper) {
-            syncWhiteOrNullBgToTarget(decor, targetColor, isDark, replaceNull = false)
+            syncWhiteOrNullBgToTarget(decor, targetColor, isDark, replaceNull = true)
+            if (contentRoot !== decor) {
+                syncWhiteOrNullBgToTarget(contentRoot, targetColor, isDark, replaceNull = true)
+            }
         }
         if (mainList != null) {
             if (!hasWallpaper && mainList.background == null) {
                 syncWhiteOrNullBgToTarget(mainList, targetColor, isDark, replaceNull = true)
             } else {
                 syncWhiteOrNullBgToTarget(mainList, targetColor, isDark, replaceNull = false)
+            }
+            if (!hasWallpaper) {
+                var p: View? = mainList.parent as? View
+                var pDepth = 0
+                while (p != null && pDepth < 4) {
+                    syncWhiteOrNullBgToTarget(p, targetColor, isDark, replaceNull = true)
+                    p = p.parent as? View
+                    pDepth++
+                }
             }
             if (mainList is ListView) {
                 if (!savedListDividers.containsKey(mainList)) {
@@ -2517,7 +2534,7 @@ private class ContactProfileCardController(
         val maxActionBarBottomY = statusBarH + (86f * density).roundToInt()
 
         fun walkChrome(v: View, depth: Int) {
-            if (depth > 8 || v === mainList || v.visibility != View.VISIBLE) return
+            if (depth > 8 || v === mainList) return
             val tag = v.tag as? String
             if (tag != null && tag.startsWith("Hchat_")) return
             val clsName = v.javaClass.name
@@ -2528,7 +2545,7 @@ private class ContactProfileCardController(
             }
 
             // Hide hairline divider below the top action bar.
-            if (v !is ViewGroup && v !is TextView && v !is ImageView) {
+            if (v.visibility == View.VISIBLE && v !is ViewGroup && v !is TextView && v !is ImageView) {
                 if (v.height in 1..maxDividerPx && v.width >= (screenW * 0.4f).roundToInt()) {
                     v.getLocationInWindow(tmpLoc)
                     if (tmpLoc[1] <= maxActionBarBottomY) {
@@ -2546,6 +2563,13 @@ private class ContactProfileCardController(
             }
             if (isWideChromeNode) {
                 syncWhiteOrNullBgToTarget(v, targetColor, isDark, replaceNull = false)
+                if (v is ImageView) {
+                    val d = v.drawable
+                    if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                        if (!clearedImageDrawables.containsKey(v)) clearedImageDrawables[v] = d
+                        v.setImageDrawable(null)
+                    }
+                }
             }
 
             if (v is ViewGroup) {
@@ -2555,10 +2579,97 @@ private class ContactProfileCardController(
             }
         }
 
-        val contentRoot = decor.findViewById<View>(android.R.id.content) ?: decor
         walkChrome(decor, 0)
-        if (contentRoot !== decor) {
-            syncWhiteOrNullBgToTarget(contentRoot, targetColor, isDark, replaceNull = false)
+
+        // Position the profile list cleanly below the status bar + top action bar so the top
+        // rounded border of the profile card is completely visible with a clean breathing gap.
+        if (mainList != null && mainList.isAttachedToWindow && mainList.width > 0) {
+            applyMainListTopOffset(decor, mainList, statusBarH, density)
+        }
+    }
+
+    private fun applyMainListTopOffset(
+        decor: View,
+        mainList: ViewGroup,
+        statusBarH: Int,
+        density: Float
+    ) {
+        val topChromeBottom = resolveTopActionBarBottomInWindow(decor, mainList, statusBarH, density)
+        val safeTopInWindow = topChromeBottom + (8f * density).roundToInt()
+        val lp = mainList.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val baseMargin = savedListTopMargins.getOrPut(mainList) { lp.topMargin }
+        val prevDelta = appliedListTopDeltas[mainList] ?: 0
+        mainList.getLocationInWindow(tmpLoc)
+        // Subtract live translationY so pull-down bounce animations never cause topMargin jitter.
+        val curListTop = tmpLoc[1] - mainList.translationY.roundToInt()
+        // Compute the natural (unshifted) top edge of mainList to avoid compounding shifts.
+        val naturalListTop = curListTop - prevDelta
+        val neededDelta = (safeTopInWindow - naturalListTop).coerceAtLeast(0)
+        val desiredTopMargin = baseMargin + neededDelta
+        if (lp.topMargin != desiredTopMargin) {
+            lp.topMargin = desiredTopMargin
+            appliedListTopDeltas[mainList] = neededDelta
+            mainList.layoutParams = lp
+        }
+        // Align initial scroll once if PullDownListView started slightly scrolled past header top.
+        if (!initialScrollAligned && mainList is ListView && mainList.childCount > 0 && !mainList.isPressed) {
+            val first = mainList.getChildAt(0)
+            if (mainList.firstVisiblePosition == 0 && first.top < 0) {
+                mainList.setSelectionFromTop(0, 0)
+            }
+            initialScrollAligned = true
+        }
+    }
+
+    private fun resolveTopActionBarBottomInWindow(
+        decor: View,
+        mainList: ViewGroup,
+        statusBarH: Int,
+        density: Float
+    ): Int {
+        val screenW = activity.resources.displayMetrics.widthPixels
+        val minBarBottom = statusBarH + (44f * density).roundToInt()
+        val maxBarBottom = statusBarH + (64f * density).roundToInt()
+        val maxBtnTopY = statusBarH + (54f * density).roundToInt()
+        val minIconPx = (16f * density).roundToInt()
+        val maxIconPx = (56f * density).roundToInt()
+        var detectedBottom = 0
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 8 || v === mainList || v.visibility != View.VISIBLE || v.height <= 0) return
+            val tag = v.tag as? String
+            if (tag != null && tag.startsWith("Hchat_")) return
+            val clsName = v.javaClass.name
+            if (clsName.contains("ActionBar", ignoreCase = true) ||
+                clsName.contains("Toolbar", ignoreCase = true)
+            ) {
+                if (v.width >= (screenW * 0.6f).roundToInt()) {
+                    v.getLocationInWindow(tmpLoc)
+                    val bottom = tmpLoc[1] + v.height
+                    if (tmpLoc[1] <= statusBarH + (16f * density).roundToInt() &&
+                        bottom in minBarBottom..(maxBarBottom + (12f * density).roundToInt())
+                    ) {
+                        if (bottom > detectedBottom) detectedBottom = bottom
+                    }
+                }
+            }
+            if (v is ImageView && v.width in minIconPx..maxIconPx && v.height in minIconPx..maxIconPx) {
+                v.getLocationInWindow(tmpLoc)
+                val y = tmpLoc[1]
+                if (y in statusBarH..maxBtnTopY) {
+                    val bottom = y + v.height + (10f * density).roundToInt()
+                    if (bottom > detectedBottom) detectedBottom = bottom
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
+            }
+        }
+        walk(decor, 0)
+        return if (detectedBottom > 0) {
+            detectedBottom.coerceIn(minBarBottom, maxBarBottom)
+        } else {
+            statusBarH + (50f * density).roundToInt()
         }
     }
 
@@ -2567,7 +2678,14 @@ private class ContactProfileCardController(
         val backdropSource = resolveBackdropSource(list)
         for (i in 0 until list.childCount) {
             val child = list.getChildAt(i)
-            if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
+            if (child.visibility != View.VISIBLE) continue
+            // Always strip pure white backgrounds on blank / pull-down spacer headers even when height == 0.
+            if (child.height <= 0 || child.width <= 0) {
+                if (!hasAnyText(child) && !hasAnyVisualImage(child)) {
+                    clearBlankSpacerBackgrounds(child, isDark, depth = 0)
+                }
+                continue
+            }
             processListChild(child, backdropSource, isDark, density, forceRefresh, depth = 0)
         }
     }
@@ -2759,8 +2877,21 @@ private class ContactProfileCardController(
         if (header !is ViewGroup) return
         val headerW = header.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
-        val excessTopPadPx = (22f * density).roundToInt()
-        val excessBottomPadPx = (16f * density).roundToInt()
+        val excessTopPadPx = (18f * density).roundToInt()
+        val excessBottomPadPx = (18f * density).roundToInt()
+        val excessTopMarginPx = (18f * density).roundToInt()
+        val minTopSpacerPx = (20f * density).roundToInt()
+
+        fun collapseExcessTopMargin(v: View) {
+            val lp = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            if (lp.topMargin > excessTopMarginPx) {
+                if (!savedInnerTopMargins.containsKey(v)) {
+                    savedInnerTopMargins[v] = lp.topMargin
+                }
+                lp.topMargin = 0
+                v.layoutParams = lp
+            }
+        }
 
         fun walk(v: View, depth: Int) {
             if (v.visibility != View.VISIBLE) return
@@ -2771,6 +2902,12 @@ private class ContactProfileCardController(
                 if (isLine) {
                     if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
                     v.visibility = View.INVISIBLE
+                    return
+                }
+                // Collapse tall blank top spacer Views that WeChat inserts to clear the action bar.
+                if (depth <= 3 && v.height >= minTopSpacerPx && (headerW <= 0 || v.width >= headerW * 0.45f)) {
+                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                    v.visibility = View.GONE
                     return
                 }
                 val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
@@ -2806,20 +2943,31 @@ private class ContactProfileCardController(
             }
 
             if (v is ViewGroup) {
+                // Collapse empty tall placeholder ViewGroups sitting above the avatar.
+                if (depth <= 3 && v.childCount == 0 && v.height >= minTopSpacerPx &&
+                    (headerW <= 0 || v.width >= headerW * 0.45f)
+                ) {
+                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                    v.visibility = View.GONE
+                    return
+                }
                 val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
                     v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
                 if (isWide) {
                     clearInnerSolidBackground(v)
                     clearInnerForeground(v)
-                    if (depth <= 2 && (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx)) {
-                        val savedPad = savedInnerPaddings.getOrPut(v) {
-                            SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                    if (depth <= 4) {
+                        if (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx) {
+                            val savedPad = savedInnerPaddings.getOrPut(v) {
+                                SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                            }
+                            val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
+                            val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
+                            if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
+                                v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+                            }
                         }
-                        val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
-                        val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
-                        if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
-                            v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
-                        }
+                        collapseExcessTopMargin(v)
                     }
                 }
                 for (i in 0 until v.childCount) {
@@ -3291,6 +3439,26 @@ private class ContactProfileCardController(
             row.setPadding(saved.paddingLeft, saved.paddingTop, saved.paddingRight, saved.paddingBottom)
         }
         styledRows.clear()
+
+        savedListTopMargins.forEach { (list, origTopMargin) ->
+            val lp = list.layoutParams as? ViewGroup.MarginLayoutParams
+            if (lp != null && lp.topMargin != origTopMargin) {
+                lp.topMargin = origTopMargin
+                list.layoutParams = lp
+            }
+        }
+        savedListTopMargins.clear()
+        appliedListTopDeltas.clear()
+        initialScrollAligned = false
+
+        savedInnerTopMargins.forEach { (v, origTopMargin) ->
+            val lp = v.layoutParams as? ViewGroup.MarginLayoutParams
+            if (lp != null && lp.topMargin != origTopMargin) {
+                lp.topMargin = origTopMargin
+                v.layoutParams = lp
+            }
+        }
+        savedInnerTopMargins.clear()
 
         savedInnerPaddings.forEach { (v, pad) ->
             v.setPadding(pad.left, pad.top, pad.right, pad.bottom)

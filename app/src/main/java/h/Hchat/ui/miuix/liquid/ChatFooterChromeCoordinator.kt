@@ -1,8 +1,10 @@
 package h.Hchat.ui.miuix.liquid
 
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
+import android.widget.FrameLayout
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -47,7 +49,6 @@ internal object ChatFooterChromeCoordinator {
     }
 
     private class ListPaddingRecord(
-        val basePaddingTop: Int,
         val basePaddingBottom: Int,
         var lastAppliedBottomExtra: Int,
         var pendingScrollListener: View.OnLayoutChangeListener? = null
@@ -55,6 +56,7 @@ internal object ChatFooterChromeCoordinator {
 
     private val entries = WeakHashMap<View, Entry>()
     private val listPaddings = WeakHashMap<View, ListPaddingRecord>()
+    private val savedBottomOverlayMargins = WeakHashMap<View, Int>()
 
     fun footerMetrics(chatFooter: View): FooterMetrics? {
         val entry = entries[chatFooter] ?: return null
@@ -198,7 +200,6 @@ internal object ChatFooterChromeCoordinator {
 
         val record = listPaddings.getOrPut(list) {
             ListPaddingRecord(
-                basePaddingTop = list.paddingTop,
                 basePaddingBottom = list.paddingBottom,
                 lastAppliedBottomExtra = 0
             )
@@ -224,6 +225,12 @@ internal object ChatFooterChromeCoordinator {
             if (wasAtBottom) {
                 schedulePostLayoutReveal(list, record, desiredBottom, bottomDelta)
             }
+        }
+
+        val chattingContent = (entry.backdropSourceRef?.get() as? ViewGroup)
+            ?: findChattingContent(list)
+        if (chattingContent != null) {
+            syncBottomAnchoredOverlays(chattingContent, list, desiredBottomExtra)
         }
     }
 
@@ -301,17 +308,92 @@ internal object ChatFooterChromeCoordinator {
     }
 
     private fun restoreListPadding(list: View) {
+        findChattingContent(list)?.let(::restoreBottomAnchoredOverlays)
         val record = listPaddings.remove(list) ?: return
         record.pendingScrollListener?.let(list::removeOnLayoutChangeListener)
         record.pendingScrollListener = null
         if (record.lastAppliedBottomExtra != 0) {
             list.setPadding(
                 list.paddingLeft,
-                record.basePaddingTop,
+                list.paddingTop,
                 list.paddingRight,
                 record.basePaddingBottom
             )
         }
+    }
+
+    private fun findChattingContent(view: View): ViewGroup? {
+        var cur: Any? = view.parent
+        var depth = 0
+        while (cur is ViewGroup && depth < 12) {
+            if (cur.javaClass.name.endsWith("ChattingContent")) {
+                return cur
+            }
+            cur = cur.parent
+            depth++
+        }
+        return null
+    }
+
+    private fun syncBottomAnchoredOverlays(
+        chattingContent: ViewGroup,
+        scrollList: View,
+        desiredBottomExtraPx: Int
+    ) {
+        for (i in 0 until chattingContent.childCount) {
+            val child = chattingContent.getChildAt(i)
+            if (!isBottomAnchoredFloatingPill(child, scrollList)) continue
+            val flp = child.layoutParams as? FrameLayout.LayoutParams ?: continue
+            if (desiredBottomExtraPx <= 0) {
+                val saved = savedBottomOverlayMargins.remove(child)
+                if (saved != null && flp.bottomMargin != saved) {
+                    flp.bottomMargin = saved
+                    child.layoutParams = flp
+                }
+                continue
+            }
+            val saved = savedBottomOverlayMargins.getOrPut(child) { flp.bottomMargin }
+            val targetBottom = saved + desiredBottomExtraPx
+            if (flp.bottomMargin != targetBottom) {
+                flp.bottomMargin = targetBottom
+                child.layoutParams = flp
+            }
+        }
+    }
+
+    private fun restoreBottomAnchoredOverlays(chattingContent: ViewGroup) {
+        for (i in 0 until chattingContent.childCount) {
+            val child = chattingContent.getChildAt(i)
+            val saved = savedBottomOverlayMargins.remove(child) ?: continue
+            val flp = child.layoutParams as? FrameLayout.LayoutParams ?: continue
+            if (flp.bottomMargin != saved) {
+                flp.bottomMargin = saved
+                child.layoutParams = flp
+            }
+        }
+    }
+
+    private fun isBottomAnchoredFloatingPill(child: View, scrollList: View): Boolean {
+        if (child !is ViewGroup) return false
+        if ((child.tag as? String)?.startsWith("Hchat_") == true) return false
+        if (child === scrollList || isAncestorOf(child, scrollList)) return false
+        val flp = child.layoutParams as? FrameLayout.LayoutParams ?: return false
+        if (flp.width == ViewGroup.LayoutParams.MATCH_PARENT ||
+            flp.height == ViewGroup.LayoutParams.MATCH_PARENT
+        ) {
+            return false
+        }
+        val vGravity = flp.gravity and Gravity.VERTICAL_GRAVITY_MASK
+        return vGravity == Gravity.BOTTOM
+    }
+
+    private fun isAncestorOf(ancestor: View, target: View): Boolean {
+        var cur: Any? = target.parent
+        while (cur is View) {
+            if (cur === ancestor) return true
+            cur = cur.parent
+        }
+        return false
     }
 
     private fun pruneIfIdle(chatFooter: View, entry: Entry) {

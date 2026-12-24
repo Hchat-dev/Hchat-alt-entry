@@ -91,11 +91,6 @@ class RedPacketSettings @JvmOverloads constructor(
         const val KEY_BLOCK_NEW_GROUP_ENABLE = "hb_block_new_group_enable"
         const val KEY_BLOCK_NEW_GROUP_KNOWN = "hb_block_new_group_known"
         const val KEY_CHECK_TIMES = "hb_check_times"
-        const val KEY_WISH_ENABLE = "hb_wish_enable"
-        const val KEY_WISH_TEXT = "hb_wish_text"
-        const val KEY_WISH_RANDOM = "hb_wish_random"
-        const val KEY_WISH_TEMPLATES = "hb_wish_templates"
-        const val KEY_FAKE_PACKET_ENABLE = "hb_fake_packet_enable"
         const val KEY_STATS_COUNT = "hb_stats_count"
         const val KEY_STATS_AMOUNT = "hb_stats_amount"
         const val KEY_STATS_FAILED = "hb_stats_failed"
@@ -132,6 +127,5 @@ class RedPacketSettings @JvmOverloads constructor(
         const val KEY_REPLY_MEDIA_DELAY = "hb_reply_media_delay"
         const val KEY_REPLY_ITEMS = "hb_reply_items_v1"
         const val KEY_REPLY_GROUP_ITEMS = "hb_reply_group_items_v1"
-        const val KEY_FAKE_PACKET_RECEIVE_ENABLE = "hb_fake_packet_receive_enable"
     }
 }

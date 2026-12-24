@@ -934,8 +934,6 @@ boolean ok = WeChatApis.runtime().network().send(request);
 - 红包规则模板和适用聊天分配
 - 通知开关和通知文案
 - 自动回复开关、回复类型和回复文案/媒体文件
-- 祝福语开关和文案
-- 假红包兼容开关
 
 只有 DexKit 解析结果、Hook 安装、微信内部结构变更这类启动期能力可以要求重启。
 

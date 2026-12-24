@@ -23,7 +23,14 @@ data class HomeListCardConfig(
     val menuRefraction: Int,
     val menuDispersion: Boolean,
     val menuBgAlpha: Int,
-    val menuTextColor: String
+    val menuTextColor: String,
+    val profileEnabled: Boolean,
+    val profileGlassEnabled: Boolean,
+    val profileBlurRadius: Int,
+    val profileCornerRadius: Int,
+    val profileSideMargin: Int,
+    val profileVerticalPadding: Int,
+    val profileBgAlpha: Int
 )
 
 object HomeListCardSettings {
@@ -50,6 +57,14 @@ object HomeListCardSettings {
     const val KEY_MENU_BG_ALPHA = "menu_bg_alpha"
     const val KEY_MENU_TEXT_COLOR = "menu_text_color"
 
+    const val KEY_PROFILE_ENABLE = "profile_enable"
+    const val KEY_PROFILE_GLASS = "profile_glass_enabled"
+    const val KEY_PROFILE_BLUR_RADIUS = "profile_blur_radius"
+    const val KEY_PROFILE_CORNER_RADIUS = "profile_corner_radius"
+    const val KEY_PROFILE_SIDE_MARGIN = "profile_side_margin"
+    const val KEY_PROFILE_VERTICAL_PADDING = "profile_vertical_padding"
+    const val KEY_PROFILE_BG_ALPHA = "profile_bg_alpha"
+
     const val DEFAULT_ENABLE = false
     const val DEFAULT_GLASS = true
     const val DEFAULT_CORNER_RADIUS = 48
@@ -70,6 +85,14 @@ object HomeListCardSettings {
     const val DEFAULT_MENU_BG_ALPHA = 24
     const val DEFAULT_MENU_TEXT_COLOR = ""
 
+    const val DEFAULT_PROFILE_ENABLE = false
+    const val DEFAULT_PROFILE_GLASS = true
+    const val DEFAULT_PROFILE_BLUR_RADIUS = 6
+    const val DEFAULT_PROFILE_CORNER_RADIUS = 24
+    const val DEFAULT_PROFILE_SIDE_MARGIN = 10
+    const val DEFAULT_PROFILE_VERTICAL_PADDING = 14
+    const val DEFAULT_PROFILE_BG_ALPHA = 24
+
     const val MIN_CORNER_RADIUS = 6
     const val MAX_CORNER_RADIUS = 60
     const val MIN_BLUR_RADIUS = 0
@@ -85,6 +108,10 @@ object HomeListCardSettings {
 
     const val MIN_MENU_CORNER_RADIUS = 8
     const val MAX_MENU_CORNER_RADIUS = 32
+    const val MIN_PROFILE_SIDE_MARGIN = 0
+    const val MAX_PROFILE_SIDE_MARGIN = 32
+    const val MIN_PROFILE_VERTICAL_PADDING = 0
+    const val MAX_PROFILE_VERTICAL_PADDING = 32
 
     fun preferences(context: Context): SharedPreferences =
         HchatStorage.preferences(context, PREFS_NAME)
@@ -116,7 +143,24 @@ object HomeListCardSettings {
             menuBgAlpha = normalizeBgAlpha(
                 prefs.getInt(KEY_MENU_BG_ALPHA, DEFAULT_MENU_BG_ALPHA)
             ),
-            menuTextColor = cleanColor(prefs.getString(KEY_MENU_TEXT_COLOR, DEFAULT_MENU_TEXT_COLOR))
+            menuTextColor = cleanColor(prefs.getString(KEY_MENU_TEXT_COLOR, DEFAULT_MENU_TEXT_COLOR)),
+            profileEnabled = prefs.getBoolean(KEY_PROFILE_ENABLE, DEFAULT_PROFILE_ENABLE),
+            profileGlassEnabled = prefs.getBoolean(KEY_PROFILE_GLASS, DEFAULT_PROFILE_GLASS),
+            profileBlurRadius = normalizeBlurRadius(
+                prefs.getInt(KEY_PROFILE_BLUR_RADIUS, DEFAULT_PROFILE_BLUR_RADIUS)
+            ),
+            profileCornerRadius = normalizeCornerRadius(
+                prefs.getInt(KEY_PROFILE_CORNER_RADIUS, DEFAULT_PROFILE_CORNER_RADIUS)
+            ),
+            profileSideMargin = normalizeProfileSideMargin(
+                prefs.getInt(KEY_PROFILE_SIDE_MARGIN, DEFAULT_PROFILE_SIDE_MARGIN)
+            ),
+            profileVerticalPadding = normalizeProfileVerticalPadding(
+                prefs.getInt(KEY_PROFILE_VERTICAL_PADDING, DEFAULT_PROFILE_VERTICAL_PADDING)
+            ),
+            profileBgAlpha = normalizeBgAlpha(
+                prefs.getInt(KEY_PROFILE_BG_ALPHA, DEFAULT_PROFILE_BG_ALPHA)
+            )
         )
 
     fun resetStyle(prefs: SharedPreferences) {
@@ -145,6 +189,17 @@ object HomeListCardSettings {
             .apply()
     }
 
+    fun resetProfileStyle(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_PROFILE_GLASS, DEFAULT_PROFILE_GLASS)
+            .putInt(KEY_PROFILE_BLUR_RADIUS, DEFAULT_PROFILE_BLUR_RADIUS)
+            .putInt(KEY_PROFILE_CORNER_RADIUS, DEFAULT_PROFILE_CORNER_RADIUS)
+            .putInt(KEY_PROFILE_SIDE_MARGIN, DEFAULT_PROFILE_SIDE_MARGIN)
+            .putInt(KEY_PROFILE_VERTICAL_PADDING, DEFAULT_PROFILE_VERTICAL_PADDING)
+            .putInt(KEY_PROFILE_BG_ALPHA, DEFAULT_PROFILE_BG_ALPHA)
+            .apply()
+    }
+
     fun isListPreferenceKey(key: String?): Boolean =
         key == KEY_ENABLE ||
             key == KEY_GLASS ||
@@ -155,7 +210,14 @@ object HomeListCardSettings {
             key == KEY_BG_ALPHA ||
             key == KEY_TEXT_COLOR ||
             key == KEY_SIDE_MARGIN ||
-            key == KEY_VERTICAL_GAP
+            key == KEY_VERTICAL_GAP ||
+            key == KEY_PROFILE_ENABLE ||
+            key == KEY_PROFILE_GLASS ||
+            key == KEY_PROFILE_BLUR_RADIUS ||
+            key == KEY_PROFILE_CORNER_RADIUS ||
+            key == KEY_PROFILE_SIDE_MARGIN ||
+            key == KEY_PROFILE_VERTICAL_PADDING ||
+            key == KEY_PROFILE_BG_ALPHA
 
     fun isMenuPreferenceKey(key: String?): Boolean =
         key == KEY_MENU_ENABLE ||
@@ -175,6 +237,10 @@ object HomeListCardSettings {
     fun normalizeBgAlpha(value: Int): Int = value.coerceIn(MIN_BG_ALPHA, MAX_BG_ALPHA)
     fun normalizeSideMargin(value: Int): Int = value.coerceIn(MIN_SIDE_MARGIN, MAX_SIDE_MARGIN)
     fun normalizeVerticalGap(value: Int): Int = value.coerceIn(MIN_VERTICAL_GAP, MAX_VERTICAL_GAP)
+    fun normalizeProfileSideMargin(value: Int): Int =
+        value.coerceIn(MIN_PROFILE_SIDE_MARGIN, MAX_PROFILE_SIDE_MARGIN)
+    fun normalizeProfileVerticalPadding(value: Int): Int =
+        value.coerceIn(MIN_PROFILE_VERTICAL_PADDING, MAX_PROFILE_VERTICAL_PADDING)
     fun cleanColor(raw: String?): String = FloatingChatFooterSettings.cleanMenuTextColor(raw)
     fun parseColorOrNull(raw: String?): Int? = FloatingChatFooterSettings.parseMenuTextColorOrNull(raw)
 }

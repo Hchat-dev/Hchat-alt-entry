@@ -251,6 +251,13 @@ internal fun HomeListCardMiuixPage(
     var menuDispersion by remember { mutableStateOf(initial.menuDispersion) }
     var menuBgAlpha by remember { mutableIntStateOf(initial.menuBgAlpha) }
     var menuTextColor by remember { mutableStateOf(initial.menuTextColor) }
+    var profileEnabled by remember { mutableStateOf(initial.profileEnabled) }
+    var profileGlassEnabled by remember { mutableStateOf(initial.profileGlassEnabled) }
+    var profileBlurRadius by remember { mutableIntStateOf(initial.profileBlurRadius) }
+    var profileCornerRadius by remember { mutableIntStateOf(initial.profileCornerRadius) }
+    var profileSideMargin by remember { mutableIntStateOf(initial.profileSideMargin) }
+    var profileVerticalPadding by remember { mutableIntStateOf(initial.profileVerticalPadding) }
+    var profileBgAlpha by remember { mutableIntStateOf(initial.profileBgAlpha) }
 
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -447,6 +454,133 @@ internal fun HomeListCardMiuixPage(
                                 textColor = HomeListCardSettings.DEFAULT_TEXT_COLOR
                                 sideMargin = HomeListCardSettings.DEFAULT_SIDE_MARGIN
                                 verticalGap = HomeListCardSettings.DEFAULT_VERTICAL_GAP
+                            }
+                        )
+                    }
+                }
+            }
+
+            item { SmallTitle(text = "我的资料") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = profileEnabled,
+                        title = "我的资料液态",
+                        summary = "将「我」页面个人资料区改为液态毛玻璃圆角卡片，状态栏同步沉浸",
+                        onCheckedChange = {
+                            profileEnabled = it
+                            sp.edit().putBoolean(HomeListCardSettings.KEY_PROFILE_ENABLE, it).apply()
+                        }
+                    )
+                    if (profileEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = profileGlassEnabled,
+                            title = "液态玻璃",
+                            summary = if (glassSupported) {
+                                "开启背景模糊效果，关闭后改用半透明底色"
+                            } else {
+                                "当前系统不支持实时模糊，将使用半透明底色"
+                            },
+                            onCheckedChange = {
+                                profileGlassEnabled = it
+                                sp.edit().putBoolean(HomeListCardSettings.KEY_PROFILE_GLASS, it).apply()
+                            }
+                        )
+                        if (profileGlassEnabled) {
+                            InsetDivider()
+                            GlassSliderRow(
+                                label = "模糊强度 ${profileBlurRadius}dp",
+                                value = profileBlurRadius,
+                                valueRange = HomeListCardSettings.MIN_BLUR_RADIUS..HomeListCardSettings.MAX_BLUR_RADIUS,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    profileBlurRadius = HomeListCardSettings.normalizeBlurRadius(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(
+                                        HomeListCardSettings.KEY_PROFILE_BLUR_RADIUS,
+                                        profileBlurRadius
+                                    ).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "背景不透明度 ${profileBgAlpha}%",
+                            value = profileBgAlpha,
+                            valueRange = HomeListCardSettings.MIN_BG_ALPHA..HomeListCardSettings.MAX_BG_ALPHA,
+                            keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                            onValueChange = {
+                                profileBgAlpha = HomeListCardSettings.normalizeBgAlpha(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_PROFILE_BG_ALPHA,
+                                    profileBgAlpha
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "圆角大小 ${profileCornerRadius}dp",
+                            value = profileCornerRadius,
+                            valueRange = HomeListCardSettings.MIN_CORNER_RADIUS..HomeListCardSettings.MAX_CORNER_RADIUS,
+                            keyPoints = listOf(6f, 18f, 30f, 45f, 60f),
+                            onValueChange = {
+                                profileCornerRadius = HomeListCardSettings.normalizeCornerRadius(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_PROFILE_CORNER_RADIUS,
+                                    profileCornerRadius
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "左右间距 ${profileSideMargin}dp",
+                            value = profileSideMargin,
+                            valueRange = HomeListCardSettings.MIN_PROFILE_SIDE_MARGIN..HomeListCardSettings.MAX_PROFILE_SIDE_MARGIN,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                profileSideMargin = HomeListCardSettings.normalizeProfileSideMargin(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_PROFILE_SIDE_MARGIN,
+                                    profileSideMargin
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        GlassSliderRow(
+                            label = "上下内边距 ${profileVerticalPadding}dp",
+                            value = profileVerticalPadding,
+                            valueRange = HomeListCardSettings.MIN_PROFILE_VERTICAL_PADDING..HomeListCardSettings.MAX_PROFILE_VERTICAL_PADDING,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                profileVerticalPadding = HomeListCardSettings.normalizeProfileVerticalPadding(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(
+                                    HomeListCardSettings.KEY_PROFILE_VERTICAL_PADDING,
+                                    profileVerticalPadding
+                                ).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复我的资料默认样式",
+                            summary = "还原模糊、圆角、背景不透明度与间距",
+                            onClick = {
+                                HomeListCardSettings.resetProfileStyle(sp)
+                                profileGlassEnabled = HomeListCardSettings.DEFAULT_PROFILE_GLASS
+                                profileBlurRadius = HomeListCardSettings.DEFAULT_PROFILE_BLUR_RADIUS
+                                profileCornerRadius = HomeListCardSettings.DEFAULT_PROFILE_CORNER_RADIUS
+                                profileSideMargin = HomeListCardSettings.DEFAULT_PROFILE_SIDE_MARGIN
+                                profileVerticalPadding = HomeListCardSettings.DEFAULT_PROFILE_VERTICAL_PADDING
+                                profileBgAlpha = HomeListCardSettings.DEFAULT_PROFILE_BG_ALPHA
                             }
                         )
                     }

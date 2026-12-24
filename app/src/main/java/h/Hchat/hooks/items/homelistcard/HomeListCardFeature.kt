@@ -466,6 +466,8 @@ private class LauncherListCardController(
     private val savedStatusBarFields = WeakHashMap<ViewGroup, MutableList<SavedStatusBarField>>()
     private val clearedMeTopBgs = WeakHashMap<View, Drawable?>()
     private val hiddenMeWhiteOverlays = WeakHashMap<View, Int>()
+    private val hiddenMeActionBars = WeakHashMap<View, Int>()
+    private val savedProfileTouchDelegates = WeakHashMap<View, android.view.TouchDelegate?>()
     private val savedMeListOverscroll = WeakHashMap<ListView, Drawable?>()
     private val solidWhiteDrawableCache = WeakHashMap<Drawable, Boolean>()
 
@@ -1344,6 +1346,15 @@ private class LauncherListCardController(
             profile.setPadding(desiredL, desiredT, desiredR, desiredB)
         }
 
+        // Clear stale TouchDelegate on profile & top wrappers whose bounds shifted after padding change,
+        // so the top-right QR code icon receives clicks directly.
+        if (profile.touchDelegate != null) {
+            if (!savedProfileTouchDelegates.containsKey(profile)) {
+                savedProfileTouchDelegates[profile] = profile.touchDelegate
+            }
+            profile.touchDelegate = null
+        }
+
         cleanProfileDescendants(profile, isDark, density)
         saved.signature = profileSig
     }
@@ -1616,6 +1627,13 @@ private class LauncherListCardController(
                     sib.getLocationInWindow(tmpLoc)
                     if (tmpLoc[1] <= maxOverlayTopY) {
                         val isAboveList = prevIndex >= 0 && i > prevIndex
+                        if (isAboveList && !hasEffectiveVisibleContent(sib, density)) {
+                            if (!hiddenMeActionBars.containsKey(sib)) {
+                                hiddenMeActionBars[sib] = sib.visibility
+                            }
+                            sib.visibility = View.GONE
+                            continue
+                        }
                         val sibTargetColor = if (isAboveList && sib.height > statusBarH + (4f * density).roundToInt()) {
                             AndroidColor.TRANSPARENT
                         } else {
@@ -1629,6 +1647,91 @@ private class LauncherListCardController(
             cur = cur.parent as? View
             depth++
         }
+
+        // Suppress invisible/transparent ActionBarContainer / Toolbar overlays sitting above the Me tab
+        // so the top-right QR code button in the shifted profile card is never intercepted.
+        suppressInvisibleTopActionBarsOnMeTab(window.decorView, meList, statusBarH, density)
+    }
+
+    private fun suppressInvisibleTopActionBarsOnMeTab(
+        decor: View,
+        meList: ViewGroup,
+        statusBarH: Int,
+        density: Float
+    ) {
+        val screenW = activity.resources.displayMetrics.widthPixels
+        val minW = (screenW * 0.65f).roundToInt()
+        val maxTopY = statusBarH + (20f * density).roundToInt()
+        val minH = (24f * density).roundToInt()
+        val maxH = statusBarH + (96f * density).roundToInt()
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 7 || v === meList || v.visibility != View.VISIBLE) return
+            val tag = v.tag as? String
+            if (tag != null && tag.startsWith("Hchat_")) return
+            val clsName = v.javaClass.name
+            val isActionBarLike = clsName.contains("ActionBar", ignoreCase = true) ||
+                clsName.contains("Toolbar", ignoreCase = true)
+            if (isActionBarLike && v.width >= minW && v.height in minH..maxH &&
+                !isAncestorOf(v, meList)
+            ) {
+                v.getLocationInWindow(tmpLoc)
+                if (tmpLoc[1] <= maxTopY && !hasEffectiveVisibleContent(v, density)) {
+                    if (!hiddenMeActionBars.containsKey(v)) {
+                        hiddenMeActionBars[v] = v.visibility
+                    }
+                    v.visibility = View.GONE
+                    return
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+        walk(decor, 0)
+    }
+
+    private fun isAncestorOf(candidate: View, target: View): Boolean {
+        var cur: Any? = target
+        var hops = 0
+        while (cur is View && hops < 24) {
+            if (cur === candidate) return true
+            cur = cur.parent
+            hops++
+        }
+        return false
+    }
+
+    private fun hasEffectiveVisibleContent(view: View, density: Float): Boolean {
+        if (view.visibility != View.VISIBLE || view.alpha <= 0.05f) return false
+        val minIconPx = (12f * density).roundToInt()
+        val maxIconPx = (64f * density).roundToInt()
+        fun walk(v: View): Boolean {
+            if (v.visibility != View.VISIBLE || v.alpha <= 0.05f) return false
+            if (v is TextView && !v.text.isNullOrBlank() && v.width > 0 && v.height > 0) {
+                return true
+            }
+            val n = v.javaClass.name
+            if ((n.contains("NoMeasuredTextView") || n.contains("NeatTextView")) &&
+                v.width > 0 && v.height > 0
+            ) {
+                return true
+            }
+            if (v is ImageView && v.drawable != null &&
+                v.width in minIconPx..maxIconPx && v.height in minIconPx..maxIconPx
+            ) {
+                return true
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    if (walk(v.getChildAt(i))) return true
+                }
+            }
+            return false
+        }
+        return walk(view)
     }
 
     private fun isGlobalLauncherContainer(group: ViewGroup): Boolean {
@@ -1804,6 +1907,11 @@ private class LauncherListCardController(
             v.visibility = vis
         }
         hiddenMeWhiteOverlays.clear()
+
+        hiddenMeActionBars.forEach { (v, vis) ->
+            v.visibility = vis
+        }
+        hiddenMeActionBars.clear()
 
         savedMeListOverscroll.forEach { (lv, origHeader) ->
             runCatching { lv.overscrollHeader = origHeader }
@@ -2054,6 +2162,11 @@ private class LauncherListCardController(
             iv.setImageDrawable(drawable)
         }
         clearedProfileImageDrawables.clear()
+
+        savedProfileTouchDelegates.forEach { (v, td) ->
+            v.touchDelegate = td
+        }
+        savedProfileTouchDelegates.clear()
         solidWhiteDrawableCache.clear()
     }
 
@@ -2278,7 +2391,8 @@ private class ContactProfileCardController(
     private val savedInnerTopMargins = WeakHashMap<View, Int>()
     private val savedInnerMinHeights = WeakHashMap<View, Int>()
     private val savedListTopMargins = WeakHashMap<ViewGroup, Int>()
-    private val appliedListTopDeltas = WeakHashMap<ViewGroup, Int>()
+    private val cachedNaturalListTops = WeakHashMap<ViewGroup, Int>()
+    private var lockedExtraTopInsetDp: Int? = null
     private var headerExtraTopInsetPx = 0
     private var initialScrollAligned = false
     private val savedListDividers = WeakHashMap<ListView, SavedListDivider>()
@@ -2322,6 +2436,9 @@ private class ContactProfileCardController(
         val nextSig = computeSignature(next, isNightMode(activity))
         val changed = nextSig != styleSignature
         styleSignature = nextSig
+        if (changed) {
+            lockedExtraTopInsetDp = null
+        }
         scanAndApply(forceRefresh = changed)
     }
 
@@ -2349,16 +2466,33 @@ private class ContactProfileCardController(
         }
         val now = SystemClock.uptimeMillis()
         val cachedList = trackedListRef.get()
-        if (force || cachedList == null || !cachedList.isAttachedToWindow ||
-            (now - lastFullScanMs) >= FULL_SCAN_INTERVAL_MS
+        if (force) {
+            lockedExtraTopInsetDp = null
+        }
+        val scrolling = cachedList != null && isListActivelyScrolledOrPressed(cachedList)
+        if (!scrolling && (force || cachedList == null || !cachedList.isAttachedToWindow ||
+            (now - lastFullScanMs) >= FULL_SCAN_INTERVAL_MS)
         ) {
             scanAndApply(forceRefresh = force)
             return
         }
-        applyChromeImmersive(decor, cachedList, isDark)
-        if (cachedList.isShown && cachedList.visibility == View.VISIBLE) {
-            applyToList(cachedList, isDark, forceRefresh = false)
+        if (!scrolling && cachedList != null) {
+            applyChromeImmersive(decor, cachedList, isDark)
         }
+        if (cachedList != null && cachedList.isShown && cachedList.visibility == View.VISIBLE) {
+            applyToList(cachedList, isDark, forceRefresh = force, isScrolling = scrolling)
+        }
+    }
+
+    private fun isListActivelyScrolledOrPressed(list: ViewGroup): Boolean {
+        if (list.isPressed || list.translationY != 0f || list.scrollY != 0) return true
+        val parent = list.parent as? View
+        if (parent != null && (parent.translationY != 0f || parent.scrollY != 0)) return true
+        if (list is AbsListView) {
+            if (list.firstVisiblePosition > 0) return true
+            if (list.childCount > 0 && list.getChildAt(0).top != 0) return true
+        }
+        return false
     }
 
     private fun scanAndApply(forceRefresh: Boolean) {
@@ -2368,9 +2502,12 @@ private class ContactProfileCardController(
         val isDark = isNightMode(activity)
         val list = findMainProfileList(decor)
         trackedListRef = WeakReference(list)
-        applyChromeImmersive(decor, list, isDark)
+        val scrolling = list != null && isListActivelyScrolledOrPressed(list)
         if (list != null && list.isShown && list.visibility == View.VISIBLE) {
-            applyToList(list, isDark, forceRefresh)
+            applyToList(list, isDark, forceRefresh, isScrolling = scrolling)
+        }
+        if (!scrolling) {
+            applyChromeImmersive(decor, list, isDark)
         }
     }
 
@@ -2596,6 +2733,7 @@ private class ContactProfileCardController(
         statusBarH: Int,
         density: Float
     ) {
+        if (isListActivelyScrolledOrPressed(mainList)) return
         val topChromeBottom = resolveTopActionBarBottomInWindow(decor, mainList, statusBarH, density)
         // Compensate if the header card's top border was inset downward so the visible card edge
         // still sits cleanly 8dp below the top action bar.
@@ -2603,17 +2741,16 @@ private class ContactProfileCardController(
             .coerceAtLeast(topChromeBottom - headerExtraTopInsetPx)
         val lp = mainList.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val baseMargin = savedListTopMargins.getOrPut(mainList) { lp.topMargin }
-        val prevDelta = appliedListTopDeltas[mainList] ?: 0
-        mainList.getLocationInWindow(tmpLoc)
-        // Subtract live translationY so pull-down bounce animations never cause topMargin jitter.
-        val curListTop = tmpLoc[1] - mainList.translationY.roundToInt()
-        // Compute the natural (unshifted) top edge of mainList to avoid compounding shifts.
-        val naturalListTop = curListTop - prevDelta
+        // Capture natural unshifted top edge ONCE before any topMargin change to prevent layout
+        // feedback oscillations during scrolling or pull-down bounce.
+        val naturalListTop = cachedNaturalListTops.getOrPut(mainList) {
+            mainList.getLocationInWindow(tmpLoc)
+            tmpLoc[1]
+        }
         val neededDelta = (safeTopInWindow - naturalListTop).coerceAtLeast(0)
         val desiredTopMargin = baseMargin + neededDelta
         if (lp.topMargin != desiredTopMargin) {
             lp.topMargin = desiredTopMargin
-            appliedListTopDeltas[mainList] = neededDelta
             mainList.layoutParams = lp
         }
         // Align initial scroll once if PullDownListView started slightly scrolled past header top.
@@ -2678,7 +2815,12 @@ private class ContactProfileCardController(
         }
     }
 
-    private fun applyToList(list: ViewGroup, isDark: Boolean, forceRefresh: Boolean) {
+    private fun applyToList(
+        list: ViewGroup,
+        isDark: Boolean,
+        forceRefresh: Boolean,
+        isScrolling: Boolean
+    ) {
         val density = activity.resources.displayMetrics.density
         val backdropSource = resolveBackdropSource(list)
         for (i in 0 until list.childCount) {
@@ -2691,7 +2833,7 @@ private class ContactProfileCardController(
                 }
                 continue
             }
-            processListChild(child, backdropSource, isDark, density, forceRefresh, depth = 0)
+            processListChild(child, backdropSource, isDark, density, forceRefresh, isScrolling, depth = 0)
         }
     }
 
@@ -2701,6 +2843,7 @@ private class ContactProfileCardController(
         isDark: Boolean,
         density: Float,
         forceRefresh: Boolean,
+        isScrolling: Boolean,
         depth: Int
     ) {
         val hDp = view.height / density
@@ -2709,7 +2852,7 @@ private class ContactProfileCardController(
 
         // 1. Contact / Self profile header card (avatar + nickname + WeChat ID / wxid / region).
         if (isContactProfileHeader(view, hDp, density)) {
-            styleProfileHeader(view, backdropSource, isDark, density, forceRefresh)
+            styleProfileHeader(view, backdropSource, isDark, density, forceRefresh, isScrolling)
             return
         }
 
@@ -2730,7 +2873,7 @@ private class ContactProfileCardController(
             if (subRows.size >= 2) {
                 clearInnerSolidBackground(view)
                 subRows.forEach { sub ->
-                    processListChild(sub, backdropSource, isDark, density, forceRefresh, depth + 1)
+                    processListChild(sub, backdropSource, isDark, density, forceRefresh, isScrolling, depth + 1)
                 }
                 return
             }
@@ -2754,7 +2897,8 @@ private class ContactProfileCardController(
         backdropSource: View?,
         isDark: Boolean,
         density: Float,
-        forceRefresh: Boolean
+        forceRefresh: Boolean,
+        isScrolling: Boolean
     ) {
         val topGapDp = 6
         val bottomGapDp = 6
@@ -2762,17 +2906,34 @@ private class ContactProfileCardController(
         val bottomGapPx = (bottomGapDp * density).roundToInt()
         val innerPadVPx = (config.contactProfileVerticalPadding * density).roundToInt()
 
-        // Always clean internal white fills and collapse native top spacer padding/margins first.
-        cleanHeaderDescendants(header, isDark, density)
+        val existing = styledHeaders[header]
+        val hasOurDrawable = header.background is LiquidGlassCardDrawable
 
-        // Geometrically match the top card border gap to the bottom inner gap so top & bottom
-        // padding look perfectly symmetric even if WeChat retains an internal measure offset.
-        val extraTopInsetDp = computeSymmetricExtraTopInsetDp(header, topGapPx, bottomGapPx, innerPadVPx, density)
+        // During active scrolling/flinging, never mutate paddings/margins/insets (zero requestLayout)
+        // to keep scrolling completely jitter-free.
+        if (isScrolling && existing != null && hasOurDrawable && !forceRefresh) {
+            cleanHeaderBackgroundsOnly(header, isDark, density)
+            return
+        }
+
+        if (existing == null || forceRefresh || !hasOurDrawable) {
+            cleanHeaderDescendants(header, isDark, density)
+        } else {
+            cleanHeaderBackgroundsOnly(header, isDark, density)
+        }
+
+        // Measure and lock the symmetric extra top inset once while stationary at the top so
+        // subsequent frames never oscillate.
+        val extraTopInsetDp = lockedExtraTopInsetDp ?: run {
+            val measured = computeSymmetricExtraTopInsetDp(header, topGapPx, bottomGapPx, innerPadVPx, density)
+            if (existing != null && hasOurDrawable && header.height > 0 && header.top >= 0) {
+                lockedExtraTopInsetDp = measured
+            }
+            measured
+        }
         headerExtraTopInsetPx = (extraTopInsetDp * density).roundToInt()
         val headerSig = styleSignature * 31 + extraTopInsetDp
 
-        val existing = styledHeaders[header]
-        val hasOurDrawable = header.background is LiquidGlassCardDrawable
         if (existing != null && existing.signature == headerSig && hasOurDrawable && !forceRefresh) {
             return
         }
@@ -2820,6 +2981,47 @@ private class ContactProfileCardController(
         }
 
         saved.signature = headerSig
+    }
+
+    /**
+     * Lightweight, layout-free pass for cached frames / active scrolling: strips re-bound solid
+     * white backgrounds without mutating padding, margins, or visibility (zero requestLayout).
+     */
+    private fun cleanHeaderBackgroundsOnly(header: View, isDark: Boolean, density: Float) {
+        if (header !is ViewGroup) return
+        val headerW = header.width
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (isSmallStatusPill(v, headerW, density)) return
+            if (v is ImageView) {
+                if (headerW > 0 && v.width >= headerW * 0.60f && v.height >= (45f * density).roundToInt()) {
+                    clearInnerSolidBackground(v)
+                    clearInnerForeground(v)
+                    val d = v.drawable
+                    if (d != null && isSolidWhiteOrLightCardDrawable(d, isDark)) {
+                        if (!clearedImageDrawables.containsKey(v)) clearedImageDrawables[v] = d
+                        v.setImageDrawable(null)
+                    }
+                }
+                return
+            }
+            if (v is TextView) {
+                if (headerW > 0 && v.width >= headerW * 0.55f && v.background != null) {
+                    clearInnerSolidBackground(v)
+                }
+                return
+            }
+            val isWide = headerW <= 0 || v.width == 0 || v.width >= headerW * 0.45f ||
+                v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+            if (isWide) {
+                clearInnerSolidBackground(v)
+                clearInnerForeground(v)
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        for (i in 0 until header.childCount) walk(header.getChildAt(i))
     }
 
     private fun computeSymmetricExtraTopInsetDp(
@@ -3548,7 +3750,8 @@ private class ContactProfileCardController(
             }
         }
         savedListTopMargins.clear()
-        appliedListTopDeltas.clear()
+        cachedNaturalListTops.clear()
+        lockedExtraTopInsetDp = null
         headerExtraTopInsetPx = 0
         initialScrollAligned = false
 

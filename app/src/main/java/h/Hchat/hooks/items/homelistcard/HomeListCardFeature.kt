@@ -14,11 +14,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.AbsListView
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -391,6 +393,8 @@ private class LauncherListCardController(
     private var lastFullScanMs = 0L
 
     private val styledRows = WeakHashMap<View, RowSavedState>()
+    private val styledBanners = WeakHashMap<View, RowSavedState>()
+    private val savedCompactMetrics = WeakHashMap<View, SavedCompactMetrics>()
     private val styledListViews = WeakHashMap<ListView, SavedListDivider>()
     private val hiddenDividers = WeakHashMap<View, Int>()
     private val clearedInnerBgs = WeakHashMap<View, Drawable?>()
@@ -528,11 +532,340 @@ private class LauncherListCardController(
         list.clipToPadding = false
         val backdropSource = resolveBackdropSource(list)
 
+        val headerCount = if (list is ListView) list.headerViewsCount else 0
         for (i in 0 until list.childCount) {
             val child = list.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
+            val isHeaderChild = if (list is ListView && headerCount > 0) {
+                val pos = runCatching { list.getPositionForView(child) }.getOrDefault(-1)
+                pos in 0 until headerCount
+            } else {
+                i <= 1 && child.top <= (140f * density).roundToInt() && !looksLikeConversationRow(child, density)
+            }
+            if (isHeaderChild && tryStyleDeviceStatusBanners(child, list.width, backdropSource, isDark, density, forceRefresh)) {
+                continue
+            }
             processPotentialRow(child, backdropSource, isDark, density, forceRefresh, depth = 0)
         }
+        // Fallback: if WeChat hosts the multi-device login banner as a sibling above the list.
+        val parentGroup = list.parent as? ViewGroup
+        if (parentGroup != null) {
+            for (i in 0 until parentGroup.childCount) {
+                val sibling = parentGroup.getChildAt(i)
+                if (sibling === list || sibling.visibility != View.VISIBLE ||
+                    sibling.height <= 0 || sibling.width < list.width * 0.75f
+                ) {
+                    continue
+                }
+                val tag = sibling.tag as? String
+                if (tag != null && tag.startsWith("Hchat_")) continue
+                val hDp = sibling.height / density
+                if (hDp in 24f..140f && containsDeviceStatusKeyword(sibling)) {
+                    tryStyleDeviceStatusBanners(sibling, list.width, backdropSource, isDark, density, forceRefresh)
+                }
+            }
+        }
+    }
+
+    /**
+     * Unwraps WeChat's header container to locate multi-device login / status banners
+     * (e.g. "已登录Windows电脑，手机通知已关闭"), strips native rectangular backgrounds/hairlines,
+     * compacts their vertical height, and applies the same Liquid Glass rounded card as home list rows.
+     */
+    private fun tryStyleDeviceStatusBanners(
+        root: View,
+        listWidth: Int,
+        backdropSource: View?,
+        isDark: Boolean,
+        density: Float,
+        forceRefresh: Boolean
+    ): Boolean {
+        if (!containsDeviceStatusKeyword(root)) return false
+        val minBannerWidth = (listWidth * 0.72f).roundToInt()
+        val matched = ArrayList<View>(2)
+        val wrappers = ArrayList<View>(4)
+        collectDeviceBannerRows(root, minBannerWidth, density, depth = 0, outRows = matched, outWrappers = wrappers)
+        if (matched.isEmpty()) return false
+
+        wrappers.forEach { wrapper ->
+            clearInnerSolidBackground(wrapper)
+            compactBannerWrapper(wrapper, density)
+        }
+        matched.forEach { bannerRow ->
+            styleCompactBannerRow(bannerRow, backdropSource, isDark, density, forceRefresh)
+        }
+        return true
+    }
+
+    private fun collectDeviceBannerRows(
+        view: View,
+        minWidth: Int,
+        density: Float,
+        depth: Int,
+        outRows: MutableList<View>,
+        outWrappers: MutableList<View>
+    ) {
+        if (view.visibility != View.VISIBLE || view.width < minWidth || view.height <= 0) return
+        if (!containsDeviceStatusKeyword(view)) return
+        val hDp = view.height / density
+
+        if (view is ViewGroup && depth < 5) {
+            val matchingChildren = ArrayList<View>(view.childCount)
+            var otherVisibleContentCount = 0
+            for (i in 0 until view.childCount) {
+                val c = view.getChildAt(i)
+                if (c.visibility != View.VISIBLE || c.height <= 0 || c.width <= 0) continue
+                val chDp = c.height / density
+                if (chDp <= 3f) continue // hairline divider
+                if (c.width >= minWidth && containsDeviceStatusKeyword(c)) {
+                    matchingChildren.add(c)
+                } else {
+                    otherVisibleContentCount++
+                }
+            }
+            // If this ViewGroup is a pure wrapper around one or more wide banner rows (or a tall header container),
+            // unwrap into the matching wide child(ren) so the card hugs the actual banner cleanly.
+            val canUnwrapSingle = matchingChildren.size == 1 && otherVisibleContentCount == 0 &&
+                (hDp > 42f || matchingChildren[0] is ViewGroup)
+            val canUnwrapMulti = matchingChildren.isNotEmpty() && hDp > 96f
+            if (canUnwrapSingle || canUnwrapMulti) {
+                outWrappers.add(view)
+                matchingChildren.forEach { child ->
+                    collectDeviceBannerRows(child, minWidth, density, depth + 1, outRows, outWrappers)
+                }
+                return
+            }
+        }
+
+        if (hDp in 24f..110f) {
+            outRows.add(view)
+        }
+    }
+
+    private fun compactBannerWrapper(wrapper: View, density: Float) {
+        val saved = savedCompactMetrics.getOrPut(wrapper) { captureCompactMetrics(wrapper) }
+        val maxContentPx = ((COMPACT_BANNER_CONTENT_DP + config.verticalGap) * density).roundToInt()
+        if (wrapper.minimumHeight > 0) wrapper.minimumHeight = 0
+        if (wrapper.paddingTop != 0 || wrapper.paddingBottom != 0) {
+            wrapper.setPadding(wrapper.paddingLeft, 0, wrapper.paddingRight, 0)
+        }
+        val lp = wrapper.layoutParams
+        if (lp != null && lp.height > maxContentPx) {
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            wrapper.layoutParams = lp
+        }
+        // Hide hairline divider views sitting directly inside header wrappers.
+        if (wrapper is ViewGroup) {
+            val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+            for (i in 0 until wrapper.childCount) {
+                val c = wrapper.getChildAt(i)
+                if (c.visibility == View.VISIBLE && c !is ViewGroup && c !is TextView &&
+                    c.height in 1..maxDividerPx && c.width >= wrapper.width * 0.4f
+                ) {
+                    if (!hiddenDividers.containsKey(c)) hiddenDividers[c] = c.visibility
+                    c.visibility = View.GONE
+                }
+            }
+        }
+        // Keep reference to saved to avoid unused-variable warnings.
+        if (saved.minHeight < 0) return
+    }
+
+    private fun styleCompactBannerRow(
+        row: View,
+        backdropSource: View?,
+        isDark: Boolean,
+        density: Float,
+        forceRefresh: Boolean
+    ) {
+        val existing = styledBanners[row]
+        val hasOurDrawable = row.background is LiquidGlassCardDrawable
+        if (existing != null && existing.signature == styleSignature && hasOurDrawable && !forceRefresh) {
+            val customColor = HomeListCardSettings.parseColorOrNull(config.textColor)
+            if (customColor != null) {
+                applyRowTextColor(row, customColor)
+            }
+            return
+        }
+
+        val saved = existing ?: RowSavedState(
+            background = row.background,
+            paddingLeft = row.paddingLeft,
+            paddingTop = row.paddingTop,
+            paddingRight = row.paddingRight,
+            paddingBottom = row.paddingBottom,
+            originalElevation = row.elevation,
+            signature = 0
+        ).also { styledBanners[row] = it }
+
+        savedCompactMetrics.getOrPut(row) { captureCompactMetrics(row) }
+
+        val halfGapDp = (config.verticalGap / 2f).roundToInt()
+        val insetTopDp = halfGapDp
+        val insetBottomDp = config.verticalGap - halfGapDp
+        val style = LiquidGlassCardStyle(
+            glassEnabled = config.glassEnabled,
+            cornerRadiusDp = config.cornerRadius,
+            blurRadiusDp = config.blurRadius,
+            bgAlpha = config.bgAlpha,
+            refractionDp = config.refraction,
+            dispersion = config.dispersion,
+            isDark = isDark,
+            insetLeftDp = config.sideMargin,
+            insetTopDp = insetTopDp,
+            insetRightDp = config.sideMargin,
+            insetBottomDp = insetBottomDp
+        )
+        if (row.elevation != 0f) row.elevation = 0f
+        row.background = LiquidGlassCardDrawable(
+            hostViewRef = WeakReference(row),
+            initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+            initialStyle = style,
+            density = density
+        )
+
+        val sidePx = (config.sideMargin * density).roundToInt()
+        val topPx = (insetTopDp * density).roundToInt()
+        val bottomPx = (insetBottomDp * density).roundToInt()
+        val innerPadVPx = (COMPACT_BANNER_INNER_PAD_V_DP * density).roundToInt()
+        val desiredL = saved.paddingLeft + sidePx
+        val desiredR = saved.paddingRight + sidePx
+        val desiredT = topPx + innerPadVPx
+        val desiredB = bottomPx + innerPadVPx
+        if (row.paddingLeft != desiredL || row.paddingTop != desiredT ||
+            row.paddingRight != desiredR || row.paddingBottom != desiredB
+        ) {
+            row.setPadding(desiredL, desiredT, desiredR, desiredB)
+        }
+
+        val targetTotalHeightPx = ((COMPACT_BANNER_CONTENT_DP + config.verticalGap) * density).roundToInt()
+        if (row.minimumHeight != 0) row.minimumHeight = 0
+        val rowLp = row.layoutParams
+        if (rowLp != null && rowLp.height != targetTotalHeightPx) {
+            rowLp.height = targetTotalHeightPx
+            row.layoutParams = rowLp
+        }
+        if (row is LinearLayout && row.orientation == LinearLayout.HORIZONTAL) {
+            row.gravity = Gravity.CENTER_VERTICAL
+        }
+
+        cleanAndCompactBannerDescendants(row, density)
+
+        val customColor = HomeListCardSettings.parseColorOrNull(config.textColor)
+        if (customColor != null) {
+            applyRowTextColor(row, customColor)
+        }
+        saved.signature = styleSignature
+    }
+
+    private fun cleanAndCompactBannerDescendants(row: View, density: Float) {
+        if (row !is ViewGroup) return
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+        val maxInnerHeightPx = (COMPACT_BANNER_CONTENT_DP * density).roundToInt()
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            // Hide 1~2dp horizontal hairline dividers (including ImageView hairlines).
+            if (v !is ViewGroup && v !is TextView) {
+                val isLine = v.height in 1..maxDividerPx && v.width > row.width * 0.35f
+                if (isLine) {
+                    if (!hiddenDividers.containsKey(v)) hiddenDividers[v] = v.visibility
+                    v.visibility = View.GONE
+                    return
+                }
+            }
+            if (v is ViewGroup) {
+                clearInnerSolidBackground(v)
+                savedCompactMetrics.getOrPut(v) { captureCompactMetrics(v) }
+                if (v.minimumHeight != 0) v.minimumHeight = 0
+                if (v.paddingTop > 0 || v.paddingBottom > 0) {
+                    v.setPadding(v.paddingLeft, 0, v.paddingRight, 0)
+                }
+                val lp = v.layoutParams
+                if (lp != null && lp.height > maxInnerHeightPx) {
+                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                    v.layoutParams = lp
+                }
+                if (v is LinearLayout && v.orientation == LinearLayout.HORIZONTAL) {
+                    v.gravity = Gravity.CENTER_VERTICAL
+                }
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i))
+                }
+            } else if (v is TextView) {
+                if (v.background != null && v.width > row.width * 0.3f) {
+                    clearInnerSolidBackground(v)
+                }
+                if (v.paddingTop > (2f * density).roundToInt() || v.paddingBottom > (2f * density).roundToInt()) {
+                    savedCompactMetrics.getOrPut(v) { captureCompactMetrics(v) }
+                    v.setPadding(v.paddingLeft, 0, v.paddingRight, 0)
+                }
+            }
+        }
+
+        for (i in 0 until row.childCount) {
+            walk(row.getChildAt(i))
+        }
+    }
+
+    private fun captureCompactMetrics(view: View): SavedCompactMetrics =
+        SavedCompactMetrics(
+            layoutHeight = view.layoutParams?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT,
+            minHeight = view.minimumHeight,
+            paddingLeft = view.paddingLeft,
+            paddingTop = view.paddingTop,
+            paddingRight = view.paddingRight,
+            paddingBottom = view.paddingBottom
+        )
+
+    private fun containsDeviceStatusKeyword(view: View): Boolean {
+        var matched = false
+        var textNodes = 0
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v is TextView) {
+                val text = v.text?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    textNodes++
+                    if (textNodes > 4) return
+                    if (DEVICE_STATUS_BANNER_KEYWORDS.any { text.contains(it, ignoreCase = true) }) {
+                        matched = true
+                    }
+                }
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i))
+                    if (textNodes > 4) return
+                }
+            }
+        }
+        walk(view)
+        return matched && textNodes in 1..4
+    }
+
+    private fun looksLikeConversationRow(view: View, density: Float): Boolean {
+        val avatarMinPx = (40f * density).roundToInt()
+        val avatarMaxPx = (64f * density).roundToInt()
+        var hasAvatar = false
+        var hasCustomText = false
+        fun walk(v: View) {
+            if (hasAvatar && hasCustomText) return
+            if (v.visibility != View.VISIBLE) return
+            if (v is ImageView && v.width in avatarMinPx..avatarMaxPx && v.height in avatarMinPx..avatarMaxPx) {
+                hasAvatar = true
+            }
+            val n = v.javaClass.name
+            if (n.contains("NoMeasuredTextView") || n.contains("NeatTextView")) {
+                hasCustomText = true
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(view)
+        return hasAvatar || hasCustomText
     }
 
     private fun processPotentialRow(
@@ -758,6 +1091,24 @@ private class LauncherListCardController(
         }
         styledRows.clear()
 
+        styledBanners.forEach { (row, saved) ->
+            row.elevation = saved.originalElevation
+            row.background = saved.background
+            row.setPadding(saved.paddingLeft, saved.paddingTop, saved.paddingRight, saved.paddingBottom)
+        }
+        styledBanners.clear()
+
+        savedCompactMetrics.forEach { (v, saved) ->
+            v.minimumHeight = saved.minHeight
+            val lp = v.layoutParams
+            if (lp != null && lp.height != saved.layoutHeight) {
+                lp.height = saved.layoutHeight
+                v.layoutParams = lp
+            }
+            v.setPadding(saved.paddingLeft, saved.paddingTop, saved.paddingRight, saved.paddingBottom)
+        }
+        savedCompactMetrics.clear()
+
         styledListViews.forEach { (lv, saved) ->
             lv.divider = saved.divider
             lv.dividerHeight = saved.height
@@ -911,8 +1262,31 @@ private class LauncherListCardController(
         val height: Int
     )
 
+    private data class SavedCompactMetrics(
+        val layoutHeight: Int,
+        val minHeight: Int,
+        val paddingLeft: Int,
+        val paddingTop: Int,
+        val paddingRight: Int,
+        val paddingBottom: Int
+    )
+
     companion object {
         private const val FULL_SCAN_INTERVAL_MS = 700L
+        private const val COMPACT_BANNER_CONTENT_DP = 36f
+        private const val COMPACT_BANNER_INNER_PAD_V_DP = 2f
+        private val DEVICE_STATUS_BANNER_KEYWORDS = listOf(
+            "已登录",
+            "Windows",
+            "Mac",
+            "iPad",
+            "平板",
+            "网页版",
+            "手表微信",
+            "车载微信",
+            "手机通知已关闭",
+            "手机静音"
+        )
         private val customTextColorSetterCache = ConcurrentHashMap<Class<*>, Method>()
         private val NO_METHOD_SENTINEL: Method = Any::class.java.getMethod("toString")
     }

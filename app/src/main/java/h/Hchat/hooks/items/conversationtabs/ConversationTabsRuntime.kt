@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
-import android.widget.RelativeLayout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -156,10 +155,6 @@ internal object ConversationTabsRuntime {
         val uiState: TabsUiState,
         var composeBound: Boolean = false,
         var list: View? = null,
-        var usesPaddingOffset: Boolean = false,
-        var baseTopPadding: Int? = null,
-        var appliedTopPadding: Int? = null,
-        var baseClipToPadding: Boolean? = null,
         var baseTopMargin: Int? = null,
         var appliedTopMargin: Int? = null,
         var origFixedParentClipChildren: Boolean? = null,
@@ -475,48 +470,25 @@ internal object ConversationTabsRuntime {
             return true
         }
 
-        // Prefer paddingTop + clipToPadding=false on the list ViewGroup so conversation rows
-        // scroll smoothly behind the floating Liquid Glass capsule just like FloatingBottomBar.
-        if (list is ViewGroup) {
-            host.usesPaddingOffset = true
-            val currentPad = list.paddingTop
-            if (host.appliedTopPadding != currentPad) {
-                host.baseTopPadding = currentPad
-            }
-            if (host.baseClipToPadding == null) {
-                host.baseClipToPadding = list.clipToPadding
-            }
-            if (list.clipToPadding) {
-                list.clipToPadding = false
-            }
-            val base = host.baseTopPadding ?: currentPad
-            val desired = base + stripHeight
-            if (desired != currentPad) {
-                host.appliedTopPadding = desired
-                list.setPadding(list.paddingLeft, desired, list.paddingRight, list.paddingBottom)
-                host.strip.visibility = View.INVISIBLE
-                return false
-            }
-            host.appliedTopPadding = currentPad
-        } else {
-            host.usesPaddingOffset = false
-            val listParams = list.layoutParams as? RelativeLayout.LayoutParams ?: run {
-                host.strip.visibility = View.INVISIBLE
-                return true
-            }
-            val current = listParams.topMargin
-            if (host.appliedTopMargin != current) host.baseTopMargin = current
-            val base = host.baseTopMargin ?: current
-            val desired = base + stripHeight
-            if (desired != current) {
-                listParams.topMargin = desired
-                host.appliedTopMargin = desired
-                list.layoutParams = listParams
-                host.strip.visibility = View.INVISIBLE
-                return false
-            }
-            host.appliedTopMargin = current
+        // Shift the conversation list via topMargin so native headers (e.g. "已登录Windows电脑"
+        // and pull-down mini-program header) always sit cleanly below the floating tabs strip.
+        val listParams = list.layoutParams as? ViewGroup.MarginLayoutParams ?: run {
+            host.strip.visibility = View.INVISIBLE
+            return true
         }
+        val current = listParams.topMargin
+        if (host.appliedTopMargin != current) host.baseTopMargin = current
+        val base = host.baseTopMargin ?: current
+        val desired = base + stripHeight
+        if (desired != current) {
+            listParams.topMargin = desired
+            host.appliedTopMargin = desired
+            list.layoutParams = listParams
+            host.strip.visibility = View.INVISIBLE
+            // Let the native list lay out its header before displaying the added strip.
+            return false
+        }
+        host.appliedTopMargin = current
 
         actionBar.getLocationInWindow(host.titleLocation)
         host.fixedParent.getLocationInWindow(host.parentLocation)
@@ -534,28 +506,14 @@ internal object ConversationTabsRuntime {
 
     private fun restoreListGeometry(host: Host) {
         val list = host.list ?: return
-        if (host.usesPaddingOffset && list is ViewGroup) {
-            val basePad = host.baseTopPadding
-            if (basePad != null && list.paddingTop == host.appliedTopPadding && list.paddingTop != basePad) {
-                list.setPadding(list.paddingLeft, basePad, list.paddingRight, list.paddingBottom)
-            }
-            host.baseClipToPadding?.let { origClip ->
-                if (list.clipToPadding != origClip) list.clipToPadding = origClip
-            }
-        } else {
-            val params = list.layoutParams as? RelativeLayout.LayoutParams
-            val base = host.baseTopMargin
-            if (params != null && base != null &&
-                params.topMargin == host.appliedTopMargin && params.topMargin != base
-            ) {
-                params.topMargin = base
-                list.layoutParams = params
-            }
+        val params = list.layoutParams as? ViewGroup.MarginLayoutParams
+        val base = host.baseTopMargin
+        if (params != null && base != null &&
+            params.topMargin == host.appliedTopMargin && params.topMargin != base
+        ) {
+            params.topMargin = base
+            list.layoutParams = params
         }
-        host.usesPaddingOffset = false
-        host.baseTopPadding = null
-        host.appliedTopPadding = null
-        host.baseClipToPadding = null
         host.baseTopMargin = null
         host.appliedTopMargin = null
     }
@@ -813,7 +771,7 @@ internal object ConversationTabsRuntime {
                     start = cfg.sideMargin.dp,
                     end = cfg.sideMargin.dp,
                     top = 4.dp,
-                    bottom = 4.dp
+                    bottom = cfg.bottomSpacing.dp
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -829,6 +787,7 @@ internal object ConversationTabsRuntime {
                     floating = false,
                     barHeight = barHeight,
                     verticalPadding = verticalPad,
+                    cornerRadius = cfg.cornerRadius.dp,
                     overlayContent = if (cfg.showBadges) {
                         {
                             tabs.forEach { tab ->

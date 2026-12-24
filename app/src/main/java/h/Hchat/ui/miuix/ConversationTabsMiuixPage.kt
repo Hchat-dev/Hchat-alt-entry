@@ -40,9 +40,11 @@ internal fun ConversationTabsMiuixPage(context: Context, onBack: () -> Unit) {
     var position by remember { mutableStateOf(0) }
     var alive by remember { mutableStateOf(true) }
     var blurRadiusDraft by remember(config.blurRadius) { mutableStateOf(config.blurRadius) }
+    var cornerRadiusDraft by remember(config.cornerRadius) { mutableStateOf(config.cornerRadius) }
     var vibrationStrengthDraft by remember(config.vibrationStrength) { mutableStateOf(config.vibrationStrength) }
     var sideMarginDraft by remember(config.sideMargin) { mutableStateOf(config.sideMargin) }
     var verticalPaddingDraft by remember(config.verticalPadding) { mutableStateOf(config.verticalPadding) }
+    var bottomSpacingDraft by remember(config.bottomSpacing) { mutableStateOf(config.bottomSpacing) }
     val latestConfig by rememberUpdatedState(config)
     val imported = remember { mutableSetOf<String>() }
     val listState = rememberLazyListState()
@@ -255,6 +257,19 @@ internal fun ConversationTabsMiuixPage(context: Context, onBack: () -> Unit) {
                                     }
                                     InsetDivider()
                                     GlassSliderRow(
+                                        label = "圆角大小 ${cornerRadiusDraft}dp",
+                                        value = cornerRadiusDraft,
+                                        valueRange = ConversationTabsConfig.MIN_CORNER_RADIUS..ConversationTabsConfig.MAX_CORNER_RADIUS,
+                                        keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                        onValueChange = {
+                                            cornerRadiusDraft = ConversationTabsConfig.normalizeCornerRadius(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(cornerRadius = cornerRadiusDraft))
+                                        }
+                                    )
+                                    InsetDivider()
+                                    GlassSliderRow(
                                         label = "左右间距 ${sideMarginDraft}dp",
                                         value = sideMarginDraft,
                                         valueRange = ConversationTabsConfig.MIN_SIDE_MARGIN..ConversationTabsConfig.MAX_SIDE_MARGIN,
@@ -280,16 +295,31 @@ internal fun ConversationTabsMiuixPage(context: Context, onBack: () -> Unit) {
                                         }
                                     )
                                     InsetDivider()
+                                    GlassSliderRow(
+                                        label = "下方间距 ${bottomSpacingDraft}dp",
+                                        value = bottomSpacingDraft,
+                                        valueRange = ConversationTabsConfig.MIN_BOTTOM_SPACING..ConversationTabsConfig.MAX_BOTTOM_SPACING,
+                                        keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                                        onValueChange = {
+                                            bottomSpacingDraft = ConversationTabsConfig.normalizeBottomSpacing(it)
+                                        },
+                                        onValueChangeFinished = {
+                                            save(config.copy(bottomSpacing = bottomSpacingDraft))
+                                        }
+                                    )
+                                    InsetDivider()
                                     ActionRow(
                                         title = "恢复默认样式",
-                                        summary = "还原液态玻璃、模糊、角标、振动与间距默认值"
+                                        summary = "还原液态玻璃、模糊、圆角、角标、振动与间距默认值"
                                     ) {
                                         val reset = config.resetVisualStyle()
                                         if (save(reset)) {
                                             blurRadiusDraft = reset.blurRadius
+                                            cornerRadiusDraft = reset.cornerRadius
                                             vibrationStrengthDraft = reset.vibrationStrength
                                             sideMarginDraft = reset.sideMargin
                                             verticalPaddingDraft = reset.verticalPadding
+                                            bottomSpacingDraft = reset.bottomSpacing
                                         }
                                     }
                                 }

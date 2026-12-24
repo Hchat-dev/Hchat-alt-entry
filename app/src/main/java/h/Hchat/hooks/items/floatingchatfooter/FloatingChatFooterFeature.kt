@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -235,6 +236,7 @@ private class FloatingChatFooterRuntime(
                     )
                 )
             }
+            installNavBarLockHook(installedHooks)
             hooks.addAll(installedHooks)
             installed = true
             scanLiveFooters()
@@ -243,6 +245,31 @@ private class FloatingChatFooterRuntime(
             installedHooks.forEach { HookRegistry.get().unhook(it) }
             logger("悬浮聊天底栏 Hook 安装失败", error)
             false
+        }
+    }
+
+    private fun installNavBarLockHook(out: MutableList<XC_MethodHook.Unhook>) {
+        val phoneWindowClass = KavaReflector.loadClass("com.android.internal.policy.PhoneWindow", context.hostClassLoader())
+            ?: Window::class.java
+        val setNavColor = KavaReflector.findMethodRecursive(
+            phoneWindowClass,
+            "setNavigationBarColor",
+            Integer.TYPE
+        ) ?: return
+        runCatching {
+            out.add(
+                HookRegistry.get().hook(
+                    setNavColor,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (ChatNavBarColorLock.isApplyingInternal()) return
+                            val win = param.thisObject as? Window ?: return
+                            val locked = ChatNavBarColorLock.lockedColorFor(win) ?: return
+                            param.args[0] = locked
+                        }
+                    }
+                )
+            )
         }
     }
 
@@ -276,6 +303,7 @@ private class FloatingChatFooterRuntime(
             installed = false
         }
         synchronized(attachedFooters) { attachedFooters.clear() }
+        ChatNavBarColorLock.clearAll()
         mainHandler.post {
             val snapshot = synchronized(controllers) {
                 controllers.values.toList().also { controllers.clear() }

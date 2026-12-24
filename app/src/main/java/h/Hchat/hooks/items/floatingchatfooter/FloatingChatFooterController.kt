@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.AbsListView
@@ -181,7 +182,6 @@ internal class FloatingChatFooterController(
     private var originalFooterDividerVisibility: Int? = null
     private var savedNavBarState: SavedNavBarState? = null
     private var lastAppliedNavBarColor: Int = AndroidColor.TRANSPARENT
-    private var lastNavBarPanelExpanded: Boolean = false
     private var cachedWallpaperDrawableRef: WeakReference<Drawable>? = null
     private var cachedWallpaperBottomColor: Int? = null
 
@@ -277,10 +277,25 @@ internal class FloatingChatFooterController(
         true
     }
 
+    private val navBarSettleRunnable = Runnable {
+        if (!destroyed && attached && configState.immersiveNavBar &&
+            chatFooter.isAttachedToWindow && chatFooter.windowVisibility == View.VISIBLE
+        ) {
+            val refs = refsCache ?: (chatFooter as? ViewGroup)?.let(::getOrResolveRefs)
+            if (refs != null && isChatFooterOnScreen()) {
+                applyImmersiveNavBar(refs)
+            }
+        }
+    }
+
     private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         fastPathValid = false
         if (!destroyed && attached) {
             scheduleLayoutSync()
+            if (configState.immersiveNavBar) {
+                chatFooter.removeCallbacks(navBarSettleRunnable)
+                chatFooter.postDelayed(navBarSettleRunnable, 150L)
+            }
         }
     }
 
@@ -335,6 +350,7 @@ internal class FloatingChatFooterController(
         layoutSyncScheduled = false
         host.removeCallbacks(resumeRefreshRunnable)
         chatFooter.removeCallbacks(layoutSyncRunnable)
+        chatFooter.removeCallbacks(navBarSettleRunnable)
         detachListeners()
         attached = false
         restore()
@@ -395,8 +411,11 @@ internal class FloatingChatFooterController(
             if (win == null || savedNavBarState == null || win.navigationBarColor != lastAppliedNavBarColor) {
                 return false
             }
-            val panelExpandedNow = refs.chatFooterBottom?.let(::isBottomPanelExpanded) == true
-            if (panelExpandedNow != lastNavBarPanelExpanded) return false
+            val navBgView = win.decorView.findViewById<View>(android.R.id.navigationBarBackground)
+            val navBgColor = (navBgView?.background as? ColorDrawable)?.color
+            if (navBgColor != null && navBgColor != lastAppliedNavBarColor) {
+                return false
+            }
         } else if (savedNavBarState != null) {
             return false
         }
@@ -1607,14 +1626,7 @@ internal class FloatingChatFooterController(
     private fun applyImmersiveNavBar(refs: ChatFooterViewRefs) {
         val window = activity?.window ?: return
         val content = refs.chattingContent ?: return
-        val panelExpanded = refs.chatFooterBottom?.let(::isBottomPanelExpanded) == true
-        lastNavBarPanelExpanded = panelExpanded
-
-        val targetColor = if (panelExpanded) {
-            if (isDarkState) AndroidColor.rgb(30, 30, 30) else AndroidColor.rgb(247, 247, 247)
-        } else {
-            resolveChatNavBarColor(content, isDarkState)
-        }
+        val targetColor = resolveChatNavBarColor(content, refs.scrollList, isDarkState)
 
         if (savedNavBarState == null) {
             val attrs = window.attributes
@@ -1648,14 +1660,23 @@ internal class FloatingChatFooterController(
             )
         }
 
+        ChatNavBarColorLock.lock(window, targetColor)
+
         if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION) != 0) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
         }
         if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0) {
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         }
-        if (window.navigationBarColor != targetColor) {
+        ChatNavBarColorLock.runInternal {
             window.navigationBarColor = targetColor
+        }
+        val navBgView = window.decorView.findViewById<View>(android.R.id.navigationBarBackground)
+        if (navBgView != null) {
+            val curBgColor = (navBgView.background as? ColorDrawable)?.color
+            if (curBgColor != targetColor) {
+                navBgView.setBackgroundColor(targetColor)
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             window.navigationBarDividerColor != AndroidColor.TRANSPARENT
@@ -1691,12 +1712,17 @@ internal class FloatingChatFooterController(
 
     @Suppress("DEPRECATION")
     private fun restoreImmersiveNavBar() {
+        chatFooter.removeCallbacks(navBarSettleRunnable)
         val saved = savedNavBarState ?: return
         savedNavBarState = null
-        lastNavBarPanelExpanded = false
         val window = activity?.window ?: return
+        ChatNavBarColorLock.unlock(window)
         runCatching {
-            window.navigationBarColor = saved.navigationBarColor
+            ChatNavBarColorLock.runInternal {
+                window.navigationBarColor = saved.navigationBarColor
+            }
+            val navBgView = window.decorView.findViewById<View>(android.R.id.navigationBarBackground)
+            navBgView?.setBackgroundColor(saved.navigationBarColor)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && saved.navigationBarDividerColor != null) {
                 window.navigationBarDividerColor = saved.navigationBarDividerColor
             }
@@ -1726,7 +1752,7 @@ internal class FloatingChatFooterController(
         }
     }
 
-    private fun resolveChatNavBarColor(chattingContent: ViewGroup, isDark: Boolean): Int {
+    private fun resolveChatNavBarColor(chattingContent: ViewGroup, scrollList: View?, isDark: Boolean): Int {
         val wallpaperDrawable = findChatWallpaperDrawable(chattingContent)
         if (wallpaperDrawable != null) {
             val cachedDrawable = cachedWallpaperDrawableRef?.get()
@@ -1741,11 +1767,27 @@ internal class FloatingChatFooterController(
                 return sampled
             }
         }
-        return resolveOpaqueChatBackgroundColor(
+        // Prefer direct opaque ColorDrawable on scrollList or chattingContent; avoid picking up
+        // pure-white (#FFFFFF) outer window chrome when WeChat uses its default #EDEDED chat canvas.
+        val directCandidates = listOfNotNull(scrollList, chattingContent)
+        for (v in directCandidates) {
+            val bg = v.background
+            if (bg is ColorDrawable && AndroidColor.alpha(bg.color) >= 240) {
+                val isThemeMatch = if (isDark) !isLightColorArgb(bg.color) else isLightColorArgb(bg.color)
+                if (isThemeMatch) {
+                    return bg.color
+                }
+            }
+        }
+        val resolved = resolveOpaqueChatBackgroundColor(
             chattingContent,
             isDark = isDark,
             defaultColor = if (isDark) Color(0xFF111111) else Color(0xFFEDEDED)
         ).toArgb()
+        if (!isDark && resolved == AndroidColor.WHITE) {
+            return AndroidColor.rgb(0xED, 0xED, 0xED)
+        }
+        return resolved
     }
 
     private fun findChatWallpaperDrawable(chattingContent: ViewGroup): Drawable? {
@@ -1851,6 +1893,41 @@ internal class FloatingChatFooterController(
 
     companion object {
         const val FOOTER_GLASS_HOST_TAG = "Hchat_FloatingChatFooterGlassHost"
+    }
+}
+
+internal object ChatNavBarColorLock {
+    private val lockedColors = WeakHashMap<Window, Int>()
+    private val applyingInternal = ThreadLocal<Boolean>()
+
+    @Synchronized
+    fun lock(window: Window, color: Int) {
+        lockedColors[window] = color
+    }
+
+    @Synchronized
+    fun unlock(window: Window) {
+        lockedColors.remove(window)
+    }
+
+    @Synchronized
+    fun clearAll() {
+        lockedColors.clear()
+    }
+
+    @Synchronized
+    fun lockedColorFor(window: Window): Int? = lockedColors[window]
+
+    fun isApplyingInternal(): Boolean = applyingInternal.get() == true
+
+    fun runInternal(block: () -> Unit) {
+        val prev = applyingInternal.get()
+        applyingInternal.set(true)
+        try {
+            block()
+        } finally {
+            if (prev == true) applyingInternal.set(true) else applyingInternal.remove()
+        }
     }
 }
 

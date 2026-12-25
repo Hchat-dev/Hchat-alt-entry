@@ -41,7 +41,9 @@ internal data class LiquidGlassCardStyle(
     val insetLeftDp: Int = 0,
     val insetTopDp: Int = 0,
     val insetRightDp: Int = 0,
-    val insetBottomDp: Int = 0
+    val insetBottomDp: Int = 0,
+    val shadowEnabled: Boolean = true,
+    val uniformWhiteBorder: Boolean = false
 )
 
 /**
@@ -144,9 +146,11 @@ internal class LiquidGlassCardDrawable(
         ensureShaders(style, left, top, right, bottom)
 
         // 1. Omnidirectional (360°) soft outer drop shadow strictly outside cardRect.
-        val availSpread = min(min(inL, inR), min(inT, inB))
-        if (availSpread >= 1.5f * density) {
-            drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, min(availSpread, 7.5f * density))
+        if (style.shadowEnabled) {
+            val availSpread = min(min(inL, inR), min(inT, inB))
+            if (availSpread >= 1.5f * density) {
+                drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, min(availSpread, 7.5f * density))
+            }
         }
 
         // 2. Rounded glass interior (all passes draw natively as round-rects; no expensive clipPath).
@@ -195,7 +199,7 @@ internal class LiquidGlassCardDrawable(
         val rimRadius = (radius - halfRim).coerceAtLeast(0f)
         canvas.drawRoundRect(tempRect, rimRadius, rimRadius, rimPaint)
 
-        if (style.glassEnabled) {
+        if (style.glassEnabled && !style.uniformWhiteBorder) {
             val halfBloom = bloomStrokePaint.strokeWidth * 0.5f
             tempRect.set(
                 cardRect.left + halfBloom,
@@ -474,25 +478,36 @@ internal class LiquidGlassCardDrawable(
             Shader.TileMode.CLAMP
         )
 
-        val rimColors = if (style.isDark) {
-            intArrayOf(
-                AndroidColor.argb((0.36f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.14f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.08f * 255).roundToInt(), 255, 255, 255)
-            )
+        if (style.uniformWhiteBorder) {
+            rimPaint.strokeWidth = (0.85f * density).coerceAtLeast(1.1f)
+            rimPaint.shader = null
+            rimPaint.color = if (style.isDark) {
+                AndroidColor.argb(96, 255, 255, 255)
+            } else {
+                AndroidColor.argb(242, 255, 255, 255)
+            }
         } else {
-            intArrayOf(
-                AndroidColor.argb((0.90f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.32f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.13f * 255).roundToInt(), 0, 0, 0)
+            rimPaint.strokeWidth = (0.7f * density).coerceAtLeast(1f)
+            val rimColors = if (style.isDark) {
+                intArrayOf(
+                    AndroidColor.argb((0.36f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.14f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.08f * 255).roundToInt(), 255, 255, 255)
+                )
+            } else {
+                intArrayOf(
+                    AndroidColor.argb((0.90f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.32f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.13f * 255).roundToInt(), 0, 0, 0)
+                )
+            }
+            rimPaint.shader = LinearGradient(
+                0f, top, 0f, bottom,
+                rimColors,
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
             )
         }
-        rimPaint.shader = LinearGradient(
-            0f, top, 0f, bottom,
-            rimColors,
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP
-        )
 
         val bloomColors = if (style.isDark) {
             intArrayOf(

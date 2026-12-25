@@ -192,6 +192,7 @@ internal class FloatingChatFooterController(
     private var savedAppPanelHostPadding: SavedPadding? = null
     private val savedAppPanelInnerBgs = WeakHashMap<View, SavedBackground>()
     private val savedAppPanelDividers = WeakHashMap<View, Int>()
+    private val savedAppPanelDotTranslations = WeakHashMap<View, Float>()
     private var lastAppPanelInnerScanMs = 0L
     private var hiddenFooterDividerRef: WeakReference<View>? = null
     private var originalFooterDividerVisibility: Int? = null
@@ -443,7 +444,7 @@ internal class FloatingChatFooterController(
             isBottomPanelExpanded(bottomPanel) &&
             isAppPlusPanelVisible(bottomPanel)
         if (appPanelShownNow != lastAppPanelShown) return false
-        if (appPanelShownNow && bottomPanel != null) {
+        if (appPanelShownNow) {
             bottomPanel.getLocationInWindow(tmpLoc)
             val topInWin = tmpLoc[1]
             val bottomInWin = topInWin + bottomPanel.height
@@ -488,7 +489,7 @@ internal class FloatingChatFooterController(
             if (hasReappliedNativeInputBackground(refs)) return false
             if (appPanelShownNow && (now - lastAppPanelInnerScanMs) >= APP_PANEL_INNER_SCAN_INTERVAL_MS) {
                 lastAppPanelInnerScanMs = now
-                cleanAppPanelDescendants(bottomPanel!!, context.resources.displayMetrics.density, isDarkState)
+                cleanAppPanelDescendants(bottomPanel, context.resources.displayMetrics.density, isDarkState, -1)
             }
         }
         return true
@@ -818,7 +819,7 @@ internal class FloatingChatFooterController(
             isBottomPanelExpanded(bottomPanel) &&
             isAppPlusPanelVisible(bottomPanel)
         if (appPanelVisible) {
-            val panel = bottomPanel!!
+            val panel = bottomPanel
             if (appliedPanelFallbackBg[panel] == true) {
                 savedBackgrounds[panel]?.let { saved ->
                     panel.background = saved.drawable
@@ -1374,7 +1375,9 @@ internal class FloatingChatFooterController(
             insetLeftDp = hMarginDp,
             insetTopDp = insetTopDp,
             insetRightDp = hMarginDp,
-            insetBottomDp = insetBottomDp
+            insetBottomDp = insetBottomDp,
+            shadowEnabled = false,
+            uniformWhiteBorder = true
         )
 
         val existingBg = bottomPanel.background
@@ -1391,9 +1394,9 @@ internal class FloatingChatFooterController(
 
         val savedPad = savedAppPanelHostPadding ?: SavedPadding(0, 0, 0, 0)
         val sidePx = (hMarginDp * density).roundToInt()
-        val topPx = (insetTopDp * density).roundToInt()
+        val topPx = ((insetTopDp - 4).coerceAtLeast(0) * density).roundToInt()
         val hasFixedHeight = (bottomPanel.layoutParams?.height ?: 0) > 0
-        val padBottomDp = if (hasFixedHeight) insetBottomDp else actualTopGapDp
+        val padBottomDp = (if (hasFixedHeight) insetBottomDp else actualTopGapDp) + 10
         val bottomPx = (padBottomDp * density).roundToInt()
         val desiredL = savedPad.left + sidePx
         val desiredT = savedPad.top + topPx
@@ -1405,7 +1408,8 @@ internal class FloatingChatFooterController(
             bottomPanel.setPadding(desiredL, desiredT, desiredR, desiredB)
         }
 
-        cleanAppPanelDescendants(bottomPanel, density, isDarkState)
+        val cardBottomLocalPx = bottomPanel.height - (insetBottomDp * density).roundToInt()
+        cleanAppPanelDescendants(bottomPanel, density, isDarkState, cardBottomLocalPx)
         lastAppPanelInnerScanMs = SystemClock.uptimeMillis()
     }
 
@@ -1428,15 +1432,49 @@ internal class FloatingChatFooterController(
         return safeBottom
     }
 
-    private fun cleanAppPanelDescendants(bottomPanel: ViewGroup, density: Float, isDark: Boolean) {
+    private fun cleanAppPanelDescendants(
+        bottomPanel: ViewGroup,
+        density: Float,
+        isDark: Boolean,
+        cardBottomLocalPx: Int
+    ) {
         val panelW = bottomPanel.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
         val tileMinPx = (40f * density).roundToInt()
         val tileMaxPx = (80f * density).roundToInt()
         val tileCornerPx = 14f * density
+        val minDotBottomGapPx = (10f * density).roundToInt()
+        var panelTopInWin = 0
+        if (cardBottomLocalPx > 0) {
+            bottomPanel.getLocationInWindow(tmpLoc)
+            panelTopInWin = tmpLoc[1]
+        }
+
+        fun keepDotInsideCard(dotView: View) {
+            if (cardBottomLocalPx <= 0 || dotView.height <= 0) return
+            val origTransY = savedAppPanelDotTranslations.getOrPut(dotView) { dotView.translationY }
+            dotView.getLocationInWindow(tmpLoc)
+            val currentBottomInPanel = (tmpLoc[1] - panelTopInWin) + dotView.height
+            val naturalBottomInPanel = currentBottomInPanel - (dotView.translationY - origTransY)
+            val maxAllowedBottom = (cardBottomLocalPx - minDotBottomGapPx).toFloat()
+            val desiredTransY = if (naturalBottomInPanel > maxAllowedBottom) {
+                origTransY - (naturalBottomInPanel - maxAllowedBottom)
+            } else {
+                origTransY
+            }
+            if (kotlin.math.abs(dotView.translationY - desiredTransY) > 0.5f) {
+                dotView.translationY = desiredTransY
+            }
+        }
 
         fun walk(v: View, depth: Int) {
             if (depth > 8 || v.visibility != View.VISIBLE) return
+            val clsName = v.javaClass.name
+            if (clsName.contains("DotView", ignoreCase = true) ||
+                clsName.contains("PageIndicator", ignoreCase = true)
+            ) {
+                keepDotInsideCard(v)
+            }
             if (v !is ViewGroup && v !is TextView && v !is ImageView) {
                 val isLine = v.height in 1..maxDividerPx && (panelW <= 0 || v.width >= panelW * 0.4f)
                 if (isLine) {
@@ -1536,6 +1574,11 @@ internal class FloatingChatFooterController(
             view.visibility = vis
         }
         savedAppPanelDividers.clear()
+
+        savedAppPanelDotTranslations.forEach { (view, origTransY) ->
+            view.translationY = origTransY
+        }
+        savedAppPanelDotTranslations.clear()
     }
 
     private fun isVisibleOnScreen(view: View): Boolean =

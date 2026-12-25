@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
@@ -906,6 +907,7 @@ private class MessageBubbleRenderer(
         val clearedInnerFgs = ArrayList<InnerFgState>(2)
         val clearedCardStates = ArrayList<CardViewBgState>(2)
         val hiddenBgImages = ArrayList<HiddenViewState>(2)
+        val clearedCustomColorFields = ArrayList<CustomColorFieldState>(4)
         if (clearInnerCardBackgrounds && view is ViewGroup) {
             clearInnerAppCardBackgrounds(
                 container = view,
@@ -914,7 +916,8 @@ private class MessageBubbleRenderer(
                 outBgs = clearedInnerBgs,
                 outFgs = clearedInnerFgs,
                 outCardViews = clearedCardStates,
-                outHiddenImages = hiddenBgImages
+                outHiddenImages = hiddenBgImages,
+                outCustomFields = clearedCustomColorFields
             )
             if (view.clipChildren) view.clipChildren = false
             if (view.clipToPadding) view.clipToPadding = false
@@ -944,7 +947,8 @@ private class MessageBubbleRenderer(
             clearedInnerBackgrounds = clearedInnerBgs,
             clearedInnerForegrounds = clearedInnerFgs,
             clearedCardViewStates = clearedCardStates,
-            hiddenBgImages = hiddenBgImages
+            hiddenBgImages = hiddenBgImages,
+            clearedCustomColorFields = clearedCustomColorFields
         )
         view.setTag(R.id.hchat_message_bubble_original, state)
         if (view.elevation != 0f) view.elevation = 0f
@@ -968,16 +972,21 @@ private class MessageBubbleRenderer(
         activeLiquidBubbleViews[view] = WeakReference(root)
         applyLiquidBubblePadding(view, state, density, verticalPaddingDp, equalizeHorizontal = clearInnerCardBackgrounds)
         if (clearInnerCardBackgrounds && view is ViewGroup) {
-            // One-shot post pass in case WeChat applies inner card white backgrounds asynchronously after bind.
-            view.post {
+            val recheckPass = Runnable {
                 if (view.isAttachedToWindow &&
-                    view.background === liquidDrawable &&
                     view.getTag(R.id.hchat_message_bubble_original) === state
                 ) {
+                    var changed = false
+                    if (view.background !== liquidDrawable) {
+                        view.background = liquidDrawable
+                        applyLiquidBubblePadding(view, state, density, verticalPaddingDp, equalizeHorizontal = true)
+                        changed = true
+                    }
                     val beforeCount = state.clearedInnerBackgrounds.size +
                         state.clearedInnerForegrounds.size +
                         state.clearedCardViewStates.size +
-                        state.hiddenBgImages.size
+                        state.hiddenBgImages.size +
+                        state.clearedCustomColorFields.size
                     clearInnerAppCardBackgrounds(
                         container = view,
                         isDark = style.isDark,
@@ -985,17 +994,21 @@ private class MessageBubbleRenderer(
                         outBgs = state.clearedInnerBackgrounds,
                         outFgs = state.clearedInnerForegrounds,
                         outCardViews = state.clearedCardViewStates,
-                        outHiddenImages = state.hiddenBgImages
+                        outHiddenImages = state.hiddenBgImages,
+                        outCustomFields = state.clearedCustomColorFields
                     )
                     val afterCount = state.clearedInnerBackgrounds.size +
                         state.clearedInnerForegrounds.size +
                         state.clearedCardViewStates.size +
-                        state.hiddenBgImages.size
-                    if (afterCount > beforeCount) {
+                        state.hiddenBgImages.size +
+                        state.clearedCustomColorFields.size
+                    if (changed || afterCount > beforeCount) {
                         view.invalidate()
                     }
                 }
             }
+            view.post(recheckPass)
+            view.postDelayed(recheckPass, 120L)
         }
         targetTextColor?.let { color ->
             textColorStates.forEach { textState -> applyTextContrast(textState, color) }
@@ -1020,7 +1033,8 @@ private class MessageBubbleRenderer(
         outBgs: MutableList<InnerBgState>,
         outFgs: MutableList<InnerFgState>,
         outCardViews: MutableList<CardViewBgState>,
-        outHiddenImages: MutableList<HiddenViewState>
+        outHiddenImages: MutableList<HiddenViewState>,
+        outCustomFields: MutableList<CustomColorFieldState>
     ) {
         val smallBadgePx = (44f * density).roundToInt()
         val maxDividerPx = (3f * density).roundToInt().coerceAtLeast(2)
@@ -1031,10 +1045,10 @@ private class MessageBubbleRenderer(
             return w in 1..smallBadgePx && h in 1..smallBadgePx
         }
 
-        fun clearViewBg(v: View) {
+        fun clearViewBg(v: View, forceAnyDrawable: Boolean) {
             val bg = v.background ?: return
             if (bg is LiquidGlassCardDrawable || isTransparentDrawable(bg)) return
-            if (!isPlainCardBackgroundDrawable(bg, isDark, depth = 0)) return
+            if (!forceAnyDrawable && !isPlainCardBackgroundDrawable(bg, isDark, depth = 0)) return
             if (outBgs.none { it.view === v }) {
                 outBgs += InnerBgState(
                     view = v,
@@ -1053,14 +1067,64 @@ private class MessageBubbleRenderer(
             v.setPadding(pl, pt, pr, pb)
         }
 
-        fun clearViewFg(v: View) {
+        fun clearViewFg(v: View, forceAnyDrawable: Boolean) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
             val fg = v.foreground ?: return
-            if (isTransparentDrawable(fg) || !isPlainCardBackgroundDrawable(fg, isDark, depth = 0)) return
+            if (isTransparentDrawable(fg)) return
+            if (!forceAnyDrawable && !isPlainCardBackgroundDrawable(fg, isDark, depth = 0)) return
             if (outFgs.none { it.view === v }) {
                 outFgs += InnerFgState(view = v, foreground = fg)
             }
             v.foreground = null
+        }
+
+        fun isCardSurfaceColor(c: Int): Boolean {
+            if (Color.alpha(c) < 220) return false
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            val neutral = kotlin.math.abs(r - g) <= 18 && kotlin.math.abs(g - b) <= 18
+            return if (!isDark) neutral && r >= 235 else neutral && r in 16..58
+        }
+
+        fun clearCustomSelfDrawnCardColor(v: ViewGroup) {
+            val clsName = v.javaClass.name
+            if (clsName.startsWith("android.") || clsName.startsWith("androidx.")) return
+            var cls: Class<*>? = v.javaClass
+            var hops = 0
+            while (cls != null && cls != ViewGroup::class.java && cls != View::class.java && hops < 3) {
+                if (cls.name.startsWith("android.") || cls.name.startsWith("androidx.")) break
+                for (f in KavaReflector.declaredFields(cls)) {
+                    if (KavaReflector.isStatic(f)) continue
+                    val t = f.type
+                    if (t == Paint::class.java) {
+                        runCatching {
+                            f.isAccessible = true
+                            val p = f.get(v) as? Paint ?: return@runCatching
+                            val c = p.color
+                            if (c != Color.TRANSPARENT && isCardSurfaceColor(c)) {
+                                if (outCustomFields.none { it.view === v && it.paintRef === p }) {
+                                    outCustomFields += CustomColorFieldState(v, f, p, c)
+                                }
+                                p.color = Color.TRANSPARENT
+                            }
+                        }
+                    } else if (t == Integer.TYPE) {
+                        runCatching {
+                            f.isAccessible = true
+                            val c = f.getInt(v)
+                            if (c != Color.TRANSPARENT && isCardSurfaceColor(c)) {
+                                if (outCustomFields.none { it.view === v && it.field == f && it.paintRef == null }) {
+                                    outCustomFields += CustomColorFieldState(v, f, null, c)
+                                }
+                                f.setInt(v, Color.TRANSPARENT)
+                            }
+                        }
+                    }
+                }
+                cls = cls.superclass
+                hops++
+            }
         }
 
         fun clearCardViewIfNeeded(v: ViewGroup) {
@@ -1086,27 +1150,28 @@ private class MessageBubbleRenderer(
             }
         }
 
+        // Also clear self-drawn white background color on the container itself (if WeChat custom ViewGroup).
+        clearCustomSelfDrawnCardColor(container)
+
         fun walk(v: View, depth: Int) {
-            if (depth > 6 || v.visibility != View.VISIBLE) return
+            if (depth > 7 || v.visibility != View.VISIBLE) return
             if (v is TextView) {
                 if (!isSmallBadge(v)) {
-                    clearViewBg(v)
+                    clearViewBg(v, forceAnyDrawable = false)
                 }
                 return
             }
             if (v is ImageView) {
                 // Keep cover thumbnails and source icons untouched; only strip large card backgrounds
-                // or full-card non-photo backdrop ImageViews (covering >= 85% of the card).
+                // or full-card backdrop ImageViews covering >= 85% of the card.
                 if (!isSmallBadge(v) && (v.width <= 0 || container.width <= 0 || v.width >= container.width * 0.7f)) {
-                    clearViewBg(v)
-                    clearViewFg(v)
+                    clearViewBg(v, forceAnyDrawable = true)
+                    clearViewFg(v, forceAnyDrawable = true)
                 }
-                val imgDrawable = v.drawable
                 if (container.width > 0 && container.height > 0 &&
                     v.width >= container.width * 0.85f &&
                     v.height >= container.height * 0.85f &&
-                    imgDrawable != null &&
-                    isPlainCardBackgroundDrawable(imgDrawable, isDark, depth = 0)
+                    v.drawable != null
                 ) {
                     if (outHiddenImages.none { it.view === v }) {
                         outHiddenImages += HiddenViewState(v, v.visibility)
@@ -1118,8 +1183,13 @@ private class MessageBubbleRenderer(
             if (v is ViewGroup) {
                 if (!isSmallBadge(v)) {
                     clearCardViewIfNeeded(v)
-                    clearViewBg(v)
-                    clearViewFg(v)
+                    clearCustomSelfDrawnCardColor(v)
+                    // Inside a share/link card, wide ViewGroup containers never hold cover photos
+                    // (photos live on ImageView.drawable), so strip any opaque card background drawable
+                    // including obfuscated WeChat custom drawables / VectorDrawables / white BitmapDrawables.
+                    clearViewBg(v, forceAnyDrawable = true)
+                    clearViewFg(v, forceAnyDrawable = true)
+                    if (v.elevation != 0f) v.elevation = 0f
                 }
                 for (i in 0 until v.childCount) {
                     walk(v.getChildAt(i), depth + 1)
@@ -1129,8 +1199,8 @@ private class MessageBubbleRenderer(
             // Plain non-group decorative background View (skip thin 1~2dp hairline dividers).
             val isThinLine = v.height in 1..maxDividerPx && v.width > maxDividerPx * 4
             if (!isThinLine && !isSmallBadge(v)) {
-                clearViewBg(v)
-                clearViewFg(v)
+                clearViewBg(v, forceAnyDrawable = true)
+                clearViewFg(v, forceAnyDrawable = true)
             }
         }
 
@@ -1166,7 +1236,7 @@ private class MessageBubbleRenderer(
             return isPlainCardBackgroundDrawable(inner, isDark, depth + 1)
         }
         if (drawable is DrawableContainer) {
-            val cur = drawable.current ?: return true
+            val cur = drawable.current
             return isPlainCardBackgroundDrawable(cur, isDark, depth + 1)
         }
         if (drawable is LayerDrawable) {
@@ -1568,6 +1638,16 @@ private class MessageBubbleRenderer(
         state.hiddenBgImages.forEach { hidden ->
             hidden.view.visibility = hidden.visibility
         }
+        state.clearedCustomColorFields.forEach { cf ->
+            runCatching {
+                if (cf.paintRef != null) {
+                    cf.paintRef.color = cf.originalColor
+                } else {
+                    cf.field.isAccessible = true
+                    cf.field.setInt(cf.view, cf.originalColor)
+                }
+            }
+        }
         view.setTag(R.id.hchat_message_bubble_original, null)
         view.invalidate()
     }
@@ -1770,6 +1850,13 @@ private class MessageBubbleRenderer(
         val visibility: Int
     )
 
+    private data class CustomColorFieldState(
+        val view: ViewGroup,
+        val field: Field,
+        val paintRef: Paint?,
+        val originalColor: Int
+    )
+
     private data class OriginalState(
         val background: Drawable?,
         val paddingLeft: Int,
@@ -1784,7 +1871,8 @@ private class MessageBubbleRenderer(
         val clearedInnerBackgrounds: MutableList<InnerBgState> = ArrayList(),
         val clearedInnerForegrounds: MutableList<InnerFgState> = ArrayList(),
         val clearedCardViewStates: MutableList<CardViewBgState> = ArrayList(),
-        val hiddenBgImages: MutableList<HiddenViewState> = ArrayList()
+        val hiddenBgImages: MutableList<HiddenViewState> = ArrayList(),
+        val clearedCustomColorFields: MutableList<CustomColorFieldState> = ArrayList()
     )
 
     private data class ImageColorFilterState(

@@ -215,6 +215,8 @@ import h.Hchat.hooks.items.audiotransform.AudioTransformSettings
 import h.Hchat.hooks.items.antirecall.AntiRecallFeature
 import h.Hchat.hooks.items.antirecall.AntiRecallSettings
 import h.Hchat.hooks.items.autoreply.AutoReplyFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinSettings
 import h.Hchat.hooks.items.autoreply.AutoReplyRule
 import h.Hchat.hooks.items.autoreply.AutoReplyRuleReadiness
 import h.Hchat.hooks.items.autoreply.AutoReplyStepSelection
@@ -3140,6 +3142,7 @@ internal fun practicalFeatureGroups(
                 AntiRecallFeature.ID,
                 MultiRecallFeature.ID,
                 AutoReplyFeature.ID,
+                AdvancedPinFeature.ID,
                 MessageAffixFeature.ID,
                 LegacyChatInputFeature.ID,
                 LegacyServiceNotifyFeature.ID,
@@ -3873,6 +3876,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
             "小智", "小智AI", "小智回复", "小智语音", "小智语音回复", "小智文字回复", "唤醒词", "语音输入", "TTS",
             "Hermes Agent", "Hermes", "智聊AI", "上下文", "固定ID", "清空上下文", "智谱", "模型", "Agent", "角色", "语音角色", "好友自动化", "新好友打招呼"
         )
+        AdvancedPinFeature.ID -> listOf("高级置顶", "取消高级置顶", "会话置顶", "置顶会话", "置顶聊天")
         AutoMessageForwardFeature.ID -> listOf(
             "消息自动转发", "自动转发消息", "转发规则", "监听会话", "转发到", "好友", "群聊", "公众号",
             "文字", "图片", "语音", "视频", "表情", "文件", "链接", "音乐", "小程序", "关键词", "包含关键词", "排除关键词", "替换关键词", "替换规则"
@@ -4768,6 +4772,7 @@ internal fun FeatureSettingsPage(
             onBack = onBack
         )
         QuickMarkReadFeature.ID -> QuickMarkReadMiuixPage(context, provider, onBack)
+        AdvancedPinFeature.ID -> AdvancedPinMiuixPage(context, provider, onBack)
         AutoReplyFeature.ID -> AutoReplyMiuixPage(context, provider, onBack)
         AutoMessageForwardFeature.ID -> AutoMessageForwardMiuixPage(context, provider, onBack)
         ConversationGroupFeature.ID -> ConversationGroupMiuixPage(context, provider, onBack)
@@ -5516,6 +5521,46 @@ internal fun EditMessageMiuixPage(
                         "修改聊天消息时间",
                         "长按任意本地消息后显示“修改时间[H]”，可修改该消息的显示时间",
                         EditMessageSettings.DEFAULT_TIME_ENABLE
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AdvancedPinMiuixPage(
+    context: Context,
+    provider: FeatureSettingsProvider,
+    onBack: () -> Unit
+) {
+    val sp = remember { HchatStorage.preferences(context, AdvancedPinSettings.PREFS_NAME) }
+    val listState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior()
+
+    PageScaffold(
+        title = provider.title(),
+        largeTitle = provider.title(),
+        scrollBehavior = scrollBehavior,
+        bottomBar = { BottomActionBar("返回", onBack) }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+            state = listState,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 84.dp
+            )
+        ) {
+            item { SmallTitle(text = "会话列表") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        sp,
+                        AdvancedPinSettings.KEY_ENABLE,
+                        "高级置顶",
+                        "长按会话后选择“高级置顶”，可置顶到微信原生置顶会话之上；再次选择可取消",
+                        AdvancedPinSettings.DEFAULT_ENABLE
                     )
                 }
             }

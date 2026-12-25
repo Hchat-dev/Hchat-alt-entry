@@ -1,6 +1,7 @@
 package h.Hchat.hooks.core
 
 import h.Hchat.hooks.api.core.WechatApiFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
 import h.Hchat.hooks.items.audiotransform.AudioTransformFeature
 import h.Hchat.hooks.items.antirecall.AntiRecallFeature
 import h.Hchat.hooks.items.articleads.RemoveArticleAdsFeature
@@ -137,6 +138,7 @@ object FeatureRegistry {
             .register(QuickMarkReadFeature())
             .register(QuickTerminateFeature())
             .register(AutoReplyFeature())
+            .register(AdvancedPinFeature())
             .register(AutoMessageForwardFeature())
             .register(ConversationGroupFeature())
             .register(ConversationTabsFeature())

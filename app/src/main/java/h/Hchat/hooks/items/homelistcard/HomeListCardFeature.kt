@@ -109,6 +109,11 @@ private class HomeListCardRuntime(
             val isLauncher = isLauncherActivity(activity)
             val isContact = !isLauncher && isContactProfileActivity(activity)
             if (!isLauncher && !isContact) return
+            if (isContact && !activity.isFinishing && !activity.isDestroyed) {
+                // Attach ContactProfileCardController synchronously on resume so its PreDraw hook
+                // intercepts the very first layout frame before any native/clipped frame draws.
+                syncContactProfileActivity(activity, config)
+            }
             mainHandler.post {
                 if (!active || activity.isFinishing || activity.isDestroyed) return@post
                 if (isLauncher) {
@@ -211,11 +216,14 @@ private class HomeListCardRuntime(
         runCatching {
             val unhook = HookRegistry.get().hook(dispatchMethod, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!active || !config.profileEnabled) return
+                    if (!active) return
                     val act = param.thisObject as? Activity ?: return
-                    if (!isLauncherActivity(act)) return
                     val ev = param.args?.getOrNull(0) as? MotionEvent ?: return
-                    controllers[act]?.onBeforeDispatchTouch(ev)
+                    if (config.profileEnabled && isLauncherActivity(act)) {
+                        controllers[act]?.onBeforeDispatchTouch(ev)
+                    } else if (config.contactProfileEnabled && isContactProfileActivity(act)) {
+                        contactControllers[act]?.onDispatchTouch(ev)
+                    }
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) {
@@ -3025,10 +3033,8 @@ private class ContactProfileCardController(
     private val savedInnerTopMargins = WeakHashMap<View, Int>()
     private val savedInnerMinHeights = WeakHashMap<View, Int>()
     private val savedListTopMargins = WeakHashMap<ViewGroup, Int>()
-    private val cachedNaturalListTops = WeakHashMap<ViewGroup, Int>()
     private var lockedExtraTopInsetDp: Int? = null
-    private var headerExtraTopInsetPx = 0
-    private var initialScrollAligned = false
+    private var userHasInteracted = false
     private val savedListDividers = WeakHashMap<ListView, SavedListDivider>()
     private val savedListOverscrolls = WeakHashMap<ListView, Drawable?>()
     private val clearedInnerBgs = WeakHashMap<View, Drawable?>()
@@ -3098,6 +3104,13 @@ private class ContactProfileCardController(
         trackedListRef = WeakReference(null)
     }
 
+    fun onDispatchTouch(ev: MotionEvent) {
+        if (destroyed) return
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            userHasInteracted = true
+        }
+    }
+
     private fun onPreDrawTick() {
         val decor = activity.window?.decorView ?: return
         if (!decor.isAttachedToWindow || decor.windowVisibility != View.VISIBLE) return
@@ -3119,18 +3132,33 @@ private class ContactProfileCardController(
             scanAndApply(forceRefresh = force)
             return
         }
-        if (cachedList == null) return
-        if (cachedList.isShown && cachedList.visibility == View.VISIBLE) {
-            applyToList(cachedList, isDark, forceRefresh = force, isScrolling = scrolling)
+        val activeList = cachedList ?: return
+        if (activeList.isShown && activeList.visibility == View.VISIBLE) {
+            applyToList(activeList, isDark, forceRefresh = force, isScrolling = scrolling)
         }
-        if (!scrolling && (force || savedStatusBar == null || (now - lastChromeAuditMs) >= CONTACT_CHROME_AUDIT_INTERVAL_MS)) {
-            lastChromeAuditMs = now
-            applyChromeImmersive(decor, cachedList, isDark)
+        if (!scrolling) {
+            if (force || savedStatusBar == null || (now - lastChromeAuditMs) >= CONTACT_CHROME_AUDIT_INTERVAL_MS) {
+                lastChromeAuditMs = now
+                applyChromeImmersive(decor, activeList, isDark)
+            } else if (activeList.isAttachedToWindow && activeList.width > 0 && activeList.height > 0) {
+                // Keep top offset & pre-interaction scroll lock guarded synchronously every frame
+                // (O(1) check) so WeChat's async post-launch rebind cannot jump or clip the card.
+                applyMainListTopOffset(
+                    decor = decor,
+                    mainList = activeList,
+                    statusBarH = resolveStatusBarHeightPx(),
+                    density = activity.resources.displayMetrics.density
+                )
+            }
         }
     }
 
     private fun isListActivelyScrolledOrPressed(list: ViewGroup): Boolean {
-        if (list.isPressed || list.translationY != 0f || list.scrollY != 0) return true
+        if (list.isPressed) return true
+        // Before the user has actually touched the screen, do not treat WeChat's async
+        // PullDownListView negative offset (first.top < 0) as user scrolling.
+        if (!userHasInteracted) return false
+        if (list.translationY != 0f || list.scrollY != 0) return true
         val parent = list.parent as? View
         if (parent != null && (parent.translationY != 0f || parent.scrollY != 0)) return true
         if (list is AbsListView) {
@@ -3380,34 +3408,34 @@ private class ContactProfileCardController(
         density: Float
     ) {
         if (isListActivelyScrolledOrPressed(mainList)) return
+        // Before the user interacts with the page, reset any async PullDownListView negative
+        // scroll offset so WeChat never clips the top half of the avatar/card under the ActionBar.
+        if (!userHasInteracted && mainList is ListView && mainList.childCount > 0) {
+            val first = mainList.getChildAt(0)
+            if (mainList.firstVisiblePosition > 0 || first.top < 0) {
+                mainList.setSelectionFromTop(0, 0)
+                needCancelPreDrawFrame = true
+            }
+        }
         val topChromeBottom = resolveTopActionBarBottomInWindow(decor, mainList, statusBarH, density)
-        // Compensate if the header card's top border was inset downward so the visible card edge
-        // still sits cleanly 8dp below the top action bar.
-        val safeTopInWindow = (topChromeBottom + (8f * density).roundToInt() - headerExtraTopInsetPx)
-            .coerceAtLeast(topChromeBottom - headerExtraTopInsetPx)
+        // Always anchor mainList cleanly 8dp below the top action bar. Never subtract
+        // headerExtraTopInsetPx from safeTopInWindow so the top card can never be pulled up
+        // underneath the ActionBar and clipped.
+        val safeTopInWindow = topChromeBottom + (8f * density).roundToInt()
         val lp = mainList.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val baseMargin = savedListTopMargins.getOrPut(mainList) { lp.topMargin }
-        // Capture natural unshifted top edge ONCE before any topMargin change to prevent layout
-        // feedback oscillations during scrolling or pull-down bounce.
-        val naturalListTop = cachedNaturalListTops.getOrPut(mainList) {
-            mainList.getLocationInWindow(tmpLoc)
-            tmpLoc[1]
-        }
-        val neededDelta = (safeTopInWindow - naturalListTop).coerceAtLeast(0)
-        val desiredTopMargin = baseMargin + neededDelta
+        // Only adjust topMargin when layout is settled (!isLayoutRequested) so we never double-add
+        // delta before a pending layout pass updates getLocationInWindow().
+        if (mainList.isLayoutRequested) return
+        mainList.getLocationInWindow(tmpLoc)
+        val currentTopInWin = tmpLoc[1]
+        val deltaNeeded = safeTopInWindow - currentTopInWin
+        if (kotlin.math.abs(deltaNeeded) < 2) return
+        val desiredTopMargin = (lp.topMargin + deltaNeeded).coerceAtLeast(baseMargin)
         if (lp.topMargin != desiredTopMargin) {
             lp.topMargin = desiredTopMargin
             mainList.layoutParams = lp
             needCancelPreDrawFrame = true
-        }
-        // Align initial scroll once if PullDownListView started slightly scrolled past header top.
-        if (!initialScrollAligned && mainList is ListView && mainList.childCount > 0 && !mainList.isPressed) {
-            val first = mainList.getChildAt(0)
-            if (mainList.firstVisiblePosition == 0 && first.top < 0) {
-                mainList.setSelectionFromTop(0, 0)
-                needCancelPreDrawFrame = true
-            }
-            initialScrollAligned = true
         }
     }
 
@@ -3574,17 +3602,14 @@ private class ContactProfileCardController(
         // While stationary at the top and layout is settled (no pending requestLayout from just
         // collapsing an async spacer/padding), keep the symmetric extra top inset up to date;
         // otherwise freeze to the last stable value so an unsettled frame never pushes the card down.
-        val extraTopInsetDp = if (!isScrolling && !layoutMutated && header.top >= 0 && header.height > 0) {
+        val extraTopInsetDp = if (!isScrolling && !layoutMutated && !needCancelPreDrawFrame &&
+            header.top >= 0 && header.height > 0
+        ) {
             val measured = computeSymmetricExtraTopInsetDp(header, topGapPx, bottomGapPx, innerPadVPx, density)
             lockedExtraTopInsetDp = measured
             measured
         } else {
             lockedExtraTopInsetDp ?: 0
-        }
-        val nextExtraTopInsetPx = (extraTopInsetDp * density).roundToInt()
-        if (nextExtraTopInsetPx != headerExtraTopInsetPx) {
-            headerExtraTopInsetPx = nextExtraTopInsetPx
-            lastChromeAuditMs = 0L
         }
         val headerSig = styleSignature * 31 + extraTopInsetDp
 
@@ -3713,7 +3738,7 @@ private class ContactProfileCardController(
         val actualBottomInner = (header.height - bottomGapPx - maxContentBottom).coerceAtLeast(innerPadVPx)
         val diff = actualTopInner - actualBottomInner
         return if (diff > (3f * density).roundToInt()) {
-            (diff / density).roundToInt().coerceIn(0, 72)
+            (diff / density).roundToInt().coerceIn(0, 28)
         } else {
             0
         }
@@ -4431,10 +4456,8 @@ private class ContactProfileCardController(
             }
         }
         savedListTopMargins.clear()
-        cachedNaturalListTops.clear()
         lockedExtraTopInsetDp = null
-        headerExtraTopInsetPx = 0
-        initialScrollAligned = false
+        userHasInteracted = false
 
         savedInnerMinHeights.forEach { (v, origMinH) ->
             v.minimumHeight = origMinH

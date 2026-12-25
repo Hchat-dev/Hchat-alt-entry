@@ -248,6 +248,7 @@ boolean ok = WeChatApis.message().sender().sendQuote(talker, msgId, "这是引�
 
 - `sendQuote(talker, msgId, content)` 对外保持 WA 同款 `talker/msgId/content` 语义。
 - 当前实现会先从 `message` 表读取 `msgId` 对应源消息；如果未命中，会把传入值按 `msgSvrId` 再查一次，兼容 PB observe 事件只有服务端消息 ID 的场景。命中源消息后按微信引用消息真实结构拼出 `<appmsg><type>57</type><refermsg>...</refermsg></appmsg>`，最后复用 `sendXml()` 的 AppMsg 发送链路。
+- 8.0.81 的 AppMsgLogic 发送入口改为 14 参数重载（末尾多两个 `String`），XML 解析入口为 `oz0.r.v(String)`；定位器会同时接受 10/12/14 参数签名并在缓存缺少发送入口时按当前微信版本自愈。复读引用消息时直接使用已经选中的 `WeChatMessage` 调用 `sendQuote(talker, source, content)`，不再按 `msgId` 二次查库，也不在引用发送失败后降级成不带引用的普通复读。
 - 引用块会带上 `type/svrid/fromusr/chatusr/displayname/msgsource/content/createtime`；这些字段是根据微信 `MsgQuoteItem` 和线上真实引用消息 XML 确认的，其中 `fromusr` 是被引用消息所在会话，`chatusr` 是被引用消息发送者，`fromusername` 是当前发送引用的人。
 - 如果 `content` 为空，会回退使用源消息正文作为引用回复标题。
 

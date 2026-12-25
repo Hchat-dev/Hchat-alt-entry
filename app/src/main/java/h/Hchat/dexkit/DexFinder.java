@@ -298,6 +298,13 @@ public class DexFinder {
                 resolveDatabaseApi();
                 saveCache();
             }
+            boolean xmlSendReady = isSendXmlAppMsgMethod(sendXmlAppMsgMethod)
+                    && isAppMsgParseMethod(
+                    appMsgParseMethod, sendXmlAppMsgMethod.getParameterTypes()[0]);
+            if (!xmlSendReady) {
+                resolveSendXmlApi();
+                saveCache();
+            }
             logDetail("命中缓存: " + shortKey(runtimeCacheKey));
             return;
         }
@@ -1269,7 +1276,10 @@ public class DexFinder {
     }
 
     public void resolveSendXmlApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && isSendXmlAppMsgMethod(sendXmlAppMsgMethod)) {
+            resolveAppMsgParseMethod(sendXmlAppMsgMethod.getParameterTypes()[0]);
+            return;
+        }
         try {
             if (isSendXmlAppMsgMethod(sendXmlAppMsgMethod)) {
                 resolveAppMsgParseMethod(sendXmlAppMsgMethod.getParameterTypes()[0]);
@@ -4194,7 +4204,7 @@ public class DexFinder {
         if (!"android.util.Pair".equals(method.getReturnType().getName())) return false;
         if (!KavaReflector.isStatic(method)) return false;
         Class<?>[] params = method.getParameterTypes();
-        if (params.length != 10 && params.length != 12) return false;
+        if (params.length != 10 && params.length != 12 && params.length != 14) return false;
         if (params[0].isPrimitive()) return false;
         return params[1] == String.class
                 && params[2] == String.class
@@ -4208,7 +4218,13 @@ public class DexFinder {
                 || (params.length == 12
                 && !params[9].isPrimitive()
                 && (params[10] == boolean.class || params[10] == Boolean.class)
-                && params[11] == String.class));
+                && params[11] == String.class)
+                || (params.length == 14
+                && !params[9].isPrimitive()
+                && (params[10] == boolean.class || params[10] == Boolean.class)
+                && params[11] == String.class
+                && params[12] == String.class
+                && params[13] == String.class));
     }
 
     private boolean isAppMsgParseMethod(Method method, Class<?> appMsgClass) {

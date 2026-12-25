@@ -692,7 +692,7 @@ private class SwipeQuoteAdapter(
             val selection = repeatSelectionForTarget(target) ?: return false
             val message = selection.message
             if (isUnsupportedRepeatMessage(message)) return false
-            if (message.isQuote() && repeatQuoteMessage(talker, message)) return true
+            if (message.isQuote()) return repeatQuoteMessage(talker, message)
             if (message.isVoice() && repeatVoiceSilentlyAsync(
                     talker,
                     message,
@@ -737,12 +737,12 @@ private class SwipeQuoteAdapter(
     }
 
     private fun repeatQuoteMessage(talker: String, message: WeChatMessage): Boolean {
-        if (talker.isBlank() || message.msgId <= 0L) return false
+        if (talker.isBlank()) return false
         val sender = WeChatApis.message()?.sender() ?: return false
         val title = message.getQuoteMsg()?.title?.takeIf { it.isNotBlank() }
             ?: WeChatMessage.xmlTag(message.bodyContent(), "title").takeIf { it.isNotBlank() }
             ?: message.bodyContent()
-        return runCatching { sender.sendQuote(talker, message.msgId, title) }.getOrDefault(false)
+        return runCatching { sender.sendQuote(talker, message, title) }.getOrDefault(false)
     }
 
     private fun repeatVoiceSilentlyAsync(

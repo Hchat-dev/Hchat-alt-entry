@@ -488,6 +488,7 @@ private class LauncherListCardController(
     private var lastMeProfileCleanMs = 0L
     private var cachedChattingOverlayRef = WeakReference<View>(null)
     private var lastChatOverlayScanMs = 0L
+    private var wasCoveredByChatting = false
 
     private val styledRows = WeakHashMap<View, RowSavedState>()
     private val styledBanners = WeakHashMap<View, RowSavedState>()
@@ -558,9 +559,17 @@ private class LauncherListCardController(
         val changed = nextSig != styleSignature
         styleSignature = nextSig
         cachedCustomTextColor = HomeListCardSettings.parseColorOrNull(next.textColor)
+        cachedChattingOverlayRef = WeakReference(null)
+        lastChatOverlayScanMs = 0L
+        lastFullScanMs = 0L
         lastMeChromeAuditMs = 0L
         lastMeProfileCleanMs = 0L
         scanAndApply(forceRefresh = changed)
+        activity.window?.decorView?.postDelayed({
+            if (!destroyed && (config.enabled || config.profileEnabled)) {
+                scanAndApply(forceRefresh = false)
+            }
+        }, 120L)
     }
 
     fun destroy() {
@@ -580,22 +589,38 @@ private class LauncherListCardController(
         val decor = activity.window?.decorView ?: return
         if (!decor.isAttachedToWindow || decor.windowVisibility != View.VISIBLE) return
         val now = SystemClock.uptimeMillis()
+        val screenW = activity.resources.displayMetrics.widthPixels
 
-        // Fast O(1) exit when WeChat's chat overlay is active on top of LauncherUI so home list
-        // styling never steals frame time while scrolling inside chats.
+        // Fast O(1) exit ONLY when WeChat's ChattingContent is actually covering the full screen.
+        // WeChat keeps ChattingScrollLayout VISIBLE at x=0 and translates/scrolls ChattingContent
+        // off-screen when returning to LauncherUI, so checking visibility alone permanently stalled
+        // home list styling after entering & exiting any chat.
         val cachedChat = cachedChattingOverlayRef.get()
-        if (cachedChat != null && cachedChat.isAttachedToWindow &&
-            cachedChat.visibility == View.VISIBLE && cachedChat.isShown &&
-            cachedChat.width > 0 && cachedChat.height > 0 && cachedChat.alpha > 0.01f
-        ) {
+        var coveredByChat = false
+        if (cachedChat != null) {
+            if (isChattingContentCoveringScreen(cachedChat, screenW)) {
+                coveredByChat = true
+            } else if (!cachedChat.isAttachedToWindow) {
+                cachedChattingOverlayRef = WeakReference(null)
+            }
+        }
+        if (!coveredByChat && (now - lastChatOverlayScanMs) >= CHAT_OVERLAY_CHECK_INTERVAL_MS) {
+            lastChatOverlayScanMs = now
+            coveredByChat = hasVisibleChattingOverlay(decor)
+        }
+        if (coveredByChat) {
+            wasCoveredByChatting = true
             if (savedMeStatusBar != null) restoreMeTabStatusBar()
             return
         }
-        if ((now - lastChatOverlayScanMs) >= CHAT_OVERLAY_CHECK_INTERVAL_MS) {
-            lastChatOverlayScanMs = now
-            if (hasVisibleChattingOverlay(decor)) {
-                if (savedMeStatusBar != null) restoreMeTabStatusBar()
-                return
+        val justExitedChat = wasCoveredByChatting
+        if (justExitedChat) {
+            wasCoveredByChatting = false
+            lastFullScanMs = 0L
+            decor.post {
+                if (!destroyed && (config.enabled || config.profileEnabled)) {
+                    scanAndApply(forceRefresh = false)
+                }
             }
         }
 
@@ -608,28 +633,37 @@ private class LauncherListCardController(
             lastMeChromeAuditMs = 0L
             lastMeProfileCleanMs = 0L
         }
-        if (force || trackedLists.isEmpty()) {
+        if (force || trackedLists.isEmpty() || justExitedChat) {
             scanAndApply(forceRefresh = force)
             return
         }
-        // Fast path: only inspect visible direct children of already-discovered home tab lists.
+        // Fast path: only inspect lists that are actually visible inside the current viewport.
+        // Off-screen ViewPager tabs stay VISIBLE in Android, so checking horizontal overlap avoids
+        // wasting work on hidden tabs AND ensures newly inflated tabs trigger discovery promptly.
         var hasAlive = false
-        var hasVisibleList = false
+        var hasPrimaryOnScreenList = false
         var activeMeList: ViewGroup? = null
+        val primaryMinWidthPx = (screenW * 0.55f).roundToInt()
         for (i in trackedLists.indices) {
             val list = trackedLists[i].get() ?: continue
             if (!list.isAttachedToWindow) continue
             hasAlive = true
-            if (list.isShown && list.visibility == View.VISIBLE && !isInsideChatting(list)) {
-                hasVisibleList = true
+            val visibleOverlapW = computeListOnScreenOverlapWidth(list, screenW)
+            if (visibleOverlapW > 0 && !isInsideChatting(list)) {
+                if (visibleOverlapW >= primaryMinWidthPx) {
+                    hasPrimaryOnScreenList = true
+                }
                 if (applyToListContainer(list, isDark, forceRefresh = false)) {
                     activeMeList = list
                 }
             }
         }
-        // Only run full DecorView discovery when no tracked home list is currently visible
-        // (e.g. switched to a newly inflated tab) or periodically at a relaxed interval.
-        if (!hasAlive || (!hasVisibleList && (now - lastFullScanMs) >= TAB_RESCAN_INTERVAL_MS)) {
+        // Discover newly inflated tab lists immediately when switching to an untracked tab,
+        // or at a relaxed interval while fewer than 4 home tabs have been discovered.
+        val needDiscovery = !hasAlive ||
+            (!hasPrimaryOnScreenList && (now - lastFullScanMs) >= TAB_RESCAN_INTERVAL_MS) ||
+            (trackedLists.size < 4 && (now - lastFullScanMs) >= DISCOVERY_RESCAN_INTERVAL_MS)
+        if (needDiscovery) {
             scanAndApply(forceRefresh = false)
             return
         }
@@ -648,13 +682,14 @@ private class LauncherListCardController(
         if (!decor.isAttachedToWindow) return
         lastFullScanMs = SystemClock.uptimeMillis()
         val isDark = isNightMode(activity)
+        val screenW = activity.resources.displayMetrics.widthPixels
         val found = ArrayList<ViewGroup>(6)
         discoverHomeListContainers(decor, found)
         trackedLists.clear()
         var activeMeList: ViewGroup? = null
         found.forEach { list ->
             trackedLists.add(WeakReference(list))
-            if (list.isShown && list.visibility == View.VISIBLE && !isInsideChatting(list)) {
+            if (computeListOnScreenOverlapWidth(list, screenW) > 0 && !isInsideChatting(list)) {
                 if (applyToListContainer(list, isDark, forceRefresh)) {
                     activeMeList = list
                 }
@@ -667,6 +702,29 @@ private class LauncherListCardController(
         } else {
             restoreMeTabStatusBar()
         }
+    }
+
+    private fun computeListOnScreenOverlapWidth(list: ViewGroup, screenW: Int): Int {
+        if (!list.isAttachedToWindow || !list.isShown || list.visibility != View.VISIBLE) return 0
+        if (list.width <= 0 || list.height <= 0 || list.alpha <= 0.01f) return 0
+        list.getLocationInWindow(tmpLoc)
+        val left = tmpLoc[0]
+        val right = left + list.width
+        val overlap = right.coerceAtMost(screenW) - left.coerceAtLeast(0)
+        return overlap.coerceAtLeast(0)
+    }
+
+    private fun isChattingContentCoveringScreen(view: View, screenW: Int): Boolean {
+        if (!view.isAttachedToWindow || view.windowVisibility != View.VISIBLE ||
+            view.visibility != View.VISIBLE || !view.isShown
+        ) {
+            return false
+        }
+        if (view.width <= 0 || view.height <= 0 || view.alpha <= 0.01f) return false
+        view.getLocationInWindow(tmpLoc)
+        val left = tmpLoc[0]
+        val right = left + view.width
+        return left <= 2 && right >= screenW - 2
     }
 
     private fun discoverHomeListContainers(view: View, out: MutableList<ViewGroup>) {
@@ -714,17 +772,34 @@ private class LauncherListCardController(
 
         var sawMeProfile = false
         val headerCount = if (list is ListView) list.headerViewsCount else 0
+        val isConversationList = list.javaClass.name.contains("Conversation")
         val customColor = cachedCustomTextColor
         for (i in 0 until list.childCount) {
             val child = list.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
 
-            // Ultra-fast O(1) cache hit for already-styled rows/banners/profiles to avoid per-frame subtree walks.
+            // Fast cache hit for already-styled rows/banners/profiles while still guarding against
+            // WeChat ListView re-binding resetting row padding or painting a solid white inner bg.
             if (!forceRefresh) {
                 val existingRow = styledRows[child]
                 if (existingRow != null && existingRow.signature == styleSignature &&
                     child.background is LiquidGlassCardDrawable
                 ) {
+                    if (child.elevation != 0f) child.elevation = 0f
+                    if (existingRow.desiredPaddingSet &&
+                        (child.paddingLeft != existingRow.desiredPaddingLeft ||
+                            child.paddingTop != existingRow.desiredPaddingTop ||
+                            child.paddingRight != existingRow.desiredPaddingRight ||
+                            child.paddingBottom != existingRow.desiredPaddingBottom)
+                    ) {
+                        child.setPadding(
+                            existingRow.desiredPaddingLeft,
+                            existingRow.desiredPaddingTop,
+                            existingRow.desiredPaddingRight,
+                            existingRow.desiredPaddingBottom
+                        )
+                    }
+                    ensureRowInnerCleanFast(child, density)
                     if (customColor != null) applyRowTextColor(child, customColor)
                     continue
                 }
@@ -746,7 +821,7 @@ private class LauncherListCardController(
             }
 
             val hDp = child.height / density
-            if (isMeProfileHeader(child, hDp)) {
+            if (!isConversationList && isMeProfileHeader(child, hDp)) {
                 sawMeProfile = true
                 if (config.profileEnabled) {
                     styleMeProfileHeader(child, list, backdropSource, isDark, density, forceRefresh)
@@ -1262,12 +1337,21 @@ private class LauncherListCardController(
             insetBottomDp = insetBottomDp
         )
         if (row.elevation != 0f) row.elevation = 0f
-        row.background = LiquidGlassCardDrawable(
-            hostViewRef = WeakReference(row),
-            initialBackdropSourceRef = backdropSource?.let(::WeakReference),
-            initialStyle = style,
-            density = density
-        )
+        val reusedCard = saved.cardDrawable
+        val cardDrawable = if (reusedCard != null) {
+            reusedCard.updateStyle(style)
+            reusedCard
+        } else {
+            LiquidGlassCardDrawable(
+                hostViewRef = WeakReference(row),
+                initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+                initialStyle = style,
+                density = density
+            ).also { saved.cardDrawable = it }
+        }
+        if (row.background !== cardDrawable) {
+            row.background = cardDrawable
+        }
 
         val sidePx = (config.sideMargin * density).roundToInt()
         val topPx = (halfGapDp * density).roundToInt()
@@ -1276,6 +1360,11 @@ private class LauncherListCardController(
         val desiredT = saved.paddingTop + topPx
         val desiredR = saved.paddingRight + sidePx
         val desiredB = saved.paddingBottom + bottomPx
+        saved.desiredPaddingLeft = desiredL
+        saved.desiredPaddingTop = desiredT
+        saved.desiredPaddingRight = desiredR
+        saved.desiredPaddingBottom = desiredB
+        saved.desiredPaddingSet = true
         if (row.paddingLeft != desiredL || row.paddingTop != desiredT ||
             row.paddingRight != desiredR || row.paddingBottom != desiredB
         ) {
@@ -1286,11 +1375,46 @@ private class LauncherListCardController(
         cleanRowDescendants(row, density)
 
         // Apply custom text color if configured.
-        val customColor = HomeListCardSettings.parseColorOrNull(config.textColor)
+        val customColor = cachedCustomTextColor
         if (customColor != null) {
             applyRowTextColor(row, customColor)
         }
         saved.signature = styleSignature
+    }
+
+    /**
+     * Lightweight O(children) check on cache-hit rows: catches WeChat getView() re-binding that
+     * re-applies a solid white/pinned background on an inner wide container or re-shows a hairline
+     * divider while leaving our outer LiquidGlassCardDrawable intact.
+     */
+    private fun ensureRowInnerCleanFast(row: View, density: Float) {
+        if (row !is ViewGroup) return
+        val rowW = row.width
+        if (rowW <= 0) return
+        val minWideW = (rowW * 0.65f).roundToInt()
+        val minLineW = (rowW * 0.4f).roundToInt()
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+
+        fun scanLevel(group: ViewGroup, depth: Int) {
+            for (i in 0 until group.childCount) {
+                val c = group.getChildAt(i)
+                if (c.visibility != View.VISIBLE) continue
+                if (c is ViewGroup) {
+                    if (c.width >= minWideW && c.background != null) {
+                        clearInnerSolidBackground(c)
+                    }
+                    if (depth < 2) {
+                        scanLevel(c, depth + 1)
+                    }
+                } else if (c !is TextView && c !is ImageView) {
+                    if (c.height in 1..maxDividerPx && c.width > minLineW) {
+                        if (!hiddenDividers.containsKey(c)) hiddenDividers[c] = c.visibility
+                        c.visibility = View.INVISIBLE
+                    }
+                }
+            }
+        }
+        scanLevel(row, 0)
     }
 
     private fun cleanRowDescendants(row: View, density: Float) {
@@ -2478,21 +2602,25 @@ private class LauncherListCardController(
     }
 
     private fun hasVisibleChattingOverlay(root: View): Boolean {
-        if (root.visibility != View.VISIBLE) return false
-        val name = root.javaClass.name
-        if (name.endsWith("ChattingContent") || name.endsWith("ChattingScrollLayout")) {
-            val visible = root.isShown && root.width > 0 && root.height > 0 && root.alpha > 0.01f
-            if (visible) {
-                cachedChattingOverlayRef = WeakReference(root)
+        val screenW = activity.resources.displayMetrics.widthPixels
+        fun walk(v: View): Boolean {
+            if (v.visibility != View.VISIBLE) return false
+            val name = v.javaClass.name
+            if (name.endsWith("ChattingContent")) {
+                val covering = isChattingContentCoveringScreen(v, screenW)
+                if (covering) {
+                    cachedChattingOverlayRef = WeakReference(v)
+                }
+                return covering
             }
-            return visible
-        }
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                if (hasVisibleChattingOverlay(root.getChildAt(i))) return true
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    if (walk(v.getChildAt(i))) return true
+                }
             }
+            return false
         }
-        return false
+        return walk(root)
     }
 
     private fun restoreListRowsOnly() {
@@ -2711,7 +2839,13 @@ private class LauncherListCardController(
         val paddingRight: Int,
         val paddingBottom: Int,
         val originalElevation: Float,
-        var signature: Int
+        var signature: Int,
+        var cardDrawable: LiquidGlassCardDrawable? = null,
+        var desiredPaddingSet: Boolean = false,
+        var desiredPaddingLeft: Int = 0,
+        var desiredPaddingTop: Int = 0,
+        var desiredPaddingRight: Int = 0,
+        var desiredPaddingBottom: Int = 0
     )
 
     private data class SavedListDivider(
@@ -2751,7 +2885,8 @@ private class LauncherListCardController(
     )
 
     companion object {
-        private const val TAB_RESCAN_INTERVAL_MS = 450L
+        private const val TAB_RESCAN_INTERVAL_MS = 200L
+        private const val DISCOVERY_RESCAN_INTERVAL_MS = 900L
         private const val CHAT_OVERLAY_CHECK_INTERVAL_MS = 450L
         private const val ME_CHROME_AUDIT_INTERVAL_MS = 600L
         private const val ME_PROFILE_CLEAN_INTERVAL_MS = 450L
@@ -4264,7 +4399,13 @@ private class ContactProfileCardController(
         val paddingRight: Int,
         val paddingBottom: Int,
         val originalElevation: Float,
-        var signature: Int
+        var signature: Int,
+        var cardDrawable: LiquidGlassCardDrawable? = null,
+        var desiredPaddingSet: Boolean = false,
+        var desiredPaddingLeft: Int = 0,
+        var desiredPaddingTop: Int = 0,
+        var desiredPaddingRight: Int = 0,
+        var desiredPaddingBottom: Int = 0
     )
 
     private data class SavedListDivider(

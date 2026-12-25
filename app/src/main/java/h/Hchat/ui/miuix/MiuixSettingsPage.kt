@@ -4743,7 +4743,7 @@ internal fun FeatureSettingsPage(
             provider = provider,
             key = EmojiCollectionLimitFeature.KEY_ENABLED,
             defaultValue = EmojiCollectionLimitFeature.DEFAULT_ENABLED,
-            summary = "将本机收藏上限提高到 5000。仅支持微信 8.0.80（3220），云同步仍受微信限制。",
+            summary = "将本机收藏上限提高到 5000。支持微信 8.0.80（3220）和 8.0.81（3240），云同步仍受微信限制。",
             onBack = onBack,
             useFeaturePrefs = true
         )
@@ -5919,7 +5919,7 @@ internal fun LegacyChatInputMiuixPage(
                         sp,
                         LegacyChatInputSettings.KEY_ENABLE,
                         provider.title(),
-                        "使用微信 8.0.80（3220）的原生旧版输入栏配置。此项独立于输入框提示；切换后重新打开会话以重建输入区。",
+                        "使用微信 8.0.80（3220）和 8.0.81（3240）的原生旧版输入栏配置。此项独立于输入框提示；切换后重新打开会话以重建输入区。",
                         LegacyChatInputSettings.DEFAULT_ENABLE
                     )
                 }

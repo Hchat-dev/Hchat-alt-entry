@@ -558,7 +558,9 @@ WeChatApis.runtime().databaseChanges().subscribe(change -> {
 });
 ```
 
-模块内部需要在 SQLite 执行前改写原始查询时使用 `subscribeQuery(...)`，回调必须返回原 SQL 或改写后的 SQL。公共入口同时覆盖 SqliteDB wrapper、`com.tencent.wcdb.compat.SQLiteDatabase`、`com.tencent.wcdb.database.SQLiteDatabase` 和系统 SQLite 的 `rawQuery/rawQueryWithFactory`，并通过线程内嵌套深度只处理最外层查询，避免同一条 SQL 在 wrapper 委托链中重复改写。API 102 查询路径在 SQL 实际改变时才复制参数，下游异常原样传递，并在退出时恢复查询深度。写入监听逻辑不变。该低层入口不向脚本插件开放。
+模块内部需要在 SQLite 执行前改写原始查询时使用 `subscribeQuery(...)`，回调必须返回原 SQL 或改写后的 SQL。公共入口同时覆盖 SqliteDB wrapper、`com.tencent.wcdb.compat.SQLiteDatabase`、`com.tencent.wcdb.database.SQLiteDatabase` 和系统 SQLite 的 `rawQuery/rawQueryWithFactory`，并通过线程内嵌套深度只处理最外层查询，避免同一条 SQL 在 wrapper 委托链中重复改写。API 102 查询路径在 SQL 实际改变时才复制参数，下游异常原样传递，并在退出时恢复查询深度。该低层入口不向脚本插件开放。
+
+写入路径直接读取 API 102 调用链参数，保留写入前的兼容处理。在最外层写入成功且存在监听者时才派发变更。嵌套或失败写入不重复派发，下游异常不重试，退出时恢复线程内深度。
 
 `WeChatApis.runtime().conversationChanges()`
 

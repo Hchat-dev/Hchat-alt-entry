@@ -116,13 +116,14 @@ private class MomentsBottomDetailRuntime(
         if (timeHookInstalled) return true
         val timeMethod = locateTimeMethod() ?: return false
         return runCatching {
-            HookRegistry.get().hook(timeMethod, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!MomentsBottomDetailFeature.isEnabled(context.hostContext())) return
-                    val original = param.result as? String ?: return
-                    param.result = formatDetails(param.thisObject, original)
-                }
-            })
+            HookRegistry.get().intercept(timeMethod, "moments_bottom_detail.time") { chain ->
+                val original = chain.proceed()
+                if (original is String && MomentsBottomDetailFeature.isEnabled(context.hostContext())) {
+                    runCatching { formatDetails(chain.thisObject, original) }
+                        .onFailure { logger("朋友圈详情时间格式化失败", it) }
+                        .getOrDefault(original)
+                } else original
+            }
             timeHookInstalled = true
             true
         }.getOrElse {
@@ -194,13 +195,12 @@ private class MomentsBottomDetailRuntime(
                 }
             })
             locateFlutterProfileSwitchMethod()?.let { method ->
-                HookRegistry.get().hook(method, object : MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (MomentsBottomDetailFeature.isEnabled(context.hostContext())) {
-                            param.result = false
-                        }
-                    }
-                })
+                HookRegistry.get().intercept(method, "moments_bottom_detail.profile_switch") { chain ->
+                    val enabled = runCatching {
+                        MomentsBottomDetailFeature.isEnabled(context.hostContext())
+                    }.onFailure { logger("朋友圈详情主页开关读取失败", it) }.getOrDefault(false)
+                    if (enabled) false else chain.proceed()
+                }
             }
             profileHookInstalled = true
             true

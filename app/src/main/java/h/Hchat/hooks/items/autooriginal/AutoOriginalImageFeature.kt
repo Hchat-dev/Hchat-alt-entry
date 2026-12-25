@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.autooriginal
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -71,22 +70,23 @@ private class AutoOriginalImageRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!prefs.getBoolean(
+            HookRegistry.get().intercept(method, "auto_original_image.on_create") { chain ->
+                runCatching {
+                    if (prefs.getBoolean(
                             AutoOriginalImageSettings.KEY_ENABLE,
                             AutoOriginalImageSettings.DEFAULT_ENABLE
                         )
                     ) {
-                        return
+                        val activity = chain.thisObject as? Activity
+                        val intent = activity?.intent
+                        if (intent != null && isChatImageSend(intent)) {
+                            intent.putExtra("key_send_raw_image", true)
+                            intent.putExtra("send_raw_img", true)
+                        }
                     }
-                    val activity = param.thisObject as? Activity ?: return
-                    val intent = activity.intent
-                    if (!isChatImageSend(intent)) return
-                    intent.putExtra("key_send_raw_image", true)
-                    intent.putExtra("send_raw_img", true)
-                }
-            })
+                }.onFailure { HLog.e("自动发送原图前置回调失败", it) }
+                chain.proceed()
+            }
             hookedMethods.add(method)
             true
         }.getOrElse {

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.roundavatar
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Notification
 import android.app.NotificationManager
 import android.graphics.Bitmap
@@ -22,6 +21,7 @@ import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.ref.WeakReference
 import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -111,20 +111,22 @@ private class RoundAvatarRuntime(
         return weChatInstalled
     }
 
-    private fun hookRadius(member: Member, radiusIndex: Int, maskIndex: Int): Boolean {
+    private fun hookRadius(member: Executable, radiusIndex: Int, maskIndex: Int): Boolean {
         if (hookedMembers.contains(member)) return true
         return runCatching {
-            HookRegistry.get().hook(member, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!RoundAvatarSettings.enabled(context.hostContext())) return
-                    if (radiusIndex !in param.args.indices) return
-                    param.args[radiusIndex] = RoundAvatarSettings.radiusFactor(context.hostContext())
-                    if (maskIndex in param.args.indices) {
-                        val mask = (param.args[maskIndex] as? Number)?.toInt() ?: return
-                        param.args[maskIndex] = mask and DEFAULT_RADIUS_MASK.inv()
-                    }
-                }
-            })
+            HookRegistry.get().intercept(member, RoundAvatarFeature.ID) { chain ->
+                if (!RoundAvatarSettings.enabled(context.hostContext())) return@intercept chain.proceed()
+                val args = chain.args
+                if (radiusIndex !in args.indices) return@intercept chain.proceed()
+                val radius = RoundAvatarSettings.radiusFactor(context.hostContext())
+                val mask = (args.getOrNull(maskIndex) as? Number)?.toInt()
+                val updated = mask?.and(DEFAULT_RADIUS_MASK.inv())
+                if (args[radiusIndex] == radius && mask == updated) return@intercept chain.proceed()
+                val changed = args.toTypedArray()
+                changed[radiusIndex] = radius
+                if (updated != null) changed[maskIndex] = updated
+                chain.proceed(changed)
+            }
             hookedMembers += member
             true
         }.getOrElse {
@@ -141,16 +143,20 @@ private class RoundAvatarRuntime(
         ) ?: return
         if (!notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!RoundAvatarSettings.enabled(context.hostContext())) return
-                    val source = param.args.firstOrNull() as? Bitmap ?: return
-                    param.args[0] = RoundAvatarBitmapProcessor.round(
+            HookRegistry.get().intercept(method, "${RoundAvatarFeature.ID}.notification.large_icon_bitmap") { chain ->
+                if (!RoundAvatarSettings.enabled(context.hostContext())) return@intercept chain.proceed()
+                val source = chain.args.firstOrNull() as? Bitmap
+                    ?: return@intercept chain.proceed()
+                val rounded = runCatching {
+                    RoundAvatarBitmapProcessor.round(
                         source,
                         RoundAvatarSettings.radiusFactor(context.hostContext())
                     )
-                }
-            })
+                }.getOrNull() ?: return@intercept chain.proceed()
+                val changed = chain.args.toTypedArray()
+                changed[0] = rounded
+                chain.proceed(changed)
+            }
         }.onFailure {
             notificationHookedMembers.remove(method)
             HLog.e("$TAG 安装通知 Bitmap 头像 Hook 失败: ${it.message}", it)
@@ -165,18 +171,24 @@ private class RoundAvatarRuntime(
         ) ?: return
         if (!notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!RoundAvatarSettings.enabled(context.hostContext())) return
-                    val icon = param.args.firstOrNull() as? Icon ?: return
-                    val source = KavaReflector.invokeMethod(icon, "getBitmap") as? Bitmap ?: return
-                    val rounded = RoundAvatarBitmapProcessor.round(
+            HookRegistry.get().intercept(method, "${RoundAvatarFeature.ID}.notification.large_icon_icon") { chain ->
+                if (!RoundAvatarSettings.enabled(context.hostContext())) return@intercept chain.proceed()
+                val icon = chain.args.firstOrNull() as? Icon
+                    ?: return@intercept chain.proceed()
+                val source = runCatching {
+                    KavaReflector.invokeMethod(icon, "getBitmap") as? Bitmap
+                }.getOrNull() ?: return@intercept chain.proceed()
+                val rounded = runCatching {
+                    RoundAvatarBitmapProcessor.round(
                         source,
                         RoundAvatarSettings.radiusFactor(context.hostContext())
                     )
-                    if (rounded !== source) param.args[0] = Icon.createWithBitmap(rounded)
-                }
-            })
+                }.getOrNull() ?: return@intercept chain.proceed()
+                if (rounded === source) return@intercept chain.proceed()
+                val changed = chain.args.toTypedArray()
+                changed[0] = Icon.createWithBitmap(rounded)
+                chain.proceed(changed)
+            }
         }.onFailure {
             notificationHookedMembers.remove(method)
             HLog.e("$TAG 安装通知 Icon 头像 Hook 失败: ${it.message}", it)
@@ -186,17 +198,23 @@ private class RoundAvatarRuntime(
     private fun hookNotificationPost(method: Method?) {
         if (method == null || !notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!RoundAvatarSettings.enabled(context.hostContext())) return
-                    val notification = param.args.firstOrNull { it is Notification } as? Notification ?: return
-                    val source = notification.largeIcon ?: return
-                    notification.largeIcon = RoundAvatarBitmapProcessor.round(
-                        source,
-                        RoundAvatarSettings.radiusFactor(context.hostContext())
-                    )
+            HookRegistry.get().intercept(method, "${RoundAvatarFeature.ID}.notification.post") { chain ->
+                if (RoundAvatarSettings.enabled(context.hostContext())) {
+                    val notification = chain.args.firstOrNull { it is Notification } as? Notification
+                    val source = notification?.largeIcon
+                    if (notification != null && source != null) {
+                        runCatching {
+                            notification.largeIcon = RoundAvatarBitmapProcessor.round(
+                                source,
+                                RoundAvatarSettings.radiusFactor(context.hostContext())
+                            )
+                        }.onFailure {
+                            HLog.e("$TAG 应用通知头像圆角失败: ${it.message}", it)
+                        }
+                    }
                 }
-            })
+                chain.proceed()
+            }
         }.onFailure {
             notificationHookedMembers.remove(method)
             HLog.e("$TAG 安装通知提交头像 Hook 失败: ${it.message}", it)

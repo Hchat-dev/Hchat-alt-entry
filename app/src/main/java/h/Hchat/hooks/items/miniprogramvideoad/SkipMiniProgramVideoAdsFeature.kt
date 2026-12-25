@@ -1,16 +1,15 @@
 package h.Hchat.hooks.items.miniprogramvideoad
 
 import android.content.Context
-import h.Hchat.hooks.core.BaseFeature
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import org.json.JSONObject
-import java.util.HashSet
 
-class SkipMiniProgramVideoAdsFeature : BaseFeature() {
+class SkipMiniProgramVideoAdsFeature : LiveHookFeature(SkipMiniProgramVideoAdsSettings.PREFS_NAME, SkipMiniProgramVideoAdsSettings.KEY_ENABLE) {
     override fun featureId(): String = ID
 
     override fun name(): String = "跳过小程序视频广告"
@@ -19,9 +18,10 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
         registerSettingsProvider(SkipMiniProgramVideoAdsSettingsProvider())
     }
 
-    override fun onFeatureInstall(context: FeatureContext) {
+    override fun enabled(context: FeatureContext) = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext) =
         install(context.hostContext(), context.hostClassLoader())
-    }
 
     companion object {
         const val ID = "skip_mini_program_video_ads"
@@ -29,7 +29,6 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
         private const val BRIDGE_CLASS =
             "com.tencent.mm.appbrand.commonjni.AppBrandJsBridgeBinding"
         private const val EVENT_VIDEO_TIME_UPDATE = "onVideoTimeUpdate"
-        private val installedLoaders = HashSet<String>()
 
         @JvmStatic
         fun isEnabled(context: Context?): Boolean {
@@ -46,9 +45,7 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
         @JvmStatic
         fun install(context: Context?, classLoader: ClassLoader?): Boolean {
             if (context == null || classLoader == null) return false
-            val loaderKey = "${classLoader.javaClass.name}@${System.identityHashCode(classLoader)}"
-            synchronized(installedLoaders) {
-                if (installedLoaders.contains(loaderKey)) return true
+            synchronized(this) {
                 val bridgeClass = KavaReflector.loadClass(BRIDGE_CLASS, classLoader)
                 if (bridgeClass == null) {
                     HLog.e("$TAG 未找到小程序 JS Bridge: $BRIDGE_CLASS")
@@ -77,7 +74,6 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
                         json.put("duration", 1)
                         chain.proceed(arrayOf(chain.getArg(0), json.toString(), chain.getArg(2), chain.getArg(3)))
                     }
-                    installedLoaders.add(loaderKey)
                     true
                 }.getOrElse {
                     HLog.e("$TAG 安装小程序视频广告 Hook 失败: ${it.message}", it)

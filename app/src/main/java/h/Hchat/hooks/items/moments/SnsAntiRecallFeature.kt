@@ -191,13 +191,13 @@ private class SnsAntiRecallHooker(
         val method = findEnableFlutterSnsPageMethod() ?: return 0
         if (!hookedMethods.add(method)) return 0
         return try {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (isMomentAntiRecallEnabled() && isForceLegacyProfileEnabled()) {
-                        param.result = false
-                    }
-                }
-            })
+            HookRegistry.get().intercept(method, "${SnsAntiRecallFeature.ID}.legacy_profile") { chain ->
+                val forceLegacy = runCatching {
+                    isMomentAntiRecallEnabled() && isForceLegacyProfileEnabled()
+                }.onFailure { HLog.e("[Hchat:SnsAntiRecall] 读取旧版朋友圈主页开关失败", it) }
+                    .getOrDefault(false)
+                if (forceLegacy) false else chain.proceed()
+            }
             1
         } catch (e: Throwable) {
             HLog.e("[Hchat:SnsAntiRecall] Hook旧版朋友圈主页开关失败: ${e.message}", e)

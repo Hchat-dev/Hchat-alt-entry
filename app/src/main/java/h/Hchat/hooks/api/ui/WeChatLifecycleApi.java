@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.ui;
 
-import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 
 import h.Hchat.hooks.core.HookRegistry;
@@ -114,11 +113,12 @@ public final class WeChatLifecycleApi {
     private int hookLifecycleMethod(String methodName, String event) {
         try {
             Method method = KavaReflector.findDeclaredMethod(Activity.class, methodName);
-            HookRegistry.get().hook(method, new MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.thisObject instanceof Activity) {
-                        dispatch(new ActivityEvent(event, (Activity) param.thisObject));
+            HookRegistry.get().intercept(method, "wechat.lifecycle." + methodName, chain -> {
+                try {
+                    return chain.proceed();
+                } finally {
+                    if (chain.getThisObject() instanceof Activity) {
+                        dispatch(new ActivityEvent(event, (Activity) chain.getThisObject()));
                     }
                 }
             });

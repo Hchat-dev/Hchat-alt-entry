@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.profileid
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -83,8 +82,8 @@ class ProfileIdFeature : BaseFeature() {
                 h.Hchat.utils.HLog.e("$TAG 未找到好友资料页类")
                 return
             }
-            hookAfter(clazz, "initView") { param ->
-                injectProfileId(context, param.thisObject as? Activity, ProfileKind.CONTACT)
+            hookAfter(clazz, "initView", "profile_id.contact_init_view") { thisObject ->
+                injectProfileId(context, thisObject as? Activity, ProfileKind.CONTACT)
             }
         }
 
@@ -94,8 +93,8 @@ class ProfileIdFeature : BaseFeature() {
                 h.Hchat.utils.HLog.e("$TAG 未找到群聊资料页类")
                 return
             }
-            hookAfter(clazz, "initView") { param ->
-                injectChatroomProfileId(context, param.thisObject as? Activity)
+            hookAfter(clazz, "initView", "profile_id.chatroom_init_view") { thisObject ->
+                injectChatroomProfileId(context, thisObject as? Activity)
             }
             hookChatroomPreferenceClick(clazz)
         }
@@ -104,16 +103,27 @@ class ProfileIdFeature : BaseFeature() {
             methodsOf(clazz)
                 .firstOrNull { it.name == "onPreferenceTreeClick" && it.parameterTypes.size >= 2 }
                 ?.let { method ->
-                    HookRegistry.get().hook(method, object : MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val activity = param.thisObject as? Activity ?: return
-                            val preference = param.args.getOrNull(1) ?: return
-                            if (preferenceKey(preference) != CHATROOM_PREF_KEY) return
-                            val profileId = resolveProfileId(activity, ProfileKind.CHATROOM) ?: return
-                            copyProfileId(activity, profileId)
-                            param.result = true
+                    HookRegistry.get().intercept(method, "profile_id.chatroom_preference_click") { chain ->
+                        val profileId = runCatching {
+                            val activity = chain.thisObject as? Activity ?: return@runCatching null
+                            val preference = chain.args.getOrNull(1) ?: return@runCatching null
+                            if (preferenceKey(preference) != CHATROOM_PREF_KEY) return@runCatching null
+                            resolveProfileId(activity, ProfileKind.CHATROOM)
+                        }.onFailure {
+                            h.Hchat.utils.HLog.e("$TAG 解析群聊资料页 ID 失败: " + it.message, it)
+                        }.getOrNull()
+                        if (profileId == null) {
+                            chain.proceed()
+                        } else {
+                            runCatching {
+                                copyProfileId(chain.thisObject as Activity, profileId)
+                                true
+                            }.getOrElse {
+                                h.Hchat.utils.HLog.e("$TAG 复制群聊资料页 ID 失败: " + it.message, it)
+                                chain.proceed()
+                            }
                         }
-                    })
+                    }
                 }
                 ?: h.Hchat.utils.HLog.e("$TAG 未找到群聊资料页 Preference 点击方法")
         }
@@ -129,21 +139,22 @@ class ProfileIdFeature : BaseFeature() {
         private fun hookAfter(
             clazz: Class<*>,
             methodName: String,
+            id: String,
             vararg parameterTypes: Class<*>,
-            block: (MethodHook.MethodHookParam) -> Unit
+            block: (Any?) -> Unit
         ) {
             val method = KavaReflector.findMethodRecursive(clazz, methodName, *parameterTypes)
             if (method == null) {
                 h.Hchat.utils.HLog.e("$TAG 未找到 ${clazz.name}#$methodName")
                 return
             }
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    runCatching { block(param) }.onFailure {
-                        h.Hchat.utils.HLog.e("$TAG 注入资料页 ID 失败: ${it.message}", it)
-                    }
+            HookRegistry.get().intercept(method, id) { chain ->
+                val result = chain.proceed()
+                runCatching { block(chain.thisObject) }.onFailure {
+                    h.Hchat.utils.HLog.e("$TAG 注入资料页 ID 失败: " + it.message, it)
                 }
-            })
+                result
+            }
         }
 
         private fun injectProfileId(context: Context, activity: Activity?, kind: ProfileKind, post: Boolean = true) {

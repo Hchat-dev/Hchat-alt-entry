@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.messagetextcolor
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -96,11 +95,12 @@ private class MessageTextColorRenderer(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    applyTextColor(param)
-                }
-            })
+            HookRegistry.get().intercept(method, "${MessageTextColorFeature.ID}.bind") { chain ->
+                val result = chain.proceed()
+                runCatching { applyTextColor(chain) }
+                    .onFailure { HLog.e("消息文字颜色绑定后置回调失败", it) }
+                result
+            }
             adapterBindInstalled = true
             true
         }.getOrElse {
@@ -109,8 +109,8 @@ private class MessageTextColorRenderer(
         }
     }
 
-    private fun applyTextColor(param: MethodHook.MethodHookParam) {
-        val args = param.args ?: return
+    private fun applyTextColor(chain: io.github.libxposed.api.XposedInterface.Chain) {
+        val args = chain.args
         if (args.size < 2) return
         val holder = args[0] ?: return
         val position = args[1] as? Int ?: return
@@ -120,7 +120,7 @@ private class MessageTextColorRenderer(
             return
         }
 
-        val adapter = param.thisObject ?: run {
+        val adapter = chain.thisObject ?: run {
             clearBinding(root)
             return
         }

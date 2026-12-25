@@ -6,6 +6,7 @@ import io.github.libxposed.api.XposedInterface.HookHandle
 import java.lang.reflect.Executable
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
+import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 import java.util.function.BooleanSupplier
 
@@ -14,7 +15,10 @@ import java.util.function.BooleanSupplier
  */
 class HookRegistry private constructor() {
     private val lock = Any()
-    private val unhooks = ArrayList<HookHandle>()
+    private val unhooks = IdentityHashMap<HookHandle, HookMonitor>()
+    private val owner = ThreadLocal<String>()
+    private var replacements = 0
+    private val registrationFailures = LinkedHashMap<String, String>()
     private data class Slot(val target: Executable, val id: String)
     private val named = HashMap<Slot, HookHandle>()
     private val previous = HashMap<Slot, HookHandle>()
@@ -25,6 +29,56 @@ class HookRegistry private constructor() {
     private var reloadEnabled = false
     private var activeCalls = 0
     private var reloadBlocker: String? = null
+
+    internal fun currentOwner(): String? = owner.get()
+
+    internal fun <T> withOwner(id: String, action: () -> T): T {
+        val outer = owner.get()
+        owner.set(id)
+        return try { action() } finally {
+            if (outer == null) owner.remove() else owner.set(outer)
+        }
+    }
+
+    internal fun hooks(): List<HookInfo> = synchronized(lock) {
+        unhooks.map { (handle, monitor) ->
+            val target = handle.executable
+            monitor.snapshot("${target.declaringClass.simpleName}.${target.name}(${target.parameterCount})")
+        }
+    }
+
+    internal fun replacements(): Int = synchronized(lock) { replacements }
+
+    internal fun failures(): List<String> = synchronized(lock) { registrationFailures.values.toList() }
+
+    private inline fun register(method: Executable, monitor: HookMonitor, action: () -> HookHandle): HookHandle {
+        return try {
+            action().also { unhooks[it] = monitor }
+        } catch (error: Throwable) {
+            val name = monitor.owner
+            if (name !in registrationFailures && registrationFailures.size >= 32) {
+                registrationFailures.remove(registrationFailures.keys.first())
+            }
+            registrationFailures[name] = "$name · ${method.name} · ${error.javaClass.simpleName}"
+            throw error
+        }
+    }
+
+    internal fun hasOwner(id: String): Boolean = synchronized(lock) { unhooks.values.any { it.owner == id } }
+
+    internal fun unhookOwner(id: String): Boolean = synchronized(lock) {
+        val handles = unhooks.entries.filter { it.value.owner == id }.map { it.key }
+        var complete = true
+        for (handle in handles) {
+            try {
+                unhook(handle)
+            } catch (error: Throwable) {
+                complete = false
+                h.Hchat.utils.HLog.e("[Hchat:Hook] 解除失败: $id", error)
+            }
+        }
+        complete
+    }
 
     fun installationGeneration(): Long = installationLease.get() ?: generation
 
@@ -146,18 +200,23 @@ class HookRegistry private constructor() {
             throw CancellationException("安装代次已失效")
         }
         val slot = Slot(method, "$CHAIN_ID$priority.$id")
-        val hooker = if (reloadEnabled) guarded(callback) else callback
+        val monitor = HookMonitor(owner.get() ?: id.substringBefore('.'), priority, callback)
+        val hooker = if (reloadEnabled) guarded(monitor) else monitor
         val active = named[slot]
         val existing = active ?: previous[slot]
-        val handle = existing?.replaceHook(hooker) ?: framework.hook(method)
-            .setId(slot.id)
-            .setPriority(priority)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept(hooker)
-        if (active != null) unhooks.remove(active)
+        val handle = register(method, monitor) {
+            existing?.replaceHook(hooker) ?: framework.hook(method)
+                .setId(slot.id)
+                .setPriority(priority)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(hooker)
+        }
+        if (active != null) {
+            replacements++
+            if (active !== handle) unhooks.remove(active)
+        }
         previous.remove(slot)
         named[slot] = handle
-        unhooks.add(handle)
         handle
     }
 
@@ -166,11 +225,13 @@ class HookRegistry private constructor() {
         if (!isInstallationGenerationActive(installationGeneration())) {
             throw CancellationException("安装代次已失效")
         }
-        framework.hook(method)
-            .setPriority(callback.priority)
-            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-            .intercept(if (reloadEnabled) guarded(callback) else callback)
-            .also { unhooks.add(it) }
+        val monitor = HookMonitor(owner.get() ?: "shared", callback.priority, callback)
+        register(method, monitor) {
+            framework.hook(method)
+                .setPriority(callback.priority)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept(if (reloadEnabled) guarded(monitor) else monitor)
+        }
     }
 
     fun hookAllMethods(owner: Class<*>, name: String, callback: MethodHook): Set<HookHandle> =
@@ -197,7 +258,7 @@ class HookRegistry private constructor() {
         // Xposed 解除回调后，还必须释放模块注册表持有的句柄及脚本解释器。
         synchronized(lock) {
             unhooks.remove(unhook)
-            named.values.remove(unhook)
+            named.values.removeAll { it === unhook }
         }
     }
 
@@ -205,7 +266,7 @@ class HookRegistry private constructor() {
         val installed = synchronized(lock) {
             generation++
             named.clear()
-            unhooks.toList().also { unhooks.clear() }
+            unhooks.keys.toList().also { unhooks.clear() }
         }
         for (unhook in installed) {
             try {

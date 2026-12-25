@@ -26,6 +26,9 @@ class FeatureManager {
     fun installedFeatures(): List<Feature> = Collections.unmodifiableList(installedFeatures)
 
     fun installAll(context: FeatureContext) {
+        val start = System.nanoTime()
+        RuntimeStats.begin()
+        val registry = HookRegistry.get()
         val termsAccepted = TermsGate.isAccepted(context.configStore())
         val initializedFeatures = ArrayList<Feature>()
         for (feature in features) {
@@ -33,18 +36,25 @@ class FeatureManager {
             if (!termsAccepted && feature.featureId() != SettingsFeature.ID) {
                 continue
             }
+            val initStart = System.nanoTime()
+            val id = feature.featureId()
             try {
-                feature.onInit(context)
+                registry.withOwner(id) { feature.onInit(context) }
                 initializedFeatures.add(feature)
+                RuntimeStats.init(id, displayName, initStart, true)
             } catch (e: Throwable) {
+                RuntimeStats.init(id, displayName, initStart, false)
                 HLog.e("$TAG onInit 失败: $displayName, error=$e", e)
             }
         }
 
         for (feature in initializedFeatures) {
             val displayName = safeName(feature)
+            val installStart = System.nanoTime()
+            val id = feature.featureId()
             try {
                 if (!feature.isEnabled(context)) {
+                    RuntimeStats.install(id, installStart, "已跳过")
                     continue
                 }
             } catch (e: Throwable) {
@@ -52,17 +62,20 @@ class FeatureManager {
             }
 
             try {
-                feature.install(context)
+                registry.withOwner(id) { feature.install(context) }
+                RuntimeStats.install(id, installStart, "安装流程完成")
                 installedFeatures.add(feature)
                 try {
                     context.eventBus().post(Events.FeatureInstalled(displayName))
                 } catch (_: Throwable) {
                 }
             } catch (e: Throwable) {
+                RuntimeStats.install(id, installStart, "安装失败 · ${e.javaClass.simpleName}")
                 HLog.e("$TAG 功能安装失败: $displayName, error=$e", e)
             }
         }
         DexInstallScheduler.markDexBridgeReady()
+        RuntimeStats.finish(start)
     }
 
     fun notifyConfigChanged(context: FeatureContext, featureId: String?, key: String?) {

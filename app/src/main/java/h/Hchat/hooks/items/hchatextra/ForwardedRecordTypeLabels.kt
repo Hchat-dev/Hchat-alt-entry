@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.hchatextra
 
-import h.Hchat.hooks.core.MethodHook
 import io.github.libxposed.api.XposedInterface.HookHandle
 import android.app.Activity
 import android.content.Context
@@ -51,34 +50,33 @@ internal class ForwardedRecordTypeLabels(
         if (unhook != null) return true
         return try {
             val targets = locate() ?: return false
-            unhook = HookRegistry.get().hook(targets.bind, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (Looper.myLooper() != Looper.getMainLooper()) return
-                    (param.args.getOrNull(1) as? View)?.let(::clearRow)
+            unhook = HookRegistry.get().intercept(targets.bind, "hchat_extra.forwarded_record_type") { chain ->
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    runCatching { (chain.args.getOrNull(1) as? View)?.let(::clearRow) }
+                        .onFailure { logFailure("聊天记录类型绑定前置清理失败", it) }
                 }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (destroyed || param.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return
-                    val row = param.result as? View ?: return
-                    clearRow(row)
-                    val activity = activity(row.context) ?: return
-                    if (!targets.detail.isInstance(activity)) return
-                    val adapter = param.thisObject as? BaseAdapter ?: return
-                    adapters[adapter] = true
-                    if (!enabled()) return
-                    try {
-                        val position = param.args.getOrNull(0) as? Int ?: return
-                        // BaseAdapter.getItem is the verified bridge to the same dataitem used by getView.
-                        val item = adapter.getItem(position) ?: return
-                        if (!targets.dataType.declaringClass.isInstance(item)) return
-                        val type = KavaReflector.readField(targets.dataType, item) as? Int
-                            ?: throw IllegalStateException("record datatype read failed: ${targets.dataType}")
-                        bindLabel(row, type)
-                    } catch (error: Throwable) {
-                        logFailure("聊天记录类型绑定失败: ${targets.bind}", error)
-                    }
+                val result = chain.proceed()
+                if (destroyed || Looper.myLooper() != Looper.getMainLooper()) return@intercept result
+                val row = result as? View ?: return@intercept result
+                clearRow(row)
+                val activity = activity(row.context) ?: return@intercept result
+                if (!targets.detail.isInstance(activity)) return@intercept result
+                val adapter = chain.thisObject as? BaseAdapter ?: return@intercept result
+                adapters[adapter] = true
+                if (!enabled()) return@intercept result
+                try {
+                    val position = chain.args.getOrNull(0) as? Int ?: return@intercept result
+                    // BaseAdapter.getItem is the verified bridge to the same dataitem used by getView.
+                    val item = adapter.getItem(position) ?: return@intercept result
+                    if (!targets.dataType.declaringClass.isInstance(item)) return@intercept result
+                    val type = KavaReflector.readField(targets.dataType, item) as? Int
+                        ?: throw IllegalStateException("record datatype read failed: ${targets.dataType}")
+                    bindLabel(row, type)
+                } catch (error: Throwable) {
+                    logFailure("聊天记录类型绑定失败: ${targets.bind}", error)
                 }
-            })
+                result
+            }
             true
         } catch (error: Throwable) {
             logger("聊天记录类型Hook安装失败", error)

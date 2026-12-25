@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.moments
 
-import h.Hchat.hooks.core.MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -69,26 +68,31 @@ private class MomentsUploadTailHooker(
         val sdkAppName = finder.snsSetSdkAppNameMethod ?: return false
         if (Modifier.isAbstract(commit.modifiers) || commit.declaringClass.isInterface) return false
         return runCatching {
-            HookRegistry.get().hook(commit, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!prefs.getBoolean(
+            HookRegistry.get().intercept(commit, "${MomentsUploadTailFeature.ID}.commit") { chain ->
+                try {
+                    if (prefs.getBoolean(
                             MomentsUploadTailSettings.KEY_ENABLE,
                             MomentsUploadTailSettings.DEFAULT_ENABLE
                         )
-                    ) return
-                    val id = prefs.getString(
-                        MomentsUploadTailSettings.KEY_SDK_ID,
-                        MomentsUploadTailSettings.DEFAULT_SDK_ID
-                    ).orEmpty().trim()
-                    val name = prefs.getString(
-                        MomentsUploadTailSettings.KEY_SDK_APP_NAME,
-                        MomentsUploadTailSettings.DEFAULT_SDK_APP_NAME
-                    ).orEmpty().trim()
-                    if (id.isBlank() || name.isBlank()) return
-                    KavaReflector.invoke(sdkId, param.thisObject, id)
-                    KavaReflector.invoke(sdkAppName, param.thisObject, name)
+                    ) {
+                        val id = prefs.getString(
+                            MomentsUploadTailSettings.KEY_SDK_ID,
+                            MomentsUploadTailSettings.DEFAULT_SDK_ID
+                        ).orEmpty().trim()
+                        val name = prefs.getString(
+                            MomentsUploadTailSettings.KEY_SDK_APP_NAME,
+                            MomentsUploadTailSettings.DEFAULT_SDK_APP_NAME
+                        ).orEmpty().trim()
+                        if (id.isNotBlank() && name.isNotBlank()) {
+                            KavaReflector.invoke(sdkId, chain.thisObject, id)
+                            KavaReflector.invoke(sdkAppName, chain.thisObject, name)
+                        }
+                    }
+                } catch (error: Throwable) {
+                    logger("朋友圈上传尾巴前置回调失败", error)
                 }
-            })
+                chain.proceed()
+            }
             installed = true
             true
         }.onFailure {

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.membertitle
 
-import h.Hchat.hooks.core.MethodHook
 import android.text.SpannableStringBuilder
 import android.view.View
 import android.widget.TextView
@@ -61,11 +60,12 @@ class MemberTitleRenderer(
         if (usernameBindInstalled) return true
         val method = locateUsernameBindMethod() ?: return false
         return try {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    handleUsernameBind(param)
-                }
-            })
+            HookRegistry.get().intercept(method, "member_title.username_bind") { chain ->
+                val result = chain.proceed()
+                runCatching { handleUsernameBind(chain) }
+                    .onFailure { logger("群成员头衔绑定失败", it) }
+                result
+            }
             usernameBindInstalled = true
             true
         } catch (e: Throwable) {
@@ -74,11 +74,11 @@ class MemberTitleRenderer(
         }
     }
 
-    private fun handleUsernameBind(param: MethodHook.MethodHookParam) {
+    private fun handleUsernameBind(chain: io.github.libxposed.api.XposedInterface.Chain) {
         if (!store.isEnabled()) return
         val roomId = currentRoomId()
         if (!isRoom(roomId)) return
-        val args = param.args ?: return
+        val args = chain.args
         val holder = args.firstOrNull() ?: return
         val tv = findUserTextView(holder) ?: return
         var msg: Any? = null

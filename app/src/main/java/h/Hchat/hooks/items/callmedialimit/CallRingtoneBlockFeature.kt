@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.callmedialimit
 
-import h.Hchat.hooks.core.MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -86,25 +85,33 @@ private class CallRingtoneBlockHooker(
                 hookDirectionMethod(method, MULTI_TALK_OUTGOING_ARGUMENT_INDEX)
             }
             coreAccesses.forEach { access ->
-                HookRegistry.get().hook(access.start, object : MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val roomRole = param.args?.getOrNull(3) as? Boolean ?: return
-                        val outgoing = !roomRole
-                        if (!shouldBlock(outgoing)) return
-                        val requestId = param.args?.getOrNull(0) as? Long ?: return
+                HookRegistry.get().intercept(
+                    access.start,
+                    "${CallRingtoneBlockFeature.ID}.core_start"
+                ) { chain ->
+                    val roomRole = chain.args.getOrNull(3) as? Boolean
+                    val requestId = chain.args.getOrNull(0) as? Long
+                    val blocked = roomRole != null && runCatching { shouldBlock(roomRole == false) }
+                        .onFailure { logger("读取通话铃声方向失败", it) }
+                        .getOrDefault(false)
+                    if (roomRole == null || requestId == null || !blocked) {
+                        chain.proceed()
+                    } else {
                         runCatching {
                             KavaReflector.invokeOrThrow(
                                 access.acknowledge,
-                                param.thisObject,
+                                chain.thisObject,
                                 requestId
                             )
-                        }.onSuccess {
-                            param.result = null
-                        }.onFailure {
-                            logCoreAcknowledgeFailure(access.start, it)
-                        }
+                        }.fold(
+                            onSuccess = { null },
+                            onFailure = {
+                                logCoreAcknowledgeFailure(access.start, it)
+                                chain.proceed()
+                            }
+                        )
                     }
-                })
+                }
             }
             installed = true
             true
@@ -115,12 +122,16 @@ private class CallRingtoneBlockHooker(
     }
 
     private fun hookDirectionMethod(method: Method, outgoingArgumentIndex: Int) {
-        HookRegistry.get().hook(method, object : MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                val outgoing = param.args?.getOrNull(outgoingArgumentIndex) as? Boolean ?: return
-                if (shouldBlock(outgoing)) param.result = null
-            }
-        })
+        HookRegistry.get().intercept(
+            method,
+            "${CallRingtoneBlockFeature.ID}.direction.$outgoingArgumentIndex"
+        ) { chain ->
+            val outgoing = chain.args.getOrNull(outgoingArgumentIndex) as? Boolean
+            val blocked = outgoing != null && runCatching { shouldBlock(outgoing) }
+                .onFailure { logger("读取通话铃声方向失败", it) }
+                .getOrDefault(false)
+            if (blocked) null else chain.proceed()
+        }
     }
 
     private fun locateDirectionMethods(): List<Method> {

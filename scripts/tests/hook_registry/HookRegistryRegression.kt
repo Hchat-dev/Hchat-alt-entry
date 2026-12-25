@@ -1,4 +1,9 @@
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.HookMonitor
+import h.Hchat.hooks.core.FeatureContext
+import h.Hchat.hooks.core.LiveHookFeature
+import h.Hchat.hooks.core.RuntimeStats
+import h.Hchat.hooks.core.ReloadReport
 import h.Hchat.hooks.core.MethodHook
 import h.Hchat.utils.HLog
 import io.github.libxposed.api.XposedInterface
@@ -124,6 +129,87 @@ private fun verifyChain(framework: Framework) {
     check(broken.intercept(Call { "original" }) == "original")
     check(runCatching { broken.intercept(Call { throw original }) }.exceptionOrNull() === original)
     check(framework.failures == List(4) { replacement })
+}
+
+private fun verifyLiveFeature(registry: HookRegistry) {
+    val host = android.content.Context(java.io.File("."))
+    val context = FeatureContext(host)
+    var enabled = false
+    val feature = object : LiveHookFeature("prefs", "toggle") {
+        override fun featureId() = "feature"
+        override fun enabled(context: FeatureContext) = enabled
+        override fun installHooks(context: FeatureContext): Boolean {
+            registry.intercept(target, "named") { it.proceed() }
+            return true
+        }
+    }
+    val prefs = host.preferences
+    RuntimeStats.begin()
+    RuntimeStats.init("feature", "feature", System.nanoTime(), true)
+    feature.install(context)
+    check(!registry.hasOwner("feature"))
+    val listener = prefs.listeners.single()
+    val other = registry.hook(target, object : MethodHook() {}) as Handle
+    repeat(100) {
+        enabled = true
+        listener.onSharedPreferenceChanged(prefs, "unrelated")
+        check(registry.size() == 1)
+        listener.onSharedPreferenceChanged(prefs, "toggle")
+        check(registry.size() == 2 && registry.hasOwner("feature"))
+        check(RuntimeStats.snapshot().single().state == "已开启")
+        enabled = false
+        listener.onSharedPreferenceChanged(prefs, null)
+        check(!registry.hasOwner("feature") && other.active)
+    }
+    registry.unhookAll()
+    enabled = true
+    listener.onSharedPreferenceChanged(prefs, "toggle")
+    check(registry.size() == 0)
+    feature.onFeatureDestroy(context)
+    check(prefs.listeners.isEmpty())
+    listener.onSharedPreferenceChanged(prefs, "toggle")
+    check(registry.size() == 0)
+    println("PASS: 100 live toggles, unrelated hook retained, stale listener blocked and unregistered")
+}
+
+private fun verifyDiagnostics(registry: HookRegistry) {
+    val one = registry.withOwner("first") {
+        val handle = registry.hook(target, object : MethodHook() {}) as Handle
+        registry.withOwner("second") { registry.intercept(target, "test") { it.proceed() } }
+        check(registry.currentOwner() == "first")
+        handle
+    }
+    check(registry.currentOwner() == null && registry.size() == 2)
+    check(registry.unhookOwner("first") && !one.active && registry.hasOwner("second"))
+    val other = registry.intercept(target, "test") { it.proceed() } as Handle
+    check(registry.size() == 1 && !registry.hasOwner("second"))
+    check(registry.replacements() == 1)
+    check(!HookMonitor.sampling)
+    check(other.callback.intercept(Call { it }) == 1)
+    check(registry.hooks().single().samples == 0L)
+    HookMonitor.sampling = true
+    val original = IllegalStateException("host")
+    repeat(65) {
+        check(runCatching { other.callback.intercept(Call { throw original }) }.exceptionOrNull() === original)
+    }
+    val info = registry.hooks().single()
+    check(info.samples == 2L && info.errors == 0 && info.totalNanos >= info.peakNanos)
+    HookMonitor.sampling = false
+    registry.unhook(other)
+    val broken = registry.hook(target, object : MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) { error("module callback") }
+    }) as Handle
+    repeat(6) { check(broken.callback.intercept(Call { it }) == 1) }
+    check(registry.hooks().single().let { it.errors == 5 && it.cooling })
+    registry.unhook(broken)
+    val report = ReloadReport()
+    check(report.attempt("off", { false }) { error("disabled") })
+    check(report.attempt("on", { true }) { registry.intercept(target, "keep") { it.proceed() }; true })
+    check(!report.attempt("partial", { true }) { registry.intercept(target, "drop") { it.proceed() }; false })
+    check(!report.complete && report.summary().contains("部分成功"))
+    check(registry.size() == 1 && registry.hasOwner("on") && !registry.hasOwner("partial"))
+    registry.unhookAll()
+    println("PASS: owner boundaries, sampling, downstream errors, callback cooldown and partial reload cleanup")
 }
 
 private fun verifyHotReload(registry: HookRegistry, framework: Framework, blocked: Boolean) {
@@ -252,12 +338,15 @@ fun main(args: Array<String>) {
         return
     }
     verifyChain(framework)
+    verifyDiagnostics(registry)
+    verifyLiveFeature(registry)
     val method = String::class.java.getMethod("length")
     val callback = object : MethodHook() {}
     val permanent = registry.hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {}) as Handle
     check(framework.priority == XposedInterface.PRIORITY_HIGHEST)
     framework.failAfter = 1
     check(runCatching { registry.hookAllMethods(String::class.java, "substring", callback) }.isFailure)
+    check(registry.failures().single().contains("substring"))
     check(registry.size() == 1 && framework.lastHandle?.active == false)
     framework.failAfter = null
     val constructors = registry.hookAllConstructors(String::class.java, callback)

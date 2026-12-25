@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.quickread
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -56,20 +55,20 @@ private class QuickMarkReadDragController(
         if (installed) return true
         val methods = collectDispatchMethods()
         if (methods.isEmpty()) return false
-        val callback = object : MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                val activity = param.thisObject as? Activity ?: return
-                val event = param.args?.getOrNull(0) as? MotionEvent ?: return
-                if (handleTouch(activity, event)) {
-                    param.result = true
-                }
-            }
-        }
         var hookedCount = 0
         var lastError: Throwable? = null
         for (method in methods) {
             runCatching {
-                HookRegistry.get().hook(method, callback)
+                HookRegistry.get().intercept(method, "${QuickMarkReadFeature.ID}.dispatch_touch") { chain ->
+                    val activity = chain.thisObject as? Activity
+                    val event = chain.args.getOrNull(0) as? MotionEvent
+                    val handled = if (activity != null && event != null) {
+                        runCatching { handleTouch(activity, event) }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                    if (handled) true else chain.proceed()
+                }
                 hookedCount++
             }.onFailure {
                 lastError = it

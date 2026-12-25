@@ -13,8 +13,11 @@ public interface XposedInterface {
         Executable getExecutable();
         Object getThisObject();
         List<Object> getArgs();
+        default Object getArg(int index) { return getArgs().get(index); }
         Object proceed() throws Throwable;
         Object proceed(Object[] args) throws Throwable;
+        default Object proceedWith(Object receiver) throws Throwable { return proceed(); }
+        default Object proceedWith(Object receiver, Object[] args) throws Throwable { return proceed(args); }
     }
 
     interface Hooker {

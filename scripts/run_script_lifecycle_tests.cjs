@@ -30,10 +30,15 @@ function reloadFeature(folder, type, id, installer) {
 const tests = [
     ['hooks', 'HookRegistryRegressionKt', [
         'app/src/main/java/h/Hchat/hooks/core/HookRegistry.kt',
+        'app/src/main/java/h/Hchat/hooks/core/HookMonitor.kt',
         'app/src/main/java/h/Hchat/hooks/core/MainHotReload.kt',
+        'app/src/main/java/h/Hchat/hooks/core/ReloadReport.kt',
+        'app/src/main/java/h/Hchat/hooks/core/RuntimeStats.kt',
+        'app/src/main/java/h/Hchat/hooks/core/LiveHookFeature.kt',
         'scripts/tests/message_block/ReflectionStub.kt',
         'scripts/tests/hook_registry/ReloadContext.kt',
         'scripts/tests/hook_registry/ReloadPreferences.kt',
+        'scripts/tests/hook_registry/LiveFeatureStub.kt',
         'scripts/tests/hook_registry/MainHotReloadRegression.kt',
         reloadFeature('tablet', 'WeChatTabletFeature', 'tablet'),
         reloadFeature('hotupdate', 'DisableHotUpdateFeature', 'disable_hot_update'),
@@ -55,6 +60,13 @@ const tests = [
     ['messages', 'h.Hchat.hooks.items.script.MessageRegressionKt', [
         'app/src/main/java/h/Hchat/hooks/items/script/ScriptMessageHook.kt',
         ...['AndroidStub', 'HLogStub', 'FeatureStub', 'FinderStub', 'MessageApiStub', 'ScriptRuntimeStub', 'MessageRegression'].map(name => stub + name + '.kt')
+    ]],
+    ['reload-feedback', 'ReloadFeedbackRegressionKt', [
+        'app/src/main/java/h/Hchat/reload/ReloadFeedback.kt',
+        'scripts/tests/reload_feedback/AndroidContext.kt',
+        'scripts/tests/reload_feedback/AndroidOs.kt',
+        'scripts/tests/reload_feedback/HLogStub.kt',
+        'scripts/tests/reload_feedback/ReloadFeedbackRegression.kt'
     ]]
 ];
 function run(args, command = java) {

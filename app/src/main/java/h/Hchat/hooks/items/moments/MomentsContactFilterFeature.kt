@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.moments
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.SharedPreferences
 import android.os.Bundle
@@ -68,11 +67,12 @@ class MomentsContactFilterFeature : BaseFeature() {
             Bundle::class.java
         ) ?: return false
         return runCatching {
-            HookRegistry.get().hook(onCreate, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    bindFilterMenu(param.thisObject as? Activity ?: return)
-                }
-            })
+            HookRegistry.get().intercept(onCreate, "${MomentsContactFilterFeature.ID}.timeline.on_create") { chain ->
+                val result = chain.proceed()
+                runCatching { bindFilterMenu(chain.thisObject as? Activity ?: return@runCatching) }
+                    .onFailure { logError("朋友圈过滤菜单绑定失败", it) }
+                result
+            }
             true
         }.getOrElse {
             logError("朋友圈过滤快捷入口安装失败: $className", it)

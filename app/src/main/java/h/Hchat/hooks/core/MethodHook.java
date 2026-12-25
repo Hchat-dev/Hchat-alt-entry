@@ -28,10 +28,15 @@ public abstract class MethodHook implements XposedInterface.Hooker {
 
     @Override
     public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+        return invoke(chain, null);
+    }
+
+    final Object invoke(XposedInterface.Chain chain, Runnable onError) throws Throwable {
         MethodHookParam param = new MethodHookParam(chain);
         try {
             beforeHookedMethod(param);
         } catch (Throwable error) {
+            if (onError != null) onError.run();
             HLog.e("[Hchat:Hook] before 回调失败: " + param.method, error);
             param.returnEarly = false;
         }
@@ -47,6 +52,7 @@ public abstract class MethodHook implements XposedInterface.Hooker {
         try {
             afterHookedMethod(param);
         } catch (Throwable error) {
+            if (onError != null) onError.run();
             HLog.e("[Hchat:Hook] after 回调失败: " + param.method, error);
             param.result = result;
             param.throwable = throwable;

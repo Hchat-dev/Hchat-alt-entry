@@ -310,13 +310,17 @@ private class CustomBottomBarRuntime(
             return
         }
         runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val view = param.thisObject as? View ?: return
-                    if (!isBottomBlurSuppressed(view.rootView)) return
-                    clearBottomBlurView(view, invalidate = false)
+            HookRegistry.get().intercept(method, "${CustomBottomBarFeature.ID}.frosted_draw") { chain ->
+                runCatching {
+                    val view = chain.thisObject as? View
+                    if (view != null && isBottomBlurSuppressed(view.rootView)) {
+                        clearBottomBlurView(view, invalidate = false)
+                    }
+                }.onFailure {
+                    logger("微信底部磨砂绘制回调失败: ${method.toGenericString()}", it)
                 }
-            })
+                chain.proceed()
+            }
             frostedDrawHookInstalled = true
         }.onFailure {
             logger("微信底部磨砂绘制 Hook 安装失败: ${method.toGenericString()}", it)

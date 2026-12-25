@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.ui;
 
-import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -83,12 +82,10 @@ public final class WeChatActivityStartApi {
         int count = 0;
         for (Method method : KavaReflector.declaredMethods(clazz)) {
             if (!isStartMethod(method)) continue;
-            HookRegistry.get().hook(method, new MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    Intent intent = findIntent(param.args);
-                    if (intent != null) dispatch(intent, param.thisObject, method);
-                }
+            HookRegistry.get().intercept(method, "wechat.activity_start." + method.getName(), chain -> {
+                Intent intent = findIntent(chain.getArgs());
+                if (intent != null) dispatch(intent, chain.getThisObject(), method);
+                return chain.proceed();
             });
             count++;
         }
@@ -109,7 +106,7 @@ public final class WeChatActivityStartApi {
         return false;
     }
 
-    private Intent findIntent(Object[] args) {
+    private Intent findIntent(java.util.List<Object> args) {
         if (args == null) return null;
         for (Object arg : args) {
             if (arg instanceof Intent) return (Intent) arg;

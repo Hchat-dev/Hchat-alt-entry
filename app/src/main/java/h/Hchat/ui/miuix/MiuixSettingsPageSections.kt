@@ -1578,7 +1578,7 @@ internal fun SkipMiniProgramVideoAdsMiuixPage(
                     SwitchRow(
                         checked = enabled,
                         title = "跳过小程序视频广告",
-                        summary = "自动跳过小程序视频广告",
+                        summary = "主进程切换免重启，已打开的小程序请重载对应进程或重启微信",
                         onCheckedChange = {
                             enabled = it
                             sp.edit().putBoolean(

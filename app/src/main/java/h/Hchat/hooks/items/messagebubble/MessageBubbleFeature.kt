@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.messagebubble
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -31,7 +30,6 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.util.ArrayDeque
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -76,7 +74,6 @@ private class MessageBubbleRenderer(
     private val holderWithoutMainContainerMethod = ConcurrentHashMap.newKeySet<Class<*>>()
     private val messageNestedFieldCache = ConcurrentHashMap<Class<*>, List<Field>>()
     private val nativeMessageClassCache = ConcurrentHashMap<Class<*>, Boolean>()
-    private val bindStates = ThreadLocal<ArrayDeque<BindState>>()
     private val bubbleViewIds by lazy {
         BUBBLE_VIEW_RESOURCES.associateWith { name ->
             context.hostContext().resources.getIdentifier(name, "id", HOST_PACKAGE)
@@ -103,23 +100,22 @@ private class MessageBubbleRenderer(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val state = captureBindState(param.args)
-                    state.root?.let(::restoreBoundBubble)
-                    val stack = bindStates.get() ?: ArrayDeque<BindState>().also(bindStates::set)
-                    stack.addLast(state)
+            HookRegistry.get().intercept(method, MessageBubbleFeature.ID) { chain ->
+                val args = chain.args
+                val state = captureBindState(args)
+                val root = state.root ?: return@intercept chain.proceed()
+                restoreBoundBubble(root)
+                try {
+                    chain.proceed()
+                } finally {
+                    try {
+                        val holder = root.tag?.takeIf(::isNativeMessageHolder) ?: state.nativeHolder
+                        applyBubble(args, if (holder === state.nativeHolder) state else state.copy(nativeHolder = holder))
+                    } catch (error: Throwable) {
+                        HLog.e("$TAG 应用气泡失败", error)
+                    }
                 }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val stack = bindStates.get()
-                    val state = stack?.pollLast() ?: return
-                    if (stack.isEmpty()) bindStates.remove()
-                    val boundHolder = state.root?.tag?.takeIf(::isNativeMessageHolder)
-                        ?: state.nativeHolder
-                    applyBubble(param.args, state.copy(nativeHolder = boundHolder))
-                }
-            })
+            }
             adapterBindInstalled = true
             true
         }.getOrElse {
@@ -128,9 +124,8 @@ private class MessageBubbleRenderer(
         }
     }
 
-    private fun captureBindState(args: Array<Any?>?): BindState {
-        val holder = args?.firstOrNull { it != null && findRootView(it) != null }
-        val root = holder?.let(::findRootView)
+    private fun captureBindState(args: List<Any?>): BindState {
+        val root = args.firstNotNullOfOrNull { it?.let(::findRootView) }
         val nativeHolder = root?.tag?.takeIf(::isNativeMessageHolder)
         return BindState(root, nativeHolder)
     }
@@ -143,7 +138,7 @@ private class MessageBubbleRenderer(
         root.setTag(R.id.hchat_message_bubble_target, null)
     }
 
-    private fun applyBubble(args: Array<Any?>?, state: BindState) {
+    private fun applyBubble(args: List<Any?>, state: BindState) {
         val root = state.root ?: return
         val message = resolveNativeMessageFromArgs(args)
         val messageType = message?.let {
@@ -1033,8 +1028,7 @@ private class MessageBubbleRenderer(
         view.invalidate()
     }
 
-    private fun resolveNativeMessageFromArgs(args: Array<Any?>?): Any? {
-        args ?: return null
+    private fun resolveNativeMessageFromArgs(args: List<Any?>): Any? {
         for (index in 1 until args.size) {
             resolveNativeMessage(args[index])?.let { return it }
         }

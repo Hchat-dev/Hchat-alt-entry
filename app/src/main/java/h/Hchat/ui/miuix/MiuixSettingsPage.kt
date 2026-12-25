@@ -472,7 +472,7 @@ import h.Hchat.hooks.items.selectedmessages.SelectedMessagesFeature
 import h.Hchat.hooks.items.selectedmessages.SelectedMessagesRuntimeCoordinator
 import h.Hchat.hooks.items.selectedmessages.SelectedMessagesSettings
 import h.Hchat.hooks.items.settings.PluginAgentEntryProvider
-import h.Hchat.hooks.core.MainHotReload
+import h.Hchat.hooks.items.settings.ReloadSettingsProvider
 import h.Hchat.hooks.items.settings.SettingsEntrySettings
 import h.Hchat.hooks.items.settings.SettingsFeature
 import h.Hchat.hooks.items.shortvideo.FinderMediaDownloadFeature
@@ -1284,6 +1284,7 @@ object MiuixSettingsPage {
                                 FeatureSettingsPage(
                                     context = activity,
                                     provider = targetPage.provider,
+                                    onOpenReload = { openDetail(DetailPage.Feature(ReloadSettingsProvider())) },
                                     onBack = {
                                         popDetail()
                                     },
@@ -3258,7 +3259,7 @@ internal fun entertainmentFeatureGroups(
         ),
         FeatureGroupEntry(
             title = "调试",
-            providers = entertainmentProviders.filterByIds(CrashReportSettingsProvider.ID)
+            providers = entertainmentProviders.filterByIds(ReloadSettingsProvider.ID, CrashReportSettingsProvider.ID)
         )
     ).filter { it.providers.isNotEmpty() }
 }
@@ -3957,8 +3958,10 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
             "模糊半径", "折射强度", "边缘色散", "白玻璃", "自适应浅色"
         )
         RoundAvatarFeature.ID -> listOf("圆角头像", "圆形头像", "头像圆角", "头像弧度", "朋友圈头像", "公众号头像", "通知头像")
+        ReloadSettingsProvider.ID -> listOf(
+            "主进程热重载", "热重载管理", "远程设置", "调试模式", "API 102", "Hook", "性能采样", "启动耗时", "缓存统计"
+        )
         SettingsFeature.ID -> listOf(
-            "主进程热重载", "热重载管理", "远程设置", "调试模式", "API 102",
             "设置入口",
             "微信设置入口",
             "加号菜单入口",
@@ -4625,6 +4628,7 @@ internal fun FeatureSettingsPage(
     context: Context,
     provider: FeatureSettingsProvider,
     onBack: () -> Unit,
+    onOpenReload: () -> Unit,
     onOpenScriptPluginAgent: () -> Unit = {},
     onOpenScriptPluginMarket: () -> Unit = {},
     onOpenScriptPluginManager: () -> Unit = {}
@@ -4657,7 +4661,8 @@ internal fun FeatureSettingsPage(
         AutoViewOriginalFeature.ID -> AutoViewOriginalMiuixPage(context, provider, onBack)
         RemoveForwardLimitFeature.ID -> RemoveForwardLimitMiuixPage(context, provider, onBack)
         AtAllNotificationBlockFeature.ID -> AtAllNotificationBlockMiuixPage(context, provider, onBack)
-        SettingsFeature.ID -> SettingsEntryMiuixPage(context, provider, onBack)
+        SettingsFeature.ID -> SettingsEntryMiuixPage(context, provider, onBack, onOpenReload)
+        ReloadSettingsProvider.ID -> ReloadDiagnosticsPage(context, onBack)
         PluginAgentEntryProvider.ID -> PluginAgentEntryMiuixPage(context, provider, onBack)
         FloatingShortcutFeature.ID -> FloatingShortcutMiuixPage(context, provider, onBack)
         MessageDetailsSettingsProvider.FEATURE_ID -> MessageDetailsConfigPage(
@@ -5368,7 +5373,7 @@ internal fun StatusTextLimitMiuixPage(
                         sp,
                         StatusTextLimitSettings.KEY_ENABLE,
                         "解除状态词长度限制",
-                        "开启后个人状态词可超过微信默认 10 字限制",
+                        "切换后免重启，重新打开个人状态编辑页生效",
                         StatusTextLimitSettings.DEFAULT_ENABLE
                     )
                 }
@@ -9092,7 +9097,7 @@ internal fun RemoveMomentsAdsMiuixPage(
                         sp,
                         RemoveMomentsAdsSettings.KEY_ENABLE,
                         "去除朋友圈广告",
-                        "阻止朋友圈广告信息解析和展示",
+                        "切换后免重启，对新加载的朋友圈内容生效",
                         RemoveMomentsAdsSettings.DEFAULT_ENABLE
                     )
                 }
@@ -9691,10 +9696,10 @@ internal fun HideChatMenuMiuixPage(
 internal fun SettingsEntryMiuixPage(
     context: Context,
     provider: FeatureSettingsProvider,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenReload: () -> Unit
 ) {
     val sp = remember { HchatStorage.preferences(context, SettingsEntrySettings.PREFS_NAME) }
-    var reloadRequested by remember { mutableStateOf(MainHotReload.requested(context)) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -9737,31 +9742,7 @@ internal fun SettingsEntryMiuixPage(
             item { SmallTitle(text = "调试（实验性）") }
             item {
                 SettingsCard {
-                    SwitchRow(
-                        checked = reloadRequested,
-                        title = "下次启动启用主进程热重载",
-                        summary = "仅本次重启后进入调试模式。主进程只加载部分功能，暂停设置入口和脚本。覆盖安装新版可触发热重载，再次重启微信恢复全部功能。"
-                    ) { checked ->
-                        if (checked && !MainHotReload.canStart(context)) {
-                            Toast.makeText(context, "请先同意协议并关闭平板模式和屏蔽热更新", Toast.LENGTH_LONG).show()
-                        } else if (MainHotReload.request(context, checked)) {
-                            reloadRequested = checked
-                        } else {
-                            Toast.makeText(context, "保存热重载设置失败", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    InsetDivider()
-                    ActionRow("热重载管理", "打开模块端，查看微信进程版本、设置权限或手动重载") {
-                        runCatching {
-                            context.startActivity(Intent().apply {
-                                setClassName(BuildConfig.APPLICATION_ID, "h.Hchat.reload.ReloadActivity")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                        }.onFailure {
-                            h.Hchat.utils.HLog.e("[Hchat:Reload] 打开模块管理页失败", it)
-                            Toast.makeText(context, "无法打开管理页，请确认已安装新版 Hchat", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    ActionRow("热重载", "已移至娱乐 → 调试，点此查看预约与性能诊断", onOpenReload)
                 }
             }
         }

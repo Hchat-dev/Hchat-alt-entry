@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.liquidglassmenu
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -80,18 +79,17 @@ private class LiquidGlassMenuController(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(tryShowMethod, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val instance = param.thisObject ?: return
+            HookRegistry.get().intercept(tryShowMethod, "${LiquidGlassMenuFeature.ID}.try_show") { chain ->
+                val result = chain.proceed()
+                runCatching {
+                    val instance = chain.thisObject ?: return@runCatching
                     val config = LiquidGlassMenuSettings.read(prefs)
-                    if (!config.enabled) return
-                    runCatching {
-                        styleShowingPopups(instance, config)
-                    }.onFailure { error ->
-                        HLog.e("$TAG 应用长按菜单液态玻璃失败: ${error.message}", error)
-                    }
+                    if (config.enabled) styleShowingPopups(instance, config)
+                }.onFailure { error ->
+                    HLog.e("$TAG 应用长按菜单液态玻璃失败: ${error.message}", error)
                 }
-            })
+                result
+            }
             installed = true
             true
         }.getOrElse { error ->

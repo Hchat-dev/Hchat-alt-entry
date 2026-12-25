@@ -49,18 +49,15 @@ object MainHotReload {
 
     @JvmStatic
     fun install(context: Context, loader: ClassLoader): Boolean {
+        return install(context, loader, ReloadReport())
+    }
+
+    @JvmStatic
+    fun install(context: Context, loader: ClassLoader, report: ReloadReport): Boolean {
         val config = ConfigStore(context)
-        val installed = mutableListOf<String>()
-        val failed = mutableListOf<String>()
 
         fun feature(id: String, enabled: () -> Boolean, install: () -> Boolean) {
-            try {
-                if (!config.getGlobalBoolean(id + "_enabled", true) || !enabled()) return
-                if (install()) installed.add(id) else failed.add(id)
-            } catch (error: Throwable) {
-                failed.add(id)
-                HLog.e("$TAG 安装失败: $id", error)
-            }
+            report.attempt(id, { config.getGlobalBoolean(id + "_enabled", true) && enabled() }, install)
         }
 
         feature(RemoveMomentsAdsFeature.ID, { RemoveMomentsAdsFeature.isEnabled(context) }) {
@@ -91,8 +88,8 @@ object MainHotReload {
             FakeScanCameraFeature.installCached(context, loader)
         }
 
-        HLog.i("$TAG 主进程调试模式已启动，再次重启恢复完整功能。已安装: $installed")
-        if (failed.isNotEmpty()) HLog.e("$TAG 缓存未命中或安装失败: $failed")
-        return failed.isEmpty()
+        if (report.complete) HLog.i("$TAG 主进程调试模式：${report.summary()}")
+        else HLog.e("$TAG 主进程调试模式：${report.summary()}")
+        return report.complete
     }
 }

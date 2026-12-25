@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.groupleave
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
@@ -60,13 +59,20 @@ object GroupLeaveMonitorHighlighter {
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val original = param.args?.getOrNull(0) as? CharSequence ?: return
-                    val highlighted = highlight(context, original) ?: return
-                    param.args[0] = highlighted
-                }
-            })
+            HookRegistry.get().intercept(
+                method,
+                "${GroupLeaveMonitorFeature.ID}.text_cleanup"
+            ) { chain ->
+                val original = chain.args.getOrNull(0) as? CharSequence
+                    ?: return@intercept chain.proceed()
+                val highlighted = runCatching { highlight(context, original) }
+                    .onFailure { logger("退群监控 wxid 高亮回调失败", it) }
+                    .getOrNull()
+                    ?: return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[0] = highlighted
+                chain.proceed(args)
+            }
             textCleanupInstalled = true
             true
         }.getOrElse {
@@ -232,23 +238,44 @@ object GroupLeaveMonitorHighlighter {
         var lastError: Throwable? = null
         for (method in methods) {
             runCatching {
-                HookRegistry.get().hook(method, object : MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val uri = findHchatUri(param.args) ?: return
-                        val memberId = GroupLeaveMonitorLinks.memberIdFromUri(uri)
-                        if (memberId.isBlank()) return
-                        val viewContext = param.args?.firstOrNull { it is View }?.let { (it as View).context }
+                HookRegistry.get().intercept(
+                    method,
+                    "${GroupLeaveMonitorFeature.ID}.uri_click"
+                ) { chain ->
+                    val uri = runCatching { findHchatUri(chain.args) }
+                        .onFailure { logger("退群监控链接解析失败", it) }
+                        .getOrNull()
+                        ?: return@intercept chain.proceed()
+                    val memberId = runCatching {
+                        GroupLeaveMonitorLinks.memberIdFromUri(uri)
+                    }.onFailure {
+                        logger("退群监控链接成员解析失败", it)
+                    }.getOrNull() ?: return@intercept chain.proceed()
+                    if (memberId.isBlank()) return@intercept chain.proceed()
+                    val viewContext = try {
+                        chain.args.firstOrNull { it is View }
+                            ?.let { (it as View).context }
                             ?: context.hostContext()
-                        openProfile(viewContext, memberId)
-                        param.result = if (method.returnType == java.lang.Boolean.TYPE ||
-                            method.returnType == Boolean::class.javaObjectType
-                        ) {
-                            true
-                        } else {
-                            null
-                        }
+                    } catch (error: Throwable) {
+                        logger("退群监控链接上下文解析失败", error)
+                        return@intercept chain.proceed()
                     }
-                })
+                    val opened = try {
+                        openProfile(viewContext, memberId)
+                        true
+                    } catch (error: Throwable) {
+                        logger("退群监控链接打开资料页失败", error)
+                        false
+                    }
+                    if (!opened) return@intercept chain.proceed()
+                    if (method.returnType == java.lang.Boolean.TYPE ||
+                        method.returnType == Boolean::class.javaObjectType
+                    ) {
+                        true
+                    } else {
+                        null
+                    }
+                }
                 count++
             }.onFailure {
                 lastError = it
@@ -308,7 +335,7 @@ object GroupLeaveMonitorHighlighter {
         return types.size >= 2 && types.any { View::class.java.isAssignableFrom(it) }
     }
 
-    private fun findHchatUri(args: Array<Any?>?): String? {
+    private fun findHchatUri(args: List<Any?>?): String? {
         if (args == null) return null
         for (arg in args) {
             val uri = extractUri(arg)

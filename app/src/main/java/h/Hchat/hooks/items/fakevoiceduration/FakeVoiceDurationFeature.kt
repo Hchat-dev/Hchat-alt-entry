@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.fakevoiceduration
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
@@ -9,6 +8,7 @@ import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.HchatStorage
+import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
@@ -87,12 +87,14 @@ private class FakeVoiceDurationRuntime(
         if (installed) return true
         return runCatching {
             val method = locateRecorderDurationMethod() ?: return false
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!FakeVoiceDurationFeature.isEnabled(context.hostContext())) return
-                    param.result = FakeVoiceDurationFeature.durationMillis(context.hostContext()).toLong()
-                }
-            })
+            HookRegistry.get().intercept(method, "fake_voice_duration.recorder_duration") { chain ->
+                val replacement = runCatching {
+                    if (FakeVoiceDurationFeature.isEnabled(context.hostContext())) {
+                        FakeVoiceDurationFeature.durationMillis(context.hostContext()).toLong()
+                    } else null
+                }.onFailure { HLog.e("伪造语音时长前置回调失败", it) }.getOrNull()
+                replacement ?: chain.proceed()
+            }
             installed = true
             true
         }.getOrElse {

@@ -1,6 +1,9 @@
 package h.Hchat.reload
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Messenger
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import io.github.libxposed.service.HookedTarget
 import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -101,14 +105,25 @@ private fun XposedService.snapshot(): Snapshot {
 }
 
 private suspend fun XposedService.reload(target: HookedTarget): String {
+    val feedback = CompletableDeferred<String>()
+    val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
+        if (message.arg1 == target.pid) {
+            message.data.getString(ReloadFeedback.RESULT)?.take(1024)?.let { feedback.complete(it) }
+        }
+        true
+    })
+    val extras = Bundle().apply { putParcelable(ReloadFeedback.REPLY, reply) }
     val result = withTimeoutOrNull(15_000) {
         suspendCancellableCoroutine<HotReloadResult> { continuation ->
-            hotReloadModule(target, null) { _, result -> continuation.resume(result) }
+            hotReloadModule(target, extras) { _, result -> continuation.resume(result) }
         }
     } ?: return "等待结果超时，请刷新进程列表"
+    val detail = if (result.status() == HotReloadResult.Status.SUCCEEDED || result.status() == HotReloadResult.Status.FAILED) {
+        withTimeoutOrNull(1200) { feedback.await() }
+    } else null
     return when (result.status()) {
-        HotReloadResult.Status.SUCCEEDED -> "框架已完成切换，功能恢复情况请查看 Hchat 日志"
-        HotReloadResult.Status.FAILED -> result.message()?.let { "切换失败：$it" } ?: "旧版本拒绝切换，请检查模式或等待进程空闲"
+        HotReloadResult.Status.SUCCEEDED -> "框架已切换 · " + (detail ?: "未收到恢复报告，请查看微信内的热重载记录或框架日志")
+        HotReloadResult.Status.FAILED -> detail ?: result.message()?.let { "切换失败：$it" } ?: "旧版本拒绝切换，请检查模式或等待进程空闲"
         HotReloadResult.Status.UNSUPPORTED -> "此进程不支持热重载，请重启微信"
         HotReloadResult.Status.IN_PROGRESS -> "该进程正在重载，请稍后刷新"
         HotReloadResult.Status.PROCESS_DIED -> "该进程已退出"
@@ -120,6 +135,7 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
     val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf<Snapshot?>(null) }
     var status by remember { mutableStateOf("") }
+    var lastReport by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     fun run(action: suspend () -> String) {
         if (busy) return
@@ -163,6 +179,12 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
         } else InfoRow("远程设置", "当前框架不支持，沿用本地规则")
     }
     val snapshot = current ?: return
+    if (lastReport.isNotEmpty()) {
+        SmallTitle("最近一次手动请求")
+        SettingsCard {
+            Text(lastReport, Modifier.padding(16.dp), color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp)
+        }
+    }
     SmallTitle("已加载 Hchat 的进程 · ${snapshot.targets.size}")
     SettingsCard {
         if (snapshot.targets.isEmpty()) InfoRow("暂无进程", "启动微信后刷新")
@@ -180,7 +202,13 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
             }
             val label = "版本 ${target.loadedVersionCode} · $state"
             if (allowed && !busy && (target.state == HookedTarget.State.STALE || target.state == HookedTarget.State.FAILED)) {
-                ActionRow(title, "$label · 点击请求重载") { run { service.reload(target) } }
+                ActionRow(title, "$label · 点击请求重载") {
+                    run {
+                        val result = service.reload(target)
+                        withContext(Dispatchers.Main) { lastReport = "$title\n$result" }
+                        "请求已结束，详见手动请求记录"
+                    }
+                }
             } else InfoRow(title, label)
         }
     }

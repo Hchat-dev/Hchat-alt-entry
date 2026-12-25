@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.net;
 
-import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.Context;
 
@@ -58,14 +57,12 @@ public class WeChatNetworkDispatcher {
                 for (Method method : KavaReflector.declaredMethods(queueClass)) {
                     if (!isSendMethodCandidate(method, null) || !hookedQueueMethods.add(method)) continue;
                     try {
-                        HookRegistry.get().hook(method, new MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (dispatcherInstance == null
-                                        || methodPriority(method) > methodPriority(dispatcherMethod)) {
-                                    cacheDispatcher(param.thisObject, method, "网络发包器已缓存");
-                                }
+                        HookRegistry.get().intercept(method, "wechat.network_dispatcher." + method.getName(), chain -> {
+                            if (dispatcherInstance == null
+                                    || methodPriority(method) > methodPriority(dispatcherMethod)) {
+                                cacheDispatcher(chain.getThisObject(), method, "网络发包器已缓存");
                             }
+                            return chain.proceed();
                         });
                         hooked++;
                     } catch (Throwable hookError) {

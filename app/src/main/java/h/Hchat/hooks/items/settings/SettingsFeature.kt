@@ -9,6 +9,7 @@ import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.items.quickread.QuickMarkReadRuntime
 import h.Hchat.hooks.items.quickterminate.QuickTerminateRuntime
 import h.Hchat.ui.FeatureSettingsProvider
+import h.Hchat.ui.SimpleFeatureSettingsProvider
 import h.Hchat.utils.HLog
 
 /**
@@ -24,6 +25,7 @@ class SettingsFeature : Feature {
         context.uiRegistry().registerProvider(SettingsEntryProvider())
         context.uiRegistry().registerProvider(PluginAgentEntryProvider())
         context.uiRegistry().registerProvider(CrashReportSettingsProvider())
+        context.uiRegistry().registerProvider(ReloadSettingsProvider())
     }
 
     @Throws(Throwable::class)
@@ -62,6 +64,14 @@ class SettingsFeature : Feature {
 
     companion object {
         const val ID = "settings"
+    }
+}
+
+class ReloadSettingsProvider : SimpleFeatureSettingsProvider(
+    ID, "热重载", "调试模式、进程管理与性能诊断", FeatureSettingsProvider.CATEGORY_ENTERTAINMENT
+) {
+    companion object {
+        const val ID = "hot_reload"
     }
 }
 

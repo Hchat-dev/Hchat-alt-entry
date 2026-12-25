@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.messageblock
 
-import h.Hchat.hooks.core.MethodHook
 import io.github.libxposed.api.XposedInterface
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -45,27 +44,34 @@ class MessageBlockFeature : BaseFeature() {
                 if (method.returnType != Void.TYPE) continue
                 val addMsgArgIndexes = addMsgArgIndexes(method, parser)
                 if (addMsgArgIndexes.isEmpty()) continue
-                HookRegistry.get().hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val args = param.args ?: return
+                HookRegistry.get().intercept(
+                    method,
+                    "${MessageBlockFeature.ID}.add_message",
+                    XposedInterface.PRIORITY_HIGHEST
+                ) { chain ->
+                    try {
+                        val args = chain.args
                         val settings = MessageBlockSettings(context.hostContext())
-                        if (!settings.isEnabled()) return
-                        val selfWxId = WeChatApis.account()?.selfWxId().orEmpty()
-                        for (index in addMsgArgIndexes) {
-                            val addMsg = args.getOrNull(index) ?: continue
-                            val parsed = runCatching { parser.parseAddMsg(addMsg, selfWxId) }.getOrNull()
-                                ?: continue
-                            if (shouldBlock(settings, parsed)) {
-                                if (KeywordNotificationRuntime.shouldAllowBlockedMessageIntoDatabase(context.hostContext(), parsed)) {
-                                    return
+                        if (settings.isEnabled()) {
+                            val selfWxId = WeChatApis.account()?.selfWxId().orEmpty()
+                            for (index in addMsgArgIndexes) {
+                                val addMsg = args.getOrNull(index) ?: continue
+                                val parsed = runCatching { parser.parseAddMsg(addMsg, selfWxId) }.getOrNull()
+                                    ?: continue
+                                if (shouldBlock(settings, parsed)) {
+                                    if (KeywordNotificationRuntime.shouldAllowBlockedMessageIntoDatabase(context.hostContext(), parsed)) {
+                                        return@intercept chain.proceed()
+                                    }
+                                    postBlockedMessage(context, parsed)
+                                    return@intercept null
                                 }
-                                postBlockedMessage(context, parsed)
-                                param.result = null
-                                return
                             }
                         }
+                    } catch (error: Throwable) {
+                        logError("屏蔽消息前置回调失败", error)
                     }
-                })
+                    chain.proceed()
+                }
                 count++
             }
         }

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.tablet
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import android.content.SharedPreferences
 import android.view.View
@@ -108,13 +107,10 @@ class WeChatTabletFeature : BaseFeature() {
             val key = hookKey(method, fallbackClassLoader)
             synchronized(WeChatTabletFeature::class.java) {
                 if (padHookedLoaders.contains(key)) return
-                HookRegistry.get().hook(method, object : MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        param.result = Throwable().stackTrace.none {
-                            it.className.contains(CHAT_VOICE_STACK)
-                        }
-                    }
-                })
+                HookRegistry.get().intercept(method, "${ID}.pad_check") { chain ->
+                    runCatching { chain.proceed() }
+                    Throwable().stackTrace.none { it.className.contains(CHAT_VOICE_STACK) }
+                }
                 padHookedLoaders.add(key)
             }
         }
@@ -123,12 +119,13 @@ class WeChatTabletFeature : BaseFeature() {
             val key = hookKey(method, fallbackClassLoader)
             synchronized(WeChatTabletFeature::class.java) {
                 if (loginButtonHookedLoaders.contains(key)) return
-                HookRegistry.get().hook(method, object : MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val button = param.args?.firstOrNull() as? Button ?: return
+                HookRegistry.get().intercept(method, "${ID}.login_button") { chain ->
+                    runCatching {
+                        val button = chain.args.firstOrNull() as? Button ?: return@runCatching
                         if (button.visibility != View.VISIBLE) button.visibility = View.VISIBLE
-                    }
-                })
+                    }.onFailure { HLog.e("$TAG 登录按钮回调失败", it) }
+                    chain.proceed()
+                }
                 loginButtonHookedLoaders.add(key)
             }
         }

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.forwardlimit
 
-import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -12,6 +11,7 @@ import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.KavaReflector
+import io.github.libxposed.api.XposedInterface
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
@@ -104,26 +104,39 @@ private class RemoveForwardLimitHooker(
     }
 
     private fun hookLimitMethod(method: Method): Boolean {
-        return hook(method, "转发会话数量限制") {
-            if (isEnabled()) it.result = false
+        return hook(method, "转发会话数量限制", "remove_forward_limit.limit") { chain ->
+            val enabled = runCatching { isEnabled() }
+                .onFailure { logger("读取转发限制开关失败", it) }
+                .getOrDefault(false)
+            if (enabled) false else chain.proceed()
         }
     }
 
     private fun hookContactPageMethod(method: Method): Boolean {
-        return hook(method, "转发完整联系人选择页") { param ->
-            if (!isEnabled()) return@hook
-            val activity = param.thisObject as? Activity ?: return@hook
-            val intent = activity.intent ?: return@hook
-            rewriteForwardLimit(intent)
+        return hook(method, "转发完整联系人选择页", "remove_forward_limit.contact_page") { chain ->
+            val enabled = runCatching { isEnabled() }
+                .onFailure { logger("读取转发联系人页开关失败", it) }
+                .getOrDefault(false)
+            if (enabled) {
+                runCatching { (chain.thisObject as? Activity)?.intent?.let(::rewriteForwardLimit) }
+                    .onFailure { logger("改写转发联系人页参数失败", it) }
+            }
+            chain.proceed()
         }
     }
 
     private fun hookUicConfigMethod(method: Method): Boolean {
-        return hook(method, "新版转发联系人配置") { param ->
-            if (!isEnabled()) return@hook
-            val intent = KavaReflector.invokeMethod(param.thisObject, "getIntent") as? Intent
-                ?: return@hook
-            rewriteForwardLimit(intent)
+        return hook(method, "新版转发联系人配置", "remove_forward_limit.uic_config") { chain ->
+            val enabled = runCatching { isEnabled() }
+                .onFailure { logger("读取新版转发联系人开关失败", it) }
+                .getOrDefault(false)
+            if (enabled) {
+                runCatching {
+                    (KavaReflector.invokeMethod(chain.thisObject, "getIntent") as? Intent)
+                        ?.let(::rewriteForwardLimit)
+                }.onFailure { logger("改写新版转发联系人参数失败", it) }
+            }
+            chain.proceed()
         }
     }
 
@@ -144,15 +157,12 @@ private class RemoveForwardLimitHooker(
     private fun hook(
         method: Method,
         label: String,
-        before: (MethodHook.MethodHookParam) -> Unit
+        id: String,
+        callback: (XposedInterface.Chain) -> Any?
     ): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    before(param)
-                }
-            })
+            HookRegistry.get().intercept(method, id, callback = callback)
             true
         }.getOrElse {
             hookedMethods.remove(method)

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.moments
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Intent
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
@@ -69,17 +68,18 @@ private class OriginalMomentsUploadHooker(
         if (!imagePreviewInstalled) {
             locateImagePreviewSendMethod(allowDexSearch)?.let { method ->
                 try {
-                    HookRegistry.get().hook(method, object : MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled()) return
-                            patchGalleryTimelineArgs(param.args)
+                    HookRegistry.get().intercept(method, "${OriginalMomentsUploadFeature.ID}.gallery") { chain ->
+                        if (!isEnabled()) return@intercept chain.proceed()
+                        val args = chain.args.toTypedArray()
+                        runCatching { patchGalleryTimelineArgs(args) }
+                            .onFailure { HLog.e("朋友圈图库参数修正失败", it) }
+                        try {
+                            chain.proceed(args)
+                        } finally {
+                            runCatching { patchGalleryResultIntent(args) }
+                                .onFailure { HLog.e("朋友圈图库结果修正失败", it) }
                         }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled()) return
-                            patchGalleryResultIntent(param.args)
-                        }
-                    })
+                    }
                     imagePreviewInstalled = true
                 } catch (e: Throwable) {
                     HLog.e("$TAG 安装图库返回 Hook 失败: ${e.message}", e)
@@ -89,12 +89,13 @@ private class OriginalMomentsUploadHooker(
         if (!createPicInstalled) {
             locateSnsCreatePicMethod(allowDexSearch)?.let { method ->
                 try {
-                    HookRegistry.get().hook(method, object : MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled()) return
-                            bypassImageReencode(param)
-                        }
-                    })
+                    HookRegistry.get().intercept(method, "${OriginalMomentsUploadFeature.ID}.compress") { chain ->
+                        if (!isEnabled()) return@intercept chain.proceed()
+                        val bypassed = runCatching { bypassImageReencode(chain) }
+                            .onFailure { HLog.e("朋友圈图片压缩绕过失败", it) }
+                            .getOrNull()
+                        bypassed ?: chain.proceed()
+                    }
                     createPicInstalled = true
                 } catch (e: Throwable) {
                     HLog.e("$TAG 安装朋友圈图片压缩 Hook 失败: ${e.message}", e)
@@ -120,20 +121,16 @@ private class OriginalMomentsUploadHooker(
         intent.putExtra("key_delete_origin_file", false)
     }
 
-    private fun bypassImageReencode(param: MethodHook.MethodHookParam) {
-        val args = param.args ?: return
-        if (args.size < 3) return
-        val dir = args[0] as? String ?: return
-        val sourcePath = args[1] as? String ?: return
-        val targetName = args[2] as? String ?: return
-        if (dir.isBlank() || sourcePath.isBlank() || targetName.isBlank()) return
-        if (convertWithoutZip(sourcePath, dir + targetName)) {
-            param.result = true
-            return
-        }
-        if (copyWithWechatVfs(dir, sourcePath, targetName)) {
-            param.result = true
-        }
+    private fun bypassImageReencode(chain: io.github.libxposed.api.XposedInterface.Chain): Any? {
+        val args = chain.args
+        if (args.size < 3) return null
+        val dir = args[0] as? String ?: return null
+        val sourcePath = args[1] as? String ?: return null
+        val targetName = args[2] as? String ?: return null
+        if (dir.isBlank() || sourcePath.isBlank() || targetName.isBlank()) return null
+        if (convertWithoutZip(sourcePath, dir + targetName)) return true
+        if (copyWithWechatVfs(dir, sourcePath, targetName)) return true
+        return null
     }
 
     private fun convertWithoutZip(sourcePath: String, targetPath: String): Boolean {

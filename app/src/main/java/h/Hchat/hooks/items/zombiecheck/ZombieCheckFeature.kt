@@ -295,14 +295,15 @@ internal class ZombieCheckHooker(
 
     private fun isProbeConstructor(constructor: Constructor<*>): Boolean {
         val types = constructor.parameterTypes
-        if (types.size != 29 && types.size != 30) return false
+        if (types.size != 29 && types.size != 30 && types.size != 31) return false
         if (types[0] != java.lang.Double.TYPE) return false
         val stringIndexes = intArrayOf(1, 2, 3, 6, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 20, 21, 22, 23, 25, 27, 28)
         if (stringIndexes.any { types[it] != String::class.java }) return false
         val intIndexes = intArrayOf(4, 5, 7, 13, 24, 26)
         if (intIndexes.any { types[it] != java.lang.Integer.TYPE }) return false
         if (types[19].name != "com.tencent.mm.autogen.events.F2fDynamicStartPayEvent") return false
-        if (types.size == 30 && types[29] != java.lang.Boolean.TYPE) return false
+        if ((types.size == 30 || types.size == 31) && types[29] != java.lang.Boolean.TYPE) return false
+        if (types.size == 31 && types[30] != String::class.java) return false
         return constructor.declaringClass.name.startsWith("com.tencent.mm.plugin.remittance.model.")
     }
 

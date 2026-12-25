@@ -522,12 +522,22 @@ private class LauncherListCardController(
     private val pendingQrHitRect = Rect()
     private var pendingQrIconRef = WeakReference<View>(null)
     private var pendingQrClickableRef = WeakReference<View>(null)
+    private var needCancelPreDrawFrame = false
+    private var consecutiveCancelledFrames = 0
+    private var wasOnMeTab = false
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+        needCancelPreDrawFrame = false
         if (!destroyed && (config.enabled || config.profileEnabled)) {
             onPreDrawTick()
         }
-        true
+        if (needCancelPreDrawFrame && consecutiveCancelledFrames < 2) {
+            consecutiveCancelledFrames++
+            false
+        } else {
+            consecutiveCancelledFrames = 0
+            true
+        }
     }
 
     fun attach() {
@@ -610,6 +620,7 @@ private class LauncherListCardController(
         }
         if (coveredByChat) {
             wasCoveredByChatting = true
+            wasOnMeTab = false
             if (savedMeStatusBar != null) restoreMeTabStatusBar()
             return
         }
@@ -667,13 +678,19 @@ private class LauncherListCardController(
             scanAndApply(forceRefresh = false)
             return
         }
-        if (config.profileEnabled && activeMeList != null) {
-            if (savedMeStatusBar == null || (now - lastMeChromeAuditMs) >= ME_CHROME_AUDIT_INTERVAL_MS) {
+        val onMeTab = config.profileEnabled && activeMeList != null
+        if (onMeTab) {
+            val enteredMeTab = !wasOnMeTab
+            wasOnMeTab = true
+            if (enteredMeTab || savedMeStatusBar == null || (now - lastMeChromeAuditMs) >= ME_CHROME_AUDIT_INTERVAL_MS) {
                 lastMeChromeAuditMs = now
-                applyMeTabStatusBar(activeMeList, isDark)
+                applyMeTabStatusBar(activeMeList!!, isDark)
             }
-        } else if (savedMeStatusBar != null) {
-            restoreMeTabStatusBar()
+        } else {
+            wasOnMeTab = false
+            if (savedMeStatusBar != null) {
+                restoreMeTabStatusBar()
+            }
         }
     }
 
@@ -697,9 +714,11 @@ private class LauncherListCardController(
         }
         val meList = activeMeList
         if (config.profileEnabled && meList != null && !hasVisibleChattingOverlay(decor)) {
+            wasOnMeTab = true
             lastMeChromeAuditMs = SystemClock.uptimeMillis()
             applyMeTabStatusBar(meList, isDark)
         } else {
+            wasOnMeTab = false
             restoreMeTabStatusBar()
         }
     }
@@ -1534,14 +1553,33 @@ private class LauncherListCardController(
         val existing = styledProfiles[profile]
         val hasOurDrawable = profile.background is LiquidGlassCardDrawable
         val profileSig = styleSignature * 31 + insetTopDp
+        val enteringMeTab = !wasOnMeTab || activeMeProfileRef.get() !== profile
         activeMeProfileRef = WeakReference(profile)
+        val sidePx = (config.profileSideMargin * density).roundToInt()
+        val innerPadVPx = (config.profileVerticalPadding * density).roundToInt()
         if (existing != null && existing.signature == profileSig && hasOurDrawable && !forceRefresh) {
-            // Periodically re-strip inner white backgrounds in case WeChat re-binds the header view,
-            // without walking the entire profile subtree on every 120Hz frame.
+            val desiredL = existing.paddingLeft + sidePx
+            val desiredR = existing.paddingRight + sidePx
+            val desiredT = desiredCardTopLocalPx + innerPadVPx
+            val desiredB = bottomGapPx + innerPadVPx
+            if (profile.paddingLeft != desiredL || profile.paddingTop != desiredT ||
+                profile.paddingRight != desiredR || profile.paddingBottom != desiredB
+            ) {
+                profile.setPadding(desiredL, desiredT, desiredR, desiredB)
+                needCancelPreDrawFrame = true
+            }
+            // Enforce inner top/bottom padding synchronously on every frame (O(few containers)) so
+            // WeChat's MoreTabUI.onTabResume() re-setting ~70dp status-bar paddingTop never paints
+            // an oversized card that later snaps/shrinks back after a throttle window.
+            if (enforceProfileInnerPaddingFast(profile, density)) {
+                needCancelPreDrawFrame = true
+            }
             val now = SystemClock.uptimeMillis()
-            if ((now - lastMeProfileCleanMs) >= ME_PROFILE_CLEAN_INTERVAL_MS) {
+            if (enteringMeTab || (now - lastMeProfileCleanMs) >= ME_PROFILE_CLEAN_INTERVAL_MS) {
                 lastMeProfileCleanMs = now
-                cleanProfileDescendants(profile, isDark, density)
+                if (cleanProfileDescendants(profile, isDark, density)) {
+                    needCancelPreDrawFrame = true
+                }
             }
             return
         }
@@ -1570,15 +1608,22 @@ private class LauncherListCardController(
             insetBottomDp = insetBottomDp
         )
         if (profile.elevation != 0f) profile.elevation = 0f
-        profile.background = LiquidGlassCardDrawable(
-            hostViewRef = WeakReference(profile),
-            initialBackdropSourceRef = backdropSource?.let(::WeakReference),
-            initialStyle = style,
-            density = density
-        )
+        val reusedCard = saved.cardDrawable
+        val cardDrawable = if (reusedCard != null) {
+            reusedCard.updateStyle(style)
+            reusedCard
+        } else {
+            LiquidGlassCardDrawable(
+                hostViewRef = WeakReference(profile),
+                initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+                initialStyle = style,
+                density = density
+            ).also { saved.cardDrawable = it }
+        }
+        if (profile.background !== cardDrawable) {
+            profile.background = cardDrawable
+        }
 
-        val sidePx = (config.profileSideMargin * density).roundToInt()
-        val innerPadVPx = (config.profileVerticalPadding * density).roundToInt()
         val desiredL = saved.paddingLeft + sidePx
         val desiredR = saved.paddingRight + sidePx
         val desiredT = desiredCardTopLocalPx + innerPadVPx
@@ -1587,6 +1632,7 @@ private class LauncherListCardController(
             profile.paddingRight != desiredR || profile.paddingBottom != desiredB
         ) {
             profile.setPadding(desiredL, desiredT, desiredR, desiredB)
+            needCancelPreDrawFrame = true
         }
 
         // Clear stale TouchDelegate on profile & top wrappers whose bounds shifted after padding change,
@@ -1598,8 +1644,52 @@ private class LauncherListCardController(
             profile.touchDelegate = null
         }
 
-        cleanProfileDescendants(profile, isDark, density)
+        lastMeProfileCleanMs = SystemClock.uptimeMillis()
+        if (cleanProfileDescendants(profile, isDark, density)) {
+            needCancelPreDrawFrame = true
+        }
         saved.signature = profileSig
+    }
+
+    /**
+     * Zero-allocation per-frame check on Me profile card's depth 1~2 wide containers to strip any
+     * excess native status-bar paddingTop/paddingBottom immediately before Android draws the frame.
+     */
+    private fun enforceProfileInnerPaddingFast(profile: View, density: Float): Boolean {
+        if (profile !is ViewGroup) return false
+        val profileW = profile.width
+        val excessTopPadPx = (24f * density).roundToInt()
+        val excessBottomPadPx = (16f * density).roundToInt()
+        var mutated = false
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 2 || v.visibility != View.VISIBLE || v !is ViewGroup) return
+            val isWideContainer = profileW <= 0 ||
+                v.width == 0 ||
+                v.width >= profileW * 0.45f ||
+                v.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT
+            if (isWideContainer && (v.paddingTop > excessTopPadPx || v.paddingBottom > excessBottomPadPx)) {
+                val savedPad = savedProfileInnerPaddings.getOrPut(v) {
+                    SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
+                }
+                val nextTop = if (v.paddingTop > excessTopPadPx || savedPad.top > excessTopPadPx) 0 else v.paddingTop
+                val nextBottom = if (v.paddingBottom > excessBottomPadPx || savedPad.bottom > excessBottomPadPx) 0 else v.paddingBottom
+                if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
+                    v.setPadding(v.paddingLeft, nextTop, v.paddingRight, nextBottom)
+                    mutated = true
+                }
+            }
+            if (depth < 2) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        for (i in 0 until profile.childCount) {
+            walk(profile.getChildAt(i), 1)
+        }
+        return mutated
     }
 
     /**
@@ -1607,12 +1697,13 @@ private class LauncherListCardController(
      * and hairline dividers inside the Me profile card while preserving the avatar, small icons,
      * and small rounded pill buttons ("+ 状态", "等N个朋友").
      */
-    private fun cleanProfileDescendants(profile: View, isDark: Boolean, density: Float) {
-        if (profile !is ViewGroup) return
+    private fun cleanProfileDescendants(profile: View, isDark: Boolean, density: Float): Boolean {
+        if (profile !is ViewGroup) return false
         val profileW = profile.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
         val excessTopPadPx = (24f * density).roundToInt()
         val excessBottomPadPx = (16f * density).roundToInt()
+        var paddingMutated = false
 
         fun clearViewForeground(v: View) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -1683,10 +1774,11 @@ private class LauncherListCardController(
                         val savedPad = savedProfileInnerPaddings.getOrPut(v) {
                             SavedPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom)
                         }
-                        val nextTop = if (savedPad.top > excessTopPadPx) 0 else savedPad.top
-                        val nextBottom = if (savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
+                        val nextTop = if (v.paddingTop > excessTopPadPx || savedPad.top > excessTopPadPx) 0 else savedPad.top
+                        val nextBottom = if (v.paddingBottom > excessBottomPadPx || savedPad.bottom > excessBottomPadPx) 0 else savedPad.bottom
                         if (v.paddingTop != nextTop || v.paddingBottom != nextBottom) {
                             v.setPadding(savedPad.left, nextTop, savedPad.right, nextBottom)
+                            paddingMutated = true
                         }
                     }
                 }
@@ -1699,6 +1791,7 @@ private class LauncherListCardController(
         for (i in 0 until profile.childCount) {
             walk(profile.getChildAt(i), 1)
         }
+        return paddingMutated
     }
 
     private fun isMeProfilePillView(view: View, profileWidth: Int, density: Float): Boolean {

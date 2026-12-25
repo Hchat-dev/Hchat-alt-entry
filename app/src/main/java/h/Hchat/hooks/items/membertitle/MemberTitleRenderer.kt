@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.membertitle
 
+import h.Hchat.hooks.core.MethodHook
 import android.text.SpannableStringBuilder
 import android.view.View
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.contact.WeChatChatroomApi
 import h.Hchat.hooks.api.core.WeChatApis
@@ -61,7 +61,7 @@ class MemberTitleRenderer(
         if (usernameBindInstalled) return true
         val method = locateUsernameBindMethod() ?: return false
         return try {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     handleUsernameBind(param)
                 }
@@ -74,7 +74,7 @@ class MemberTitleRenderer(
         }
     }
 
-    private fun handleUsernameBind(param: XC_MethodHook.MethodHookParam) {
+    private fun handleUsernameBind(param: MethodHook.MethodHookParam) {
         if (!store.isEnabled()) return
         val roomId = currentRoomId()
         if (!isRoom(roomId)) return

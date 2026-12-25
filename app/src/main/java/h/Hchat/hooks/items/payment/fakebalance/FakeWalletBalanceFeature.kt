@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.payment.fakebalance
 
+import h.Hchat.hooks.core.MethodHook
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
@@ -7,7 +8,6 @@ import android.content.ContextWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -93,7 +93,7 @@ private class FakeWalletBalanceHooker(
         if (methods.isEmpty()) return
         var hooked = 0
         methods.forEach { method ->
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val raw = param.args?.getOrNull(0) as? String
                     val view = param.thisObject as? View
@@ -131,7 +131,7 @@ private class FakeWalletBalanceHooker(
         if (methods.isEmpty() && textSizeMethod == null) return
         var hooked = 0
         methods.forEach { method ->
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val raw = param.args?.getOrNull(0) as? String
                     val view = param.thisObject as? View
@@ -161,7 +161,7 @@ private class FakeWalletBalanceHooker(
             hooked++
         }
         if (textSizeMethod != null) {
-            HookRegistry.get().hook(textSizeMethod, object : XC_MethodHook() {
+            HookRegistry.get().hook(textSizeMethod, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.thisObject as? View ?: return
                     val target = targetForMoneyView(view) ?: AmountTarget.BALANCE
@@ -238,7 +238,7 @@ private class FakeWalletBalanceHooker(
         if (methods.isEmpty()) return
         var hooked = 0
         methods.forEach { method ->
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val args = param.args
                     val view = param.thisObject as? View
@@ -273,7 +273,7 @@ private class FakeWalletBalanceHooker(
         if (methods.isEmpty()) return
         var hooked = 0
         methods.forEach { method ->
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (enterAmountHook(null, null)) return
                     if (!isEnabled(AmountTarget.LQT)) return

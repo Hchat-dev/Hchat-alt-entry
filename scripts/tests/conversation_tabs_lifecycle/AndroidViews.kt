@@ -19,10 +19,17 @@ open class View(val context: Context = Context()) {
             field = value
         }
     var tag: Any? = null
+    var background: Any? = null
+    var alpha = 1f
+    var isClickable = false
+    var isFocusable = false
+    var importantForAccessibility = 0
     private val keyedTags = mutableMapOf<Int, Any>()
     var id = 0
     var overScrollMode = 0
     var measuredHeight = 0
+    var measuredWidth = 0
+    val width get() = layoutParams.width.coerceAtLeast(0)
     var minimumHeight = 0
     var translationY = 0f
     var scrollY = 0
@@ -54,10 +61,13 @@ open class View(val context: Context = Context()) {
     fun bringToFront() { parent?.bringChildToFront(this) }
     fun addOnAttachStateChangeListener(listener: OnAttachStateChangeListener) { attachListeners += listener }
     fun removeOnAttachStateChangeListener(listener: OnAttachStateChangeListener) { attachListeners -= listener }
+    protected open fun onAttachedToWindow() = Unit
+    open fun dispatchTouchEvent(ev: MotionEvent) = false
     open fun dispatchAttachedToWindow() {
         if (isAttachedToWindow) return
         if (parent == null && !detachedObserver.isAlive) detachedObserver = ViewTreeObserver()
         isAttachedToWindow = true
+        onAttachedToWindow()
         attachListeners.toList().forEach { it.onViewAttachedToWindow(this) }
     }
     open fun dispatchDetachedFromWindow() {
@@ -97,6 +107,8 @@ open class View(val context: Context = Context()) {
         const val VISIBLE = 0
         const val INVISIBLE = 4
         const val GONE = 8
+        const val IMPORTANT_FOR_ACCESSIBILITY_NO = 2
+        const val IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS = 4
         const val OVER_SCROLL_NEVER = 2
         private var nextId = 100
         fun generateViewId() = nextId++
@@ -105,11 +117,14 @@ open class View(val context: Context = Context()) {
 
 open class ViewGroup(context: Context = Context()) : View(context) {
     private val children = arrayListOf<View>()
+    var clipChildren = true
+    var clipToPadding = true
+    fun requestDisallowInterceptTouchEvent(disallow: Boolean) = Unit
     var additions = 0
         private set
     val childCount get() = children.size
     fun getChildAt(index: Int): View { childReads++; return children[index] }
-    fun addView(view: View, params: LayoutParams) = addView(view, children.size, params)
+    fun addView(view: View, params: LayoutParams = view.layoutParams) = addView(view, children.size, params)
     fun addView(view: View, index: Int, params: LayoutParams) {
         check(view.parent == null) { "View already has a parent" }
         children.add(index, view)
@@ -175,4 +190,11 @@ class ViewTreeObserver {
     fun kill() { isAlive = false; layouts.clear(); draws.clear() }
 }
 
-object Gravity { const val CENTER_VERTICAL = 16 }
+class MotionEvent(val actionMasked: Int) {
+    companion object {
+        const val ACTION_DOWN = 0
+        const val ACTION_UP = 1
+        const val ACTION_MOVE = 2
+        const val ACTION_CANCEL = 3
+    }
+}

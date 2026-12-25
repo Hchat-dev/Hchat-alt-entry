@@ -1,5 +1,7 @@
 package h.Hchat.ui.miuix
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.hooks.core.HookRegistry
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -32,8 +34,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import h.Hchat.hooks.items.script.agent.ScriptPluginAgentSkills
 import h.Hchat.utils.HLog
 import java.lang.ref.WeakReference
@@ -423,7 +423,7 @@ private object SkillDocumentPicker {
     private fun hook(clazz: Class<*>): Boolean {
         if (clazz in hookedClasses) return true
         return try {
-            val hooks = XposedBridge.hookAllMethods(clazz, "onActivityResult", object : XC_MethodHook() {
+            val hooks = HookRegistry.get().hookAllMethods(clazz, "onActivityResult", object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.args.getOrNull(0) != REQUEST_CODE) return
                     val request = synchronized(this@SkillDocumentPicker) {

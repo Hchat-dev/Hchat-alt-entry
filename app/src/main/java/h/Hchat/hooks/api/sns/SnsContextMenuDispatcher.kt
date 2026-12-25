@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.sns
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
@@ -7,7 +8,6 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -76,21 +76,21 @@ internal object SnsContextMenuDispatcher {
         this.resolver = resolver
         this.logger = logger
         val createHooked = SnsContextMenuLocator.menuCreateMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addMenus(param)
                 }
             })
         }
         val clickHooked = SnsContextMenuLocator.menuClickMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     handleClick(param)
                 }
             })
         }
         val foldHooked = SnsContextMenuLocator.foldBindCompletionMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     bindFoldLongClick(param)
                 }
@@ -102,7 +102,7 @@ internal object SnsContextMenuDispatcher {
         return createHooked > 0 && clickHooked > 0
     }
 
-    private fun hook(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hook(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -115,7 +115,7 @@ internal object SnsContextMenuDispatcher {
         }
     }
 
-    private fun addMenus(param: XC_MethodHook.MethodHookParam) {
+    private fun addMenus(param: MethodHook.MethodHookParam) {
         val target = resolveTarget(param) ?: return
         val active = activeEntries(target)
         if (active.isEmpty()) return
@@ -130,7 +130,7 @@ internal object SnsContextMenuDispatcher {
         }
     }
 
-    private fun bindFoldLongClick(param: XC_MethodHook.MethodHookParam) {
+    private fun bindFoldLongClick(param: MethodHook.MethodHookParam) {
         val owner = param.thisObject ?: return
         val fields = KavaReflector.declaredFields(owner.javaClass)
             .filterNot { Modifier.isStatic(it.modifiers) }
@@ -307,7 +307,7 @@ internal object SnsContextMenuDispatcher {
     }
 
     @Synchronized
-    private fun handleClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleClick(param: MethodHook.MethodHookParam) {
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         val entry = entries.values.firstOrNull { it.itemId == item.itemId } ?: return
         if (!runCatching(entry.isEnabled).getOrDefault(false)) return
@@ -329,7 +329,7 @@ internal object SnsContextMenuDispatcher {
         }
     }
 
-    private fun resolveTarget(param: XC_MethodHook.MethodHookParam): SnsContextMenuTarget? {
+    private fun resolveTarget(param: MethodHook.MethodHookParam): SnsContextMenuTarget? {
         val currentResolver = resolver ?: return null
         val snapshot = currentResolver.resolve(param.thisObject, param.args) ?: return null
         var nativeInfo = currentResolver.resolveNativeSnsInfo(param.thisObject, param.args)

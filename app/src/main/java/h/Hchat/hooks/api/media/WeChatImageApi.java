@@ -22,13 +22,11 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import h.Hchat.hooks.core.MethodHook;
 
 /**
  * 微信图片发送 API。
@@ -333,22 +331,19 @@ public final class WeChatImageApi {
             return;
         }
         try {
-            XC_MethodHook captureConstructedManager = new XC_MethodHook() {
+            MethodHook captureConstructedManager = new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     rememberMarsCdnManager(managerClass, param != null ? param.thisObject : null);
                 }
             };
-            Set<XC_MethodHook.Unhook> unhooks = XposedBridge.hookAllConstructors(
+            HookRegistry.get().hookAllConstructors(
                     managerClass,
                     captureConstructedManager);
-            for (XC_MethodHook.Unhook unhook : unhooks) {
-                HookRegistry.get().add(unhook);
-            }
-            Set<XC_MethodHook.Unhook> startUnhooks = XposedBridge.hookAllMethods(
+            HookRegistry.get().hookAllMethods(
                     managerClass,
                     "startC2CDownload",
-                    new XC_MethodHook() {
+                    new MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             rememberMarsCdnManager(
@@ -356,9 +351,6 @@ public final class WeChatImageApi {
                                     param != null ? param.thisObject : null);
                         }
                     });
-            for (XC_MethodHook.Unhook unhook : startUnhooks) {
-                HookRegistry.get().add(unhook);
-            }
             resolveMarsCdnManager(managerClass);
         } catch (Throwable e) {
             marsHookedManagerClasses.remove(managerClass);

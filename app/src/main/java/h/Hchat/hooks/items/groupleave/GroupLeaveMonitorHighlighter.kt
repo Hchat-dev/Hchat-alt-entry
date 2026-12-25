@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.groupleave
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
@@ -10,7 +11,6 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -60,7 +60,7 @@ object GroupLeaveMonitorHighlighter {
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val original = param.args?.getOrNull(0) as? CharSequence ?: return
                     val highlighted = highlight(context, original) ?: return
@@ -232,7 +232,7 @@ object GroupLeaveMonitorHighlighter {
         var lastError: Throwable? = null
         for (method in methods) {
             runCatching {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val uri = findHchatUri(param.args) ?: return
                         val memberId = GroupLeaveMonitorLinks.memberIdFromUri(uri)

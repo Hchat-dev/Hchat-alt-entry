@@ -4,7 +4,9 @@ open class Context {
     val packageName: String = "com.tencent.mm"
     val resources: Resources = Resources()
 }
+class DisplayMetrics { var density = 1f }
 class Resources {
+    val displayMetrics = DisplayMetrics()
     var identifierLookups = 0
         private set
     fun getIdentifier(name: String, type: String, packageName: String): Int {

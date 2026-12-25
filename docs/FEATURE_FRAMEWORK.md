@@ -186,7 +186,14 @@ sh ./gradlew :app:assembleRelease --no-daemon --no-watch-fs -x lintVitalAnalyzeR
 
 当前 Gradle 接入方式：
 
-- `settings.gradle.kts` 需要保留 `mavenCentral()`、`maven { url = uri("https://api.xposed.info/") }`，并额外加入 `maven { url = uri("https://jitpack.io") }`
+- `settings.gradle.kts` 保留 Google、Maven Central 和 JitPack。通过 `compileOnly("io.github.libxposed:api:102.0.0")` 编译，运行时由框架提供 API，不把框架类打入 APK。
+- `app/src/main/resources/META-INF/xposed/` 中的 `module.prop` 将最低和目标 API 均设为 102；`java_init.list` 声明入口 `h.Hchat.ModuleEntry`，`scope.list` 默认仅包含 `com.tencent.mm`。不要恢复旧版入口或清除这些资源。
+- `ModuleEntry` 继承 `XposedModule`。`onModuleLoaded` 保存进程名并绑定日志和 Hook 注册表；`onPackageReady` 在应用类加载器就绪后检查首包、包名和进程，再安装早期 Hook。功能通过 `FeatureContext.packageReadyParam()` 获取包信息。
+- `autoHotReload=true` 允许框架在覆盖安装时发起请求。只有已完成 `Application.onCreate` 入口初始化的调试主进程和轻量 `:appbrand*` 进程可接受。完整主进程持有 native、外部回调及长期后台任务，不能用 `destroyAll()` 代替完整释放。
+- 「实用 → 界面 → 入口设置」可以预约下一次主进程启动进入调试模式。开关默认关闭，使用微信私有目录 `<dataDir>/.hchat-main-reload-once`，不参与配置导出。只有首包主进程能在 `onPackageReady` 删除并消费标记，后续热重载不再读取标记。仅协议已同意且未开启平板模式、屏蔽热更新时可进入；条件不符时回到完整启动流程。
+- `MainHotReload` 按全局和功能开关同步安装去除朋友圈广告、解除状态词长度限制、跳过小程序视频广告；只用已有缓存恢复全局小程序开屏广告、虚拟定位、禁止拍一拍、拦截正在输入上报。缓存不匹配只跳过相应功能。调试模式不启动完整功能管理器、设置页、脚本、DexKit 扫描或异常记录器。小程序进程的开屏广告先尝试缓存，失败再调度重试并阻止该代重载。
+- `onHotReloading` 在 `HookRegistry` 注册锁下检查在途回调、阻断原因和宿主类加载器；FastKV 独立线程池退出空闲工作线程后才关闭存储。仅交接宿主 `Application`，不传递模块对象。退役后旧调用快照直接放行，禁止旧代再安装 Hook。框架不会重放包生命周期，`onHotReloaded` 重新绑定入口，解除全部旧句柄后用宿主类加载器恢复相应功能，不重跑 Tinker attach。解除失败时停止接管并报错。
+- 可热重载路径新增线程、native 或外部回调前，必须先调用 `HookRegistry.get().preventHotReload(reason)`，除非已提供可验证的退出机制。此标记在本代不可逆，不能只按覆盖安装时的开关状态推断旧资源是否存在。回归入口：`node scripts/run_script_lifecycle_tests.cjs <Kotlin 编译器依赖目录>`。
 - `me.yun.silk.SilkCodec`、`me.yun.silk.AacCodec` 放在 `app/src/main/java/me/yun/silk/`
 - 本分支只支持 `arm64-v8a` 和 64 位微信进程，不再支持 ARM32 / 32 位微信。Native 库只维护 `arm64-v8a`；`libsilk_codec.so`、`libhchat_crash.so` 放在 `app/src/main/jniLibs/arm64-v8a/`，Gradle 依赖中的 native 库也只打包这一 ABI。
 - `libsilk_codec.so` 使用上游 1.0.6 的 16KB ELF LOAD 段对齐产物，`arm64-v8a` 的段对齐为 `0x4000`；16KB 兼容由链接器页大小参数保证，不再对普通音频缓冲区强制执行 16KB 堆内存对齐。
@@ -249,7 +256,7 @@ done
 
 ## 日志规则
 
-LSPosed 只有 `XposedBridge.log(Throwable)` 会按错误日志显示。模块自身的失败、异常、未找到、未命中、不可用等错误日志必须统一使用 `h.Hchat.utils.HLog.e(...)`，不要直接 `XposedBridge.log(String)`。普通运行状态不输出到 LSPosed；抓包内容只写入抓包文件。用户脚本主动 `log()` 和明确开启的调试输出仍保留普通字符串日志，避免把调试信息全部标红。
+模块自身的失败、异常、未找到、未命中、不可用等错误日志统一使用 `h.Hchat.utils.HLog.e(...)`。API 102 通过 `XposedInterface.log` 传递错误级别、原文和异常对象，框架尚未绑定时回退到 Android 日志。普通运行状态不输出到 LSPosed；抓包内容只写入抓包文件。用户脚本主动 `log()` 和明确开启的调试输出使用 `HLog.i(...)`。
 
 `捕获异常日志` 位于 `娱乐 > 调试`，默认关闭。开启后，模块在用户同意协议后于微信主进程启动期安装异常记录器；运行中开启也会立即补装。Java 捕获器在 `Application.onCreate` 原方法执行前安装，未捕获异常会写入完整线程堆栈；Native 捕获器覆盖 `SIGSEGV`、`SIGABRT`、`SIGBUS`、`SIGILL`、`SIGFPE`、`SIGSYS`，只用无堆分配的信号现场代码保存信号、可读 `si_code`、发送方、线程名、故障地址、关键寄存器、`pc/lr` 所属 so 与文件偏移、可执行内存映射，并在 ARM64 上保存最多 32 层经过可读栈映射校验的 frame-pointer 回溯；`SIGABRT` 不再把无意义的 `siginfo` 联合字段显示为故障地址。记录完成后继续转交微信原处理器，不能阻断系统 tombstone。Android 11 及以上同时读取 `ApplicationExitInfo`：Native 异常补充退出 PID/UID、内存和系统 tombstone，系统明确记录为 `REASON_ANR` 的异常退出则单独生成 ANR 报告并附带系统 ANR trace；ANR 不使用固定时长的主线程看门狗推断，避免把短暂卡顿、调试暂停或系统负载误报为 ANR。记录保存在微信私有目录 `Hchat/crash/`，下次进入稳定 Activity 后用 Miuix 弹窗展示；点击日志区域或“复制日志”会复制完整内容，用户关闭弹窗后归档为 `last_crash.log` 并避免重复弹出，Activity 切换或写盘失败时保留待展示记录。关闭开关会立即取消待展示弹窗并清理尚未归档的 Java、Native、ANR 记录，同时推进退出记录基线，后续重新开启不会补弹关闭期间的旧异常；`last_crash.log` 继续保留。`OutOfMemoryError` 的 `Failed to allocate` 类型不记录、不弹窗。
 
@@ -286,7 +293,7 @@ Protobuf 抓包复用 `ProtobufPacketHook` 的唯一网络入口，通过 `onPro
 
 插件列表里的单插件开关必须实时生效：新插件默认关闭，打开时立刻执行对应目录的 `main.java`，关闭时立刻卸载对应插件。加载失败时自动关闭该插件，Toast 文案固定为 `加载[插件名]失败，已自动关闭`，不要在 Toast 里显示完整异常。插件加载失败必须写入当前插件目录的 `log.txt`，内容保留异常类型和简短 message，不写完整堆栈。`log(...)` 必须写入当前插件目录的 `log.txt`，并同步输出到 LSPosed 日志；`toast(...)` 自动带上当前插件名前缀。
 
-脚本运行时默认导入 `XposedBridge`、`XposedHelpers`、`XC_MethodHook`，同时注入 `XposedBridgeClass`、`XposedHelpersClass`、`XC_MethodHookClass`，脚本可以直接使用 LSPosed/Xposed 原生写法。为了贴近 WA 的脚本体验，还提供轻量封装：`findClass(className)`、`hookBefore(member, callback)`、`hookAfter(member, callback)`、`hookReplace(member, callback)`、`unhook(handle)`。通过这些封装注册的 hook 会按插件 ID 记录，插件关闭或加载失败时会自动清理。
+脚本运行时默认导入 `XposedInterface`、`MethodHook`、`KavaReflector`，并注入对应的 `XposedInterfaceClass`、`MethodHookClass`、`KavaReflectorClass`。这些是类引用，不是框架实例。使用 `findClass(className)`、`hookBefore(member, callback)`、`hookAfter(member, callback)`、`hookReplace(member, callback)`、`unhook(handle)` 管理 Hook。回调参数为模块的 `MethodHook.MethodHookParam`，不再提供旧版框架类。
 
 脚本支持调用模块共享 DexKit，不要在脚本里自行初始化 DexKit。运行时会注入 `dexKit`、`dexKitBridge`、`dexFinder`、`dexBridgeHolder`，以及 `DexKitBridgeClass`、`DexFinderClass`、`DexBridgeHolderClass`。WA 风格简化函数包括 `findClassList(usingStrings)` 和 `findMemberList(usingStrings)`，参数兼容 WA 常见的 `{"keyword"}` 大括号数组、字符串、数组、`Object[]` 或 `List`；返回值分别是可直接使用的 `Class<?>` 列表和可直接配合 `hookBefore/hookAfter` 的 `Member` 列表。`findMemberList` 会同时收集方法命中和类命中的构造函数/方法，尽量保持旧 WA 插件不改写即可迁移。
 
@@ -843,7 +850,7 @@ Object text = invokeMethod("hello", "substring", 2, new Object[]{1, 3});
 Object builder = createInstance(StringBuilder.class, 1, new Object[]{"Hchat"});
 ```
 
-通过 `hookBefore`、`hookAfter`、`hookReplace` 注册的 Hook 会在插件关闭或加载失败时自动清理。脚本也可以直接使用原生 `XposedBridge` / `XposedHelpers` / `XC_MethodHook`、Java 反射，以及 `KavaReflector`。DexKit 只能使用模块共享实例，不要在脚本里自行初始化。
+通过 `hookBefore`、`hookAfter`、`hookReplace` 注册的 Hook 会在插件关闭或加载失败时自动清理。提前释放时使用 `unhook(handle)`，以便同时移除插件和注册表中的引用。反射使用 `KavaReflector`；DexKit 只能使用模块共享实例，不要在脚本里自行初始化。
 
 ### 脚本插件 API 范围
 
@@ -1434,7 +1441,7 @@ sFastMyWxid
 - DexKit 成功命中日志必须放在 `VERBOSE=false` 或冒烟/调试开关后面。
 - 启动兼容性检查可以自动运行，但只能打印缺失项。
 - 数据库变更等高频事件必须按表过滤并限频。
-- 除非相关调试设置已开启，功能代码不要为普通业务流程调用 `XposedBridge.log(...)`。
+- 除非相关调试设置已开启，功能代码不要为普通业务流程调用 `HLog.i(...)`。
 
 ## 群昵称自定义颜色
 
@@ -1928,10 +1935,10 @@ WeChatApis.runtime().tasks().runThrottled("example_rate:$talker", 3000) {
 }
 ```
 
-安装 Xposed Hook：
+安装 API 102 Hook：`HookRegistry` 通过 `HookBuilder.intercept` 注册 `MethodHook`，返回框架的 `HookHandle`。回调修改 `param.args` 后由适配层调用一次 `chain.proceed`；在前置回调中设置结果或异常则跳过后续调用链。
 
 ```kotlin
-HookRegistry.get().hook(method, object : XC_MethodHook() {
+HookRegistry.get().hook(method, object : MethodHook() {
     override fun afterHookedMethod(param: MethodHookParam) {
         // hook body
     }
@@ -2023,7 +2030,7 @@ fun onEvent() {
 
 DexFinder 将 Protobuf 基类描述与其它类一起保存到现有版本/热更新/加载器指纹限定的缓存；旧缓存没有该项时补定位一次，之后复用。公共 API 缓存命中后的其它补定位保持执行。
 
-NativeLibraryLoader 只记录同一模块 ClassLoader 下已经成功加载的库；后续调用跳过 APK 路径查找、ZIP 打开、跨进程文件锁和目录清理，失败及异常不缓存，仍可重试。ARM 32/64 位选择与原提取校验流程保持一致。
+模块在 `onModuleLoaded` 中读取 API 102 的 `getModuleApplicationInfo().sourceDir`，Native 库、终端和资源读取共用该路径；不要从类加载器字符串推测模块位置。微信 DexKit 查询仍使用 `PackageReadyParam` 中的宿主 APK 路径。NativeLibraryLoader 仅缓存同一模块 ClassLoader 成功加载的库，失败可以重试。本分支只支持 64 位微信和 arm64-v8a。
 
 以上为 2026-09-11 的历史记录；当前 `alt-entry` 已改为仅支持 `arm64-v8a` 和 64 位微信进程，ABI 支持范围以本文当前 Gradle 接入约定为准。
 

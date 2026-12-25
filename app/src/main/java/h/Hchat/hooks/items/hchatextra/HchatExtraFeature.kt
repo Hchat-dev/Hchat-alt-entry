@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.hchatextra
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -26,7 +27,6 @@ import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.model.WeChatMessage
@@ -545,7 +545,7 @@ private class HchatExtraHooker(
         for (bind in binds) {
             if (!hookedMethods.add(bind)) continue
             val installed = runCatching {
-                HookRegistry.get().hook(bind, object : XC_MethodHook() {
+                HookRegistry.get().hook(bind, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         // The payload method belongs to a shared base adapter. Only chat rows apply.
                         if (bind in adapterBinds && adapterClass?.isInstance(param.thisObject) != true) return
@@ -601,10 +601,10 @@ private class HchatExtraHooker(
         return state
     }
 
-    private fun hookOnce(method: Method, block: (XC_MethodHook.MethodHookParam) -> Unit): Boolean {
+    private fun hookOnce(method: Method, block: (MethodHook.MethodHookParam) -> Unit): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     runCatching { block(param) }.onFailure { logger("Hchat扩展Hook执行失败: ${method.name}", it) }
                 }
@@ -617,10 +617,10 @@ private class HchatExtraHooker(
         }
     }
 
-    private fun hookAfterOnce(method: Method, block: (XC_MethodHook.MethodHookParam) -> Unit): Boolean {
+    private fun hookAfterOnce(method: Method, block: (MethodHook.MethodHookParam) -> Unit): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching { block(param) }.onFailure { logger("Hchat扩展Hook执行失败: ${method.name}", it) }
                 }

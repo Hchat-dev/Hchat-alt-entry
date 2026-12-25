@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.selectedmessages
 
+import h.Hchat.hooks.core.MethodHook
 import android.media.MediaMetadataRetriever
 import android.os.Handler
 import android.os.Looper
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.media.WeChatEmojiApi
@@ -45,7 +45,7 @@ class OfficialMassSendSender(
         runtime = resolved
         if (callbackHookInstalled) return true
         return runCatching {
-            HookRegistry.get().hook(resolved.sceneEndMethod, object : XC_MethodHook() {
+            HookRegistry.get().hook(resolved.sceneEndMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     handleSceneEnd(param.thisObject, param.args)
                 }

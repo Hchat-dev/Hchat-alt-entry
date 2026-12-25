@@ -13,7 +13,8 @@ function run(command, args) {
 }
 try {
     run(process.env.JAVAC || 'javac', ['-encoding', 'UTF-8', '-d', output,
-        'scripts/tests/redpacket_logging/XposedBridge.java',
+        'scripts/tests/redpacket_logging/XposedInterface.java',
+        'scripts/tests/redpacket_logging/Log.java',
         'scripts/tests/redpacket_logging/LoggerRegression.java',
         'app/src/main/java/h/Hchat/utils/HLog.java',
         ...(fs.existsSync(path.join(root, logger)) ? [logger] : [])]);

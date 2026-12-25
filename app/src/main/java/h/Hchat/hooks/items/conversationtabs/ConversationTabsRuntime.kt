@@ -1,5 +1,7 @@
 package h.Hchat.hooks.items.conversationtabs
 
+import h.Hchat.hooks.core.MethodHook
+import io.github.libxposed.api.XposedInterface.HookHandle
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -22,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.runtime.WeChatDatabaseListenerApi
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -162,9 +163,9 @@ internal object ConversationTabsRuntime {
             HLog.e("$TAG 未找到 MainUI 的唯一 MainUIView 字段，标签分组未安装")
             return false
         }
-        val hooks = arrayListOf<XC_MethodHook.Unhook>()
+        val hooks = arrayListOf<HookHandle>()
         return runCatching {
-            hooks += HookRegistry.get().hook(layout, object : XC_MethodHook() {
+            hooks += HookRegistry.get().hook(layout, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.hasThrowable() || !clazz.isInstance(param.thisObject)) return
                     val original = param.result as? View ?: return
@@ -173,7 +174,7 @@ internal object ConversationTabsRuntime {
                     reload()
                 }
             })
-            hooks += HookRegistry.get().hook(resume, object : XC_MethodHook() {
+            hooks += HookRegistry.get().hook(resume, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (param.hasThrowable() || !clazz.isInstance(param.thisObject)) return
                     clearChangedAccount()
@@ -183,7 +184,7 @@ internal object ConversationTabsRuntime {
                     reload()
                 }
             })
-            hooks += HookRegistry.get().hook(destroy, object : XC_MethodHook() {
+            hooks += HookRegistry.get().hook(destroy, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!clazz.isInstance(param.thisObject)) return
                     hosts.remove(param.thisObject)?.get()?.let { removeHost(it) }

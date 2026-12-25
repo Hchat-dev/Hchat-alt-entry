@@ -4,11 +4,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import com.tencent.mm.ui.conversation.MainUI
 import com.tencent.mm.ui.conversation.MainUIView
 import com.tencent.mm.ui.conversation.ConversationListView
 import com.tencent.mm.ui.conversation.OtherUi
+import com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.utils.HLog
@@ -32,6 +34,21 @@ private fun install() = ConversationTabsRuntime.installUiHooks(loader)
 private fun invoke(owner: Any, name: String): Any? =
     registry.invoke(owner, KavaReflector.findMethodRecursive(owner.javaClass, name)!!)
 private fun MainUIView.listParams() = list.layoutParams as RelativeLayout.LayoutParams
+private fun View.expectSpacer(height: Int) {
+    val headers = when (this) {
+        is ConversationListView -> headerViewsCount
+        is ConversationRecyclerView -> headerViewsCount
+        else -> error("Unsupported conversation list: $this")
+    }
+    expect(headers == 2, "Exactly one spacer must follow the native header")
+    val wrapper = getChildAt(1) as LinearLayout
+    val spacer = wrapper.getChildAt(0)
+    val visibility = if (height == 0) View.GONE else View.VISIBLE
+    expect(wrapper.childCount == 1 && spacer.layoutParams.height == height,
+        "Expected a single $height px spacer, got ${spacer.layoutParams.height}")
+    expect(wrapper.visibility == visibility && spacer.visibility == visibility,
+        "Spacer and wrapper must both follow the enabled state")
+}
 private fun MainUI.resume() = invoke(this, "onResume")
 private fun MainUI.strip() = checkNotNull(ConversationTabsRuntime.strip(this)) {
     "Lifecycle recovery must attach a strip to the retained native root"
@@ -43,12 +60,13 @@ private fun ViewTreeObserver.expectListeners(count: Int) {
         "Expected $count geometry listener pair(s), found $layoutListenerCount/$drawListenerCount")
 }
 
-// A native traversal lays out the changed list margin, measures the strip, then
+// A native traversal lays out the list headers, measures the strip, then
 // dispatches global layout/pre-draw. A canceled pre-draw needs another traversal.
 private fun MainUI.frame(): Boolean {
     val root = nativeRoot!!
     val listParams = root.listParams()
     root.list.measureAndLayout(top = listParams.topMargin, height = 1000 - listParams.topMargin)
+    (root.list as? ConversationListView)?.layoutHeaders()
     val maskParams = root.mask.layoutParams as RelativeLayout.LayoutParams
     root.mask.measureAndLayout(top = maskParams.topMargin, height = maskParams.height)
     val strip = strip()
@@ -106,10 +124,12 @@ fun main() {
         expect(strip.parent === owner.contentLayer && strip.parent !== root, "Overlay belongs outside the bounce wrapper")
         expect(strip.visibility == View.INVISIBLE, "An enabled but unmeasured strip must start invisible")
         expect(owner.frame() && strip.visibility == View.INVISIBLE, "No measured strip means no zero-origin draw")
-        expect(root.listParams().topMargin == 20, "No spacing is added before measurement")
+        expect(root.listParams().topMargin == 20 && (root.list as ConversationListView).headerViewsCount == 1,
+            "No spacing is added before measurement")
         strip.measuredHeight = 48
-        expect(!owner.frame() && strip.visibility == View.INVISIBLE, "Reserve the measured height before allowing a draw")
-        expect(root.listParams().topMargin == 68, "Native margin receives exactly the measured strip height")
+        expect(!owner.frame() && strip.visibility == View.INVISIBLE, "Reserve the header space before allowing a draw")
+        root.list.expectSpacer(60)
+        expect(root.listParams().topMargin == 20, "The spacer must not move the native list")
         expect(owner.frame(), "Draw resumes after the native list lays out")
         owner.expectBelowTitle("first visible frame")
         expect(strip.y == 80f, "Account for status/title height and fixed-parent window origin")
@@ -151,7 +171,8 @@ fun main() {
         owner.bounce.translationY = 0f
         owner.observer().dispatchOnPreDraw()
         owner.expectBelowTitle("returned to conversations")
-        expect(root.listParams().topMargin == 68, "Pull-down does not repeatedly add list spacing")
+        root.list.expectSpacer(60)
+        expect(root.listParams().topMargin == 20, "Pull-down does not repeatedly add list spacing")
         expect(root.list.layoutRequests == listRequests && strip.layoutRequests == stripRequests,
             "Following pull-down translation must not trigger layout")
     }
@@ -189,16 +210,21 @@ fun main() {
         val root = owner.nativeRoot!!
         owner.actionBar.measureAndLayout(top = 29 + 37, height = 71)
         owner.strip().measuredHeight = 63
-        expect(!owner.frame(), "Changed strip measurement reserves space before drawing")
-        expect(root.listParams().topMargin == 83, "Replace the old strip height rather than stacking both heights")
+        expect(owner.frame(), "Changing strip measurement alone does not resize the fixed-dp spacer")
+        root.list.expectSpacer(60)
+        root.resources.displayMetrics.density = 1.5f
+        expect(!owner.frame(), "A density change resizes the existing spacer before drawing")
+        root.list.expectSpacer(90)
         owner.settle()
         owner.expectBelowTitle("new title and status dimensions")
         expect(owner.strip().y == 108f, "Use the actual title bottom instead of fixed dp constants")
         root.listParams().topMargin = 36
         root.list.layoutParams = root.listParams()
         owner.settle()
-        expect(root.listParams().topMargin == 99, "Native margin update becomes the new base")
+        expect(root.listParams().topMargin == 36, "Preserve the new native margin while enabled")
+        root.list.expectSpacer(90)
         ConversationTabsRuntime.setEnabled(false)
+        root.list.expectSpacer(0)
         expect(root.listParams().topMargin == 36, "Disable restores the most recent native base")
     }
     scenario("missing dimensions or hidden native page never display misplaced tags") {
@@ -222,7 +248,7 @@ fun main() {
         owner.settle()
         owner.expectBelowTitle("page visible again")
     }
-    scenario("absent title and unsupported list params hide until native geometry returns") {
+    scenario("absent title or list hides tags; spacers do not depend on list params") {
         val owner = ready()
         val root = owner.nativeRoot!!
         owner.window.removeView(owner.actionBar)
@@ -232,12 +258,20 @@ fun main() {
         owner.settle()
         owner.expectBelowTitle("native title restored")
         val nativeParams = root.listParams()
-        root.list.layoutParams = ViewGroup.LayoutParams(400, 900)
+        val genericParams = ViewGroup.LayoutParams(400, 900)
+        root.list.layoutParams = genericParams
         owner.observer().dispatchOnGlobalLayout()
         expect(owner.observer().dispatchOnPreDraw(), "Unsupported params must not block native drawing")
-        expect(owner.strip().visibility == View.INVISIBLE, "Unsupported list geometry must not leave a visible overlay")
+        expect(root.list.layoutParams === genericParams, "Do not replace generic list params")
+        owner.expectBelowTitle("generic native list params")
         root.list.layoutParams = nativeParams
+        root.list.visibility = View.GONE
+        owner.frame()
+        expect(owner.strip().visibility == View.INVISIBLE, "A missing list must not leave a visible overlay")
+        root.list.expectSpacer(0)
+        root.list.visibility = View.VISIBLE
         owner.settle()
+        root.list.expectSpacer(60)
         owner.expectBelowTitle("native list params restored")
     }
     scenario("only conversation list spacing changes; masks, rules and native params survive") {
@@ -246,7 +280,7 @@ fun main() {
         val listParams = root.listParams()
         val maskParams = root.mask.layoutParams as RelativeLayout.LayoutParams
         val maskRequests = root.mask.layoutRequests
-        val backgroundParams = root.background.layoutParams
+        val backgroundParams = root.backgroundView.layoutParams
         ConversationTabsRuntime.initialize(FeatureContext())
         ConversationTabsRuntime.setEnabled(false)
         owner.resume()
@@ -269,15 +303,19 @@ fun main() {
             "Do not reassign status-mask layout params")
         expect(maskParams.getRule(RelativeLayout.ALIGN_PARENT_TOP) == -1 && maskParams.getRule(RelativeLayout.BELOW) == 0,
             "Do not re-anchor the native status mask")
-        expect(root.background.layoutParams === backgroundParams && root.childCount == 3,
+        expect(root.backgroundView.layoutParams === backgroundParams && root.childCount == 3,
             "Preserve all native direct children")
-        expect(root.list.top == 68 && owner.strip().height == 48,
-            "The native list's laid-out origin moves by the measured tag height")
-        expect(nativeList.firstConversation.windowTop() == owner.strip().windowTop() + owner.strip().height,
-            "Added spacing puts the synthetic first conversation below the entire tag strip")
+        nativeList.expectSpacer(60)
+        expect(root.list.top == 20 && owner.strip().height == 48,
+            "The floating strip leaves the native list origin unchanged")
+        expect(nativeList.firstConversation.windowTop() == owner.strip().windowTop() + owner.strip().height + 12,
+            "Header space leaves a gap below the entire tag strip")
         expect(nativeList.nativeHeader.top == headerTop && nativeList.nativeHeader.height == headerHeight &&
-            nativeList.firstConversation.top == conversationTop,
-            "Adding strip space does not change the native header's own offset or child layout")
+            nativeList.firstConversation.top == conversationTop + 60,
+            "Only the conversation moves; the native header keeps its own offset and height")
+        ConversationTabsRuntime.setEnabled(false)
+        owner.frame()
+        expect(nativeList.firstConversation.top == conversationTop, "Collapsing the spacer restores the first row")
     }
     for (reuseParams in listOf(false, true)) scenario("recycler replacement handles reused native params=$reuseParams") {
         val owner = ready()
@@ -286,11 +324,15 @@ fun main() {
         owner.settle()
         val base = if (reuseParams) 20 else 32
         expect(root.list.javaClass.name.endsWith("ConversationRecyclerView"), "Exercise the parallel native recycler class")
-        expect(root.listParams().topMargin == base + 48, "Apply spacing once after native list replacement")
+        old.expectSpacer(0)
+        root.list.expectSpacer(60)
+        expect((root.list as ConversationRecyclerView).firstVisiblePosition == 1, "Anchor recycler at the inserted header")
+        expect(root.listParams().topMargin == base, "Preserve the native margin after list replacement")
         expect(owner.strip().visibility == View.VISIBLE, "Recycler replacement keeps tags visible")
         if (!reuseParams) expect((old.layoutParams as RelativeLayout.LayoutParams).topMargin == 20,
             "Detached legacy list recovers its original margin")
         ConversationTabsRuntime.setEnabled(false)
+        root.list.expectSpacer(0)
         expect(root.listParams().topMargin == base, "Recycler disable restores its own native margin")
     }
     scenario("disable restores native geometry and respects an unseen native margin update") {
@@ -300,15 +342,18 @@ fun main() {
         ConversationTabsRuntime.setEnabled(false)
         expect(owner.strip().visibility == View.GONE && root.listParams().topMargin == 20,
             "Disabled tags consume neither pixels nor native list space")
+        root.list.expectSpacer(0)
         observer.expectListeners(0)
         ConversationTabsRuntime.setEnabled(true)
         expect(owner.strip().visibility == View.INVISIBLE, "Re-enable waits for geometry")
         owner.settle()
-        expect(root.listParams().topMargin == 68, "Re-enable applies spacing only once")
+        root.list.expectSpacer(60)
+        expect(root.listParams().topMargin == 20, "Re-enable applies spacing only once")
         root.listParams().topMargin = 44
         root.list.layoutParams = root.listParams()
         ConversationTabsRuntime.setEnabled(false)
         expect(root.listParams().topMargin == 44, "Do not overwrite native changes before our next pre-draw")
+        root.list.expectSpacer(0)
         observer.expectListeners(0)
     }
     scenario("repeated resumes and initialization reuse host, observers and children") {
@@ -353,6 +398,7 @@ fun main() {
         val current = invoke(owner, "getLayoutView") as MainUIView
         expect(current !== previous && current === owner.nativeRoot, "Return the fresh native layout unchanged")
         expect(oldStrip.parent == null && previous.listParams().topMargin == 20, "Remove old overlay and spacing immediately")
+        previous.list.expectSpacer(0)
         expect(oldStrip.getTag(ConversationTabsRuntime.hostTagKey()) == null, "Root replacement releases the old strip's host tag")
         expect(previous.attachListenerCount == 0, "Remove old root attach listener")
         owner.resume()
@@ -372,7 +418,8 @@ fun main() {
         expect(fresh !== oldStrip && fresh.parent === owner.contentLayer, "Reattach after native removal")
         fresh.measuredHeight = 48
         owner.settle()
-        expect(root.listParams().topMargin == 68 && root.childCount == 3, "Repair never adds the height twice")
+        root.list.expectSpacer(60)
+        expect(root.listParams().topMargin == 20 && root.childCount == 3, "Repair never adds the height twice")
         owner.observer().expectListeners(1)
     }
     scenario("content parent remount removes old overlay and installs on the new fixed frame") {
@@ -391,7 +438,8 @@ fun main() {
         owner.strip().measuredHeight = 48
         owner.settle()
         owner.expectBelowTitle("remounted fixed parent")
-        expect(root.listParams().topMargin == 68 && root.attachListenerCount == 1, "Keep one spacing adjustment and attach listener")
+        root.list.expectSpacer(60)
+        expect(root.listParams().topMargin == 20 && root.attachListenerCount == 1, "Keep one spacing adjustment and attach listener")
         observer.expectListeners(1)
     }
     scenario("detach, reattach and window observer replacement cleanly manage listeners") {
@@ -417,6 +465,7 @@ fun main() {
         replacementObserver.expectListeners(0)
         expect(destroyedStrip.getTag(ConversationTabsRuntime.hostTagKey()) == null, "Destroy clears the strong keyed host reference")
         expect(root.attachListenerCount == 0 && root.listParams().topMargin == 20, "Destroy restores geometry and releases root listener")
+        root.list.expectSpacer(0)
         expect(ConversationTabsRuntime.hostCount() == 0, "Destroy releases the host")
     }
     scenario("moving the content into another window reacquires that window's native title") {

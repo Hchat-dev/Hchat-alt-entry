@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.ui;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 
 import h.Hchat.hooks.core.HookRegistry;
@@ -8,7 +9,6 @@ import h.Hchat.utils.KavaReflector;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 当前微信 Activity 跟踪 API。
@@ -37,7 +37,7 @@ public final class WeChatCurrentActivityApi {
             Method onResume = KavaReflector.findDeclaredMethod(Activity.class, "onResume");
             Method onPause = KavaReflector.findDeclaredMethod(Activity.class, "onPause");
             Method onDestroy = KavaReflector.findDeclaredMethod(Activity.class, "onDestroy");
-            HookRegistry.get().hook(onResume, new XC_MethodHook() {
+            HookRegistry.get().hook(onResume, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Activity) {
@@ -45,7 +45,7 @@ public final class WeChatCurrentActivityApi {
                     }
                 }
             });
-            XC_MethodHook clearHook = new XC_MethodHook() {
+            MethodHook clearHook = new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     Activity current = currentActivity();

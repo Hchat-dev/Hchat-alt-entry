@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.payment.grab;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
@@ -25,7 +26,6 @@ import java.util.WeakHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * UI 抢包模式兜底。
@@ -112,7 +112,7 @@ public class RedPacketUiAutomator {
 
     private void hookReceiveLifecycle(Class<?> clazz, String className) {
         if (clazz == null) return;
-        if (hookDeclaredAfter(clazz, "initView", null, new XC_MethodHook() {
+        if (hookDeclaredAfter(clazz, "initView", null, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 handleReceivePage(param.thisObject, "initView", true);
@@ -121,14 +121,14 @@ public class RedPacketUiAutomator {
             log("Hook领取页: " + className + ".initView");
         }
 
-        hookDeclaredAfter(clazz, "onCreate", new Class<?>[]{Bundle.class}, new XC_MethodHook() {
+        hookDeclaredAfter(clazz, "onCreate", new Class<?>[]{Bundle.class}, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 handleReceivePage(param.thisObject, "onCreate", false);
             }
         });
 
-        hookDeclaredAfter(clazz, "onResume", null, new XC_MethodHook() {
+        hookDeclaredAfter(clazz, "onResume", null, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 handleReceivePage(param.thisObject, "onResume", true);
@@ -139,7 +139,7 @@ public class RedPacketUiAutomator {
             for (Method method : KavaReflector.declaredMethods(clazz)) {
                 if (!"onSceneEnd".equals(method.getName())) continue;
                 if (method.getParameterTypes().length != 4) continue;
-                HookRegistry.get().hook(method, new XC_MethodHook() {
+                HookRegistry.get().hook(method, new MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         handleReceivePage(param.thisObject, "onSceneEnd", true);
@@ -153,7 +153,7 @@ public class RedPacketUiAutomator {
         }
 
         try {
-            hookDeclaredAfter(clazz, "onDestroy", null, new XC_MethodHook() {
+            hookDeclaredAfter(clazz, "onDestroy", null, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Activity) {
@@ -194,7 +194,7 @@ public class RedPacketUiAutomator {
 
     private void hookDetailLifecycle(Class<?> clazz, String className) {
         if (clazz == null) return;
-        if (hookDeclaredAfter(clazz, "onCreate", new Class<?>[]{Bundle.class}, new XC_MethodHook() {
+        if (hookDeclaredAfter(clazz, "onCreate", new Class<?>[]{Bundle.class}, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 if (param.thisObject instanceof Activity) {
@@ -204,7 +204,7 @@ public class RedPacketUiAutomator {
         })) {
             log("Hook详情页: " + className + ".onCreate");
         }
-        if (hookDeclaredAfter(clazz, "onResume", null, new XC_MethodHook() {
+        if (hookDeclaredAfter(clazz, "onResume", null, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 if (param.thisObject instanceof Activity) {
@@ -216,7 +216,7 @@ public class RedPacketUiAutomator {
         }
     }
 
-    private boolean hookDeclaredAfter(Class<?> clazz, String methodName, Class<?>[] parameterTypes, XC_MethodHook callback) {
+    private boolean hookDeclaredAfter(Class<?> clazz, String methodName, Class<?>[] parameterTypes, MethodHook callback) {
         try {
             Method method = parameterTypes == null
                     ? KavaReflector.findDeclaredMethod(clazz, methodName)

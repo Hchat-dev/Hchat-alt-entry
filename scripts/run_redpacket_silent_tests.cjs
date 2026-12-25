@@ -42,7 +42,7 @@ const classpath = [output, state, stdlib, json].join(path.delimiter);
 run(javac, ['-cp', classpath, '-d', output,
     'app/src/main/java/h/Hchat/utils/XmlValueReader.java',
     ...['grab/RedPacketSilentHandler.java', 'grab/RedPacketUiAutomator.java', 'detect/RedPacketParser.java',
-        'detect/RedPacketReflector.java', 'fake/RedPacketFakePacketCompat.java'].map(file => production + file),
+        'detect/RedPacketReflector.java'].map(file => production + file),
     ...fs.readdirSync(path.join(root, tests)).filter(file => file.endsWith('.java')).map(file => tests + file)]);
 run(java, ['-cp', classpath, 'h.Hchat.hooks.items.payment.grab.SilentHandlerRegression']);
 run(java, ['-cp', classpath, 'h.Hchat.hooks.items.payment.grab.UiAutomatorRegression']);

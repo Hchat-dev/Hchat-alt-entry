@@ -1,12 +1,12 @@
 package h.Hchat.hooks.items.emojisave
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.SingleMessageMenuLocator
@@ -78,14 +78,14 @@ private class EmojiSaveRuntime(
     @Synchronized
     fun install(): Boolean {
         val createHooked = SingleMessageMenuLocator.menuCreateMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addSaveMenu(param)
                 }
             })
         }
         val clickHooked = SingleMessageMenuLocator.menuClickMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleSaveClick(param)
                 }
@@ -100,7 +100,7 @@ private class EmojiSaveRuntime(
         bindings.clear()
     }
 
-    private fun hook(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hook(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -113,7 +113,7 @@ private class EmojiSaveRuntime(
         }
     }
 
-    private fun addSaveMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addSaveMenu(param: MethodHook.MethodHookParam) {
         if (!enabled()) return
         val args = param.args ?: return
         val menu = args.getOrNull(0) ?: return
@@ -124,7 +124,7 @@ private class EmojiSaveRuntime(
         bindings[item] = message
     }
 
-    private fun handleSaveClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleSaveClick(param: MethodHook.MethodHookParam) {
         if (!enabled()) return
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         if (item.itemId != MENU_ITEM_ID) return

@@ -1,23 +1,33 @@
 package h.Hchat.utils;
 
-import de.robv.android.xposed.XposedBridge;
+import android.util.Log;
 
-/**
- * LSPosed treats Throwable logs as error logs. Use this only for real failures.
- */
+import io.github.libxposed.api.XposedInterface;
+
 public final class HLog {
+    private static final String TAG = "Hchat";
+    private static volatile XposedInterface framework;
+
     private HLog() {
     }
 
+    public static void bind(XposedInterface instance) {
+        framework = instance;
+    }
+
+    public static void i(String message) {
+        XposedInterface logger = framework;
+        if (logger != null) logger.log(Log.INFO, TAG, message, null);
+        else Log.i(TAG, message);
+    }
+
     public static void e(String message) {
-        XposedBridge.log(new RuntimeException(message));
+        e(message, null);
     }
 
     public static void e(String message, Throwable throwable) {
-        if (throwable == null) {
-            e(message);
-            return;
-        }
-        XposedBridge.log(new RuntimeException(message, throwable));
+        XposedInterface logger = framework;
+        if (logger != null) logger.log(Log.ERROR, TAG, message, throwable);
+        else Log.e(TAG, message, throwable);
     }
 }

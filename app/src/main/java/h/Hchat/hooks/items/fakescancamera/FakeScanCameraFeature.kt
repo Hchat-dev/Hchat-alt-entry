@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.fakescancamera
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -61,7 +61,7 @@ private class FakeScanCameraHooker(
         var installedAny = false
         locateQBarStringHandlerMethods(allowDexSearch).forEach { method ->
             try {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled()) return
                         patchQBarStringArgs(param.args)

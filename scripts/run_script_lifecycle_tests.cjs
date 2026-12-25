@@ -13,10 +13,37 @@ const java = process.env.JAVA || 'java';
 const root = path.resolve(__dirname, '..');
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-lifecycle-tests-'));
 const stub = 'scripts/tests/script_lifecycle/';
+function reloadFeature(folder, type, id, installer) {
+    const source = path.join(output, type + '.kt');
+    const install = installer ? 'fun ' + installer + '(context: Context, loader: ClassLoader) = context.install(ID, loader)' : '';
+    fs.writeFileSync(source, [
+        'package h.Hchat.hooks.items.' + folder,
+        'import android.content.Context',
+        'object ' + type + ' {',
+        '    const val ID = "' + id + '"',
+        '    fun isEnabled(context: Context) = ID in context.enabled',
+        '    ' + install,
+        '}'
+    ].join('\n'));
+    return source;
+}
 const tests = [
     ['hooks', 'HookRegistryRegressionKt', [
         'app/src/main/java/h/Hchat/hooks/core/HookRegistry.kt',
-        'scripts/tests/hook_registry/XposedStub.kt',
+        'app/src/main/java/h/Hchat/hooks/core/MainHotReload.kt',
+        'scripts/tests/message_block/ReflectionStub.kt',
+        'scripts/tests/hook_registry/ReloadContext.kt',
+        'scripts/tests/hook_registry/ReloadPreferences.kt',
+        'scripts/tests/hook_registry/MainHotReloadRegression.kt',
+        reloadFeature('tablet', 'WeChatTabletFeature', 'tablet'),
+        reloadFeature('hotupdate', 'DisableHotUpdateFeature', 'disable_hot_update'),
+        reloadFeature('moments', 'RemoveMomentsAdsFeature', 'remove_moments_ads', 'install'),
+        reloadFeature('statuslimit', 'StatusTextLimitFeature', 'status_text_limit', 'install'),
+        reloadFeature('miniprogramvideoad', 'SkipMiniProgramVideoAdsFeature', 'skip_mini_program_video_ads', 'install'),
+        reloadFeature('miniprogramsplashad', 'SkipGlobalMiniProgramSplashAdsFeature', 'skip_global_mini_program_splash_ads', 'installCached'),
+        reloadFeature('fakelocation', 'FakeLocationFeature', 'fake_location', 'installCached'),
+        reloadFeature('patblock', 'PatBlockFeature', 'disable_pat', 'installCached'),
+        reloadFeature('typingreport', 'TypingReportBlockFeature', 'block_typing_report', 'installCached'),
         'scripts/tests/hook_registry/HookRegistryRegression.kt'
     ]],
     ['delays', 'h.Hchat.hooks.items.script.DelayRegressionKt', [
@@ -28,17 +55,28 @@ const tests = [
         ...['AndroidStub', 'HLogStub', 'FeatureStub', 'FinderStub', 'MessageApiStub', 'ScriptRuntimeStub', 'MessageRegression'].map(name => stub + name + '.kt')
     ]]
 ];
-function run(args) {
-    const result = spawnSync(java, args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
+function run(args, command = java) {
+    const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     if (result.error || result.status !== 0) throw result.error || new Error('JVM check failed: ' + result.status);
 }
+const hookClasses = path.join(output, 'hook-classes');
+run(['-encoding', 'UTF-8', '-d', hookClasses,
+    'scripts/tests/hook_registry/XposedInterface.java',
+    'scripts/tests/redpacket_logging/Log.java',
+    'app/src/main/java/h/Hchat/utils/HLog.java',
+    'app/src/main/java/h/Hchat/hooks/core/MethodHook.java'], process.env.JAVAC || 'javac');
 for (const [name, main, sources] of tests) {
     const jar = path.join(output, name + '.jar');
+    const classpath = [path.join(lib, stdlib), ...(name === 'hooks' ? [hookClasses] : [])].join(path.delimiter);
     run(['-Xmx256m', '-cp', jars.map(name => path.join(lib, name)).join(path.delimiter),
         'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
-        '-classpath', path.join(lib, stdlib), '-d', jar, ...sources]);
-    run(['-cp', jar + path.delimiter + path.join(lib, stdlib), main]);
+        '-classpath', classpath, '-d', jar, ...sources]);
+    run(['-cp', jar + path.delimiter + classpath, main]);
+    if (name === 'hooks') {
+        run(['-cp', jar + path.delimiter + classpath, main, 'blocked']);
+        run(['-cp', jar + path.delimiter + classpath, 'MainHotReloadRegressionKt', output]);
+    }
 }
 console.log('Test artifacts: ' + output);

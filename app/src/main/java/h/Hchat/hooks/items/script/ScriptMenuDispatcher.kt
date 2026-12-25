@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.script
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -12,7 +13,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.SettingsDexFinder
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.SingleMessageMenuLocator
@@ -238,7 +238,7 @@ object ScriptMenuDispatcher {
     private fun installPlusMenuHooks(finder: SettingsDexFinder): Boolean {
         val helperClass = finder.plusSubMenuHelperClass ?: return false
         val adapterInstalled = finder.plusSubMenuAdapterMethod?.let { method ->
-            hookOnce(method, object : XC_MethodHook() {
+            hookOnce(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching {
                         appendPlusMenuItems(param.thisObject, param.result as? BaseAdapter)
@@ -247,21 +247,21 @@ object ScriptMenuDispatcher {
             })
         } ?: false
         val clickInstalled = finder.plusSubMenuOnItemClickMethod?.let { method ->
-            hookOnce(method, object : XC_MethodHook() {
+            hookOnce(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handlePlusMenuClick(param)
                 }
             })
         } ?: false
         findPlusMenuPopulateMethods(helperClass).forEach { method ->
-            hookOnce(method, object : XC_MethodHook() {
+            hookOnce(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     appendPlusMenuItems(param.thisObject, null)
                 }
             })
         }
         findPlusMenuShowMethods(helperClass).forEach { method ->
-            hookOnce(method, object : XC_MethodHook() {
+            hookOnce(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     appendPlusMenuItems(param.thisObject, null)
                 }
@@ -277,14 +277,14 @@ object ScriptMenuDispatcher {
         var createHooked = false
         var clickHooked = false
         SingleMessageMenuLocator.menuCreateMethods(context, log).forEach { method ->
-            createHooked = hookOnce(method, object : XC_MethodHook() {
+            createHooked = hookOnce(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addMessageMenus(param)
                 }
             }) || createHooked
         }
         SingleMessageMenuLocator.menuClickMethods(context, log).forEach { method ->
-            clickHooked = hookOnce(method, object : XC_MethodHook() {
+            clickHooked = hookOnce(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleMessageMenuClick(param)
                 }
@@ -293,7 +293,7 @@ object ScriptMenuDispatcher {
         return createHooked && clickHooked
     }
 
-    private fun hookOnce(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hookOnce(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -379,7 +379,7 @@ object ScriptMenuDispatcher {
         }
     }
 
-    private fun handlePlusMenuClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handlePlusMenuClick(param: MethodHook.MethodHookParam) {
         val position = (param.args?.getOrNull(2) as? Number)?.toInt() ?: return
         val helper = param.thisObject
         val itemId = readPlusMenuItemId(helper, position)
@@ -395,7 +395,7 @@ object ScriptMenuDispatcher {
             .onFailure { logError("脚本加号菜单回调失败: ${entry.title}", it) }
     }
 
-    private fun addMessageMenus(param: XC_MethodHook.MethodHookParam) {
+    private fun addMessageMenus(param: MethodHook.MethodHookParam) {
         clearMessageBindings()
         val active = messageEntries.values.sortedWith(
             compareBy<MessageEntry> { if (it.front) 0 else 1 }
@@ -416,7 +416,7 @@ object ScriptMenuDispatcher {
         moveMessageItemsToFront(menu, frontItems)
     }
 
-    private fun handleMessageMenuClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleMessageMenuClick(param: MethodHook.MethodHookParam) {
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         val entry = messageEntries.values.firstOrNull { it.itemId == item.itemId } ?: return
         param.result = null
@@ -487,7 +487,7 @@ object ScriptMenuDispatcher {
         val clazz = adapter.javaClass
         if (plusAdapterViewHookedClasses.contains(clazz)) return
         val method = findAdapterGetViewMethod(clazz) ?: return
-        val hooked = hookOnce(method, object : XC_MethodHook() {
+        val hooked = hookOnce(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val result = param.result as? View ?: return
                 val position = (param.args?.getOrNull(0) as? Number)?.toInt() ?: return

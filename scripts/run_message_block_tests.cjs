@@ -34,19 +34,18 @@ function run(args) {
 const source = 'app/src/main/java/h/Hchat/';
 const tests = 'scripts/tests/message_block/';
 // Compile the actual UI selection helpers without loading the Compose screen.
-// Only file-private visibility changes; the builder/normalizer bodies come from production.
-const ui = fs.readFileSync(path.join(root, source, 'ui/miuix/MiuixSettingsPage.kt'), 'utf8');
+const ui = fs.readFileSync(path.join(root, source, 'ui/miuix/MiuixSettingsPagePages.kt'), 'utf8');
 function uiSlice(start, end) {
     const from = ui.indexOf(start);
     const to = ui.indexOf(end, from + start.length);
     if (from < 0 || to < 0) throw new Error('UI helper boundary missing: ' + start);
-    return ui.slice(from, to).replaceAll('private fun ', 'internal fun ');
+    return ui.slice(from, to);
 }
 const selection = path.join(output, 'SelectionFunctions.kt');
 fs.writeFileSync(selection, 'package h.Hchat.hooks.items.messageblock\n' +
     'data class ContactOption(val id: String, val label: String)\n' +
-    uiSlice('private fun messageBlockBindingFromContact(', 'private fun normalizedMessageBlockBinding(') +
-    uiSlice('private fun groupMemberEntry(', '\nsuspend fun loadAvatarBitmap('));
+    uiSlice('internal fun messageBlockBindingFromContact(', 'internal fun normalizedMessageBlockBinding(') +
+    uiSlice('internal fun groupMemberEntry(', '\nsuspend fun loadAvatarBitmap('));
 run(['-Xmx256m', '-cp', compiler.join(path.delimiter), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-classpath', [stdlib, json].join(path.delimiter), '-d', artifact, selection,
     ...['hooks/items/messageblock/MessageBlockFeature.kt', 'hooks/items/messageblock/MessageBlockSettings.kt',

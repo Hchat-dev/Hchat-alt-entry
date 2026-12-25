@@ -3,14 +3,10 @@ package h.Hchat.loader.utils;
 import android.content.Context;
 import android.os.Process;
 
-import h.Hchat.utils.KavaReflector;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
-import java.util.ArrayList;
-import java.util.List;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -18,7 +14,6 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * Native 库加载器。
@@ -36,6 +31,15 @@ public class NativeLibraryLoader {
     private static final String CRASH_GUARD_LIB = "hchat_crash";
     private static final String TERMUX_SO = "libtermux.so";
     private static final String TERMUX_LIB_PATH_PROPERTY = "hchat.termux.lib.path";
+    private static volatile String moduleApkPath;
+
+    public static void bindModuleApk(String path) {
+        moduleApkPath = path;
+    }
+
+    public static String getModuleApkPath() {
+        return moduleApkPath;
+    }
 
     public void loadDexKit(Context ctx, ClassLoader moduleClassLoader) {
         loadLibrary(ctx, moduleClassLoader, DEXKIT_SO, DEXKIT_LIB, false);
@@ -49,9 +53,9 @@ public class NativeLibraryLoader {
         return loadLibrary(ctx, moduleClassLoader, CRASH_GUARD_SO, CRASH_GUARD_LIB, true);
     }
 
-    public boolean loadTermux(Context ctx, ClassLoader moduleClassLoader) {
+    public boolean loadTermux(Context ctx) {
         try {
-            String path = resolveTermuxSoPath(ctx, moduleClassLoader);
+            String path = resolveTermuxSoPath(ctx);
             if (path == null) {
                 h.Hchat.utils.HLog.e(TAG + " loadTermux 找不到 " + TERMUX_SO);
                 return false;
@@ -69,8 +73,8 @@ public class NativeLibraryLoader {
         }
     }
 
-    private String resolveTermuxSoPath(Context ctx, ClassLoader moduleClassLoader) {
-        String moduleApk = getModuleApkPath(moduleClassLoader);
+    private String resolveTermuxSoPath(Context ctx) {
+        String moduleApk = getModuleApkPath();
         if (moduleApk != null) {
             File parent = new File(moduleApk).getParentFile();
             if (parent != null) {
@@ -84,7 +88,7 @@ public class NativeLibraryLoader {
             }
         }
         try {
-            File dir = prepareTermuxNativeDir(ctx, moduleClassLoader);
+            File dir = prepareTermuxNativeDir(ctx, moduleApk);
             if (dir != null) {
                 File so = new File(dir, TERMUX_SO);
                 if (so.isFile() && so.length() > 0) return so.getAbsolutePath();
@@ -94,8 +98,7 @@ public class NativeLibraryLoader {
         return null;
     }
 
-    private File prepareTermuxNativeDir(Context ctx, ClassLoader moduleClassLoader) throws Exception {
-        String moduleApk = getModuleApkPath(moduleClassLoader);
+    private File prepareTermuxNativeDir(Context ctx, String moduleApk) throws Exception {
         if (moduleApk == null || moduleApk.length() == 0) return null;
         String abi = "arm64-v8a";
         File dir = new File(new File(ctx.getCacheDir(), "Hchat_termux"), abi);
@@ -114,58 +117,6 @@ public class NativeLibraryLoader {
         return dir;
     }
 
-    /**
-     * 从 LSPosed 模块 ClassLoader 中获取模块 APK 真实路径。
-     */
-    private String getModuleApkPath(ClassLoader moduleClassLoader) {
-        try {
-            String clStr = moduleClassLoader.toString();
-            int idx = clStr.indexOf("module=");
-            if (idx >= 0) {
-                int start = idx + 7;
-                int end = clStr.indexOf(",", start);
-                if (end < 0) end = clStr.indexOf("]", start);
-                if (end > start) {
-                    String path = clStr.substring(start, end).trim();
-                    if (new File(path).exists()) {
-                        return path;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        try {
-            Class<?> clz = moduleClassLoader.getClass();
-            while (clz != null) {
-                for (java.lang.reflect.Field f : KavaReflector.declaredFields(clz)) {
-                    Object val = KavaReflector.readField(f, moduleClassLoader);
-                    if (val instanceof String) {
-                        String s = (String) val;
-                        if (s.endsWith(".apk") && s.contains("h.Hchat") && new File(s).exists()) {
-                            return s;
-                        }
-                    }
-                }
-                clz = clz.getSuperclass();
-            }
-        } catch (Throwable ignored) {}
-
-        try {
-            File dataApp = new File("/data/app");
-            File[] dirs = dataApp.listFiles();
-            if (dirs != null) {
-                for (File dir : dirs) {
-                    if (dir != null && dir.isDirectory() && dir.getName().contains("h.Hchat")) {
-                        File apk = new File(dir, "base.apk");
-                        if (apk.exists()) return apk.getAbsolutePath();
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        return null;
-    }
-
     private boolean loadLibrary(Context ctx, ClassLoader moduleClassLoader, String soName,
                                 String libName, boolean optional) {
         if (!Process.is64Bit()) {
@@ -175,12 +126,11 @@ public class NativeLibraryLoader {
             throw new IllegalStateException(message);
         }
         return LOADED_LIBRARIES.load(moduleClassLoader, soName,
-                () -> loadLibraryUncached(ctx, moduleClassLoader, soName, libName, optional));
+                () -> loadLibraryUncached(ctx, soName, libName, optional));
     }
 
-    private boolean loadLibraryUncached(Context ctx, ClassLoader moduleClassLoader, String soName,
-                                        String libName, boolean optional) {
-        String moduleApk = getModuleApkPath(moduleClassLoader);
+    private boolean loadLibraryUncached(Context ctx, String soName, String libName, boolean optional) {
+        String moduleApk = getModuleApkPath();
         String abi = "arm64-v8a";
         String entryPath = "lib/" + abi + "/" + soName;
         File cacheDir = new File(new File(ctx.getCacheDir(), "Hchat_native"), abi);

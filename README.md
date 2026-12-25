@@ -1,6 +1,31 @@
-# Hchat alt-entry
+# Hchat · API 102
 
-Hchat 是面向已解锁 Android 设备、LSPosed 和微信的功能扩展模块。本仓库是只保留 `alt-entry` 频道的公开源码快照，适合社区继续修复功能、开发新功能和维护脚本插件运行时。
+Hchat 是面向已解锁 Android 设备、LSPosed 和微信的功能扩展模块。`102` 分支基于 `my-only`，要求框架支持 **libxposed API 102**，默认作用域为微信（`com.tencent.mm`），不再提供旧版 Xposed 入口。
+
+使用 `hookBefore`、`hookAfter` 和 `hookReplace` 的脚本可以继续使用这些接口。直接引用旧版 Xposed 类的脚本需要按[脚本 API 文档](docs/SCRIPT_PLUGIN_API.md)迁移。
+
+## 模块热重载（实验性）
+
+首次安装本版本后先重启微信。之后覆盖安装新版 Hchat 时，支持 API 102 自动热重载的框架可让符合条件的进程切换到新代码。**完整模式的主进程仍需重启。**
+
+### 主进程调试模式
+
+1. 在完整模式下同意协议，关闭「平板模式」和「屏蔽热更新」，提前开启要调试的功能，等待定位完成。
+2. 打开「实用 → 界面 → 入口设置 → 下次启动启用主进程热重载」，重启微信。调试期间主进程只加载下表中已开启的功能，设置入口、脚本和其他功能暂停。
+3. 此时可连续覆盖安装新版 Hchat，在框架日志中搜索「主进程热重载完成」。**再次重启微信即恢复完整模式**，无需手动关掉开关。
+
+| 主进程支持范围 | 功能 |
+| --- | --- |
+| 直接安装 | 去除朋友圈广告、解除状态词长度限制、跳过小程序视频广告 |
+| 需要有效定位缓存 | 跳过全局小程序开屏广告、虚拟定位、禁止拍一拍、拦截正在输入上报 |
+
+缺少缓存时只跳过对应功能，日志 `[Hchat:MainReload]` 会列出未安装项。回到完整模式后可重新定位。
+
+### 小程序进程
+
+已初始化且空闲的 `:appbrand*` 进程独立接受热重载，无需开启主进程调试模式。支持跳过小程序视频广告，以及缓存命中时的兼容低版本小程序、虚拟定位和跳过全局小程序开屏广告的子进程部分。启动小程序脚本、调度开屏重试任务或进入平板模式、屏蔽热更新安装流程后，该进程需重启。
+
+若宿主类加载器变化、回调仍在执行或配置存储尚未空闲，旧版本会拒绝重载。若已经开始切换但旧 Hook 解除失败，新版本会停止安装，请重启微信。
 
 ## 给新贡献者
 
@@ -23,7 +48,7 @@ app/src/main/java/h/Hchat/
 └── utils/           反射、日志和通用工具
 
 app/src/main/java/bsh/       BeanShell 脚本引擎
-app/src/main/jniLibs/        ARM 32/64 位 native 库
+app/src/main/jniLibs/        arm64-v8a native 库
 app/libs/                    项目需要的本地 AAR
 docs/                        功能、API、Agent 和开发文档
 skills/                      Codex skill 源码
@@ -34,7 +59,7 @@ server/plugin-market/        在线插件市场后端
 ## 快速开始
 
 ```sh
-git clone --branch alt-entry --single-branch \
+git clone --branch 102 --single-branch \
   https://github.com/ljh520134/Hchat-alt-entry.git
 cd Hchat-alt-entry
 git status --short --branch

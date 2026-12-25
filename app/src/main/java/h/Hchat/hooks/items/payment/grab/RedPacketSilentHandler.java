@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.payment.grab;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.text.TextUtils;
 
 import h.Hchat.dexkit.DexFinder;
@@ -19,7 +20,6 @@ import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Map;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 静默抢红包链路。
@@ -241,7 +241,7 @@ public class RedPacketSilentHandler {
             }
             if (onGYNetEnd == null) return false;
 
-            HookRegistry.get().hook(onGYNetEnd, new XC_MethodHook() {
+            HookRegistry.get().hook(onGYNetEnd, new MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (!settings.isEnabled()) return;
@@ -395,7 +395,7 @@ public class RedPacketSilentHandler {
             }
             if (onGYNetEnd == null) return false;
 
-            HookRegistry.get().hook(onGYNetEnd, new XC_MethodHook() {
+            HookRegistry.get().hook(onGYNetEnd, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (!settings.isEnabled()) return;

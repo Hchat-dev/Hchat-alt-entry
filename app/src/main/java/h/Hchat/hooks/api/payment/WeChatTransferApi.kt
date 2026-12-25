@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.payment
 
+import h.Hchat.hooks.core.MethodHook
 import android.os.Handler
 import android.os.Looper
 import h.Hchat.dexkit.DexFinder
@@ -11,7 +12,6 @@ import org.json.JSONObject
 import java.lang.reflect.Constructor
 import java.util.Collections
 import java.util.IdentityHashMap
-import de.robv.android.xposed.XC_MethodHook
 
 /**
  * 微信普通转账领取/退回 API。
@@ -133,7 +133,7 @@ class WeChatTransferApi(
         if (queryHookInstalled) return true
         val method = dexFinder?.transferQueryResponseMethod ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val callback = pendingQueries.remove(param.thisObject) ?: return
                     callback(

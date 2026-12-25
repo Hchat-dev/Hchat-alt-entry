@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.payment.detect;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.text.TextUtils;
 
 import h.Hchat.dexkit.DexFinder;
@@ -11,7 +12,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * AddMsg 消息预监听。
@@ -73,7 +73,7 @@ public class RedPacketMessageHook {
                 }
                 if (addMsgArgIndexes.isEmpty()) continue;
 
-                HookRegistry.get().hook(method, new XC_MethodHook() {
+                HookRegistry.get().hook(method, new MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.args == null) return;

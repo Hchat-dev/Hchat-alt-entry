@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.inputhint
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
@@ -7,7 +8,6 @@ import android.os.Looper
 import android.text.TextUtils
 import android.view.View
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
@@ -103,7 +103,7 @@ private class InputHintRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(attachMethod, object : XC_MethodHook() {
+            HookRegistry.get().hook(attachMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     bindFooter(param.thisObject)
                 }

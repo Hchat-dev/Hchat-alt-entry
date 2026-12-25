@@ -1,6 +1,6 @@
 package h.Hchat.hooks.items.moments
 
-import de.robv.android.xposed.XC_MethodHook
+import h.Hchat.hooks.core.MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -69,7 +69,7 @@ private class MomentsUploadTailHooker(
         val sdkAppName = finder.snsSetSdkAppNameMethod ?: return false
         if (Modifier.isAbstract(commit.modifiers) || commit.declaringClass.isInterface) return false
         return runCatching {
-            HookRegistry.get().hook(commit, object : XC_MethodHook() {
+            HookRegistry.get().hook(commit, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!prefs.getBoolean(
                             MomentsUploadTailSettings.KEY_ENABLE,

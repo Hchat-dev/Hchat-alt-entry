@@ -1,5 +1,6 @@
 package h.Hchat.dexkit;
 
+import h.Hchat.utils.HLog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.SparseArray;
@@ -24,7 +25,6 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * SettingsDexFinder - 使用 DexKit 解析微信设置页相关类和方法
@@ -686,7 +686,7 @@ public class SettingsDexFinder {
 
     private void logDetail(String message) {
         if (VERBOSE) {
-            XposedBridge.log(TAG + " " + message);
+            HLog.i(TAG + " " + message);
         }
     }
 

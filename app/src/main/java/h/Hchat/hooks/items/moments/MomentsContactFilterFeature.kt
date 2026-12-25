@@ -1,12 +1,12 @@
 package h.Hchat.hooks.items.moments
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.MenuItem
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -68,7 +68,7 @@ class MomentsContactFilterFeature : BaseFeature() {
             Bundle::class.java
         ) ?: return false
         return runCatching {
-            HookRegistry.get().hook(onCreate, object : XC_MethodHook() {
+            HookRegistry.get().hook(onCreate, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     bindFilterMenu(param.thisObject as? Activity ?: return)
                 }

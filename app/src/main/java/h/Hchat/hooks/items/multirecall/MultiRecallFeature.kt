@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.multirecall
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.view.MenuItem
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.MultiSelectMessageMenuLocator
@@ -60,12 +60,12 @@ private class MultiRecallHooker(
         val exitMethod = menuClickMethod?.let {
             MultiSelectMessageMenuLocator.multiSelectExitMethod(context, it, logger)
         }
-        val createHooked = menuCreateMethod != null && exitMethod != null && hookMethod(menuCreateMethod, object : XC_MethodHook() {
+        val createHooked = menuCreateMethod != null && exitMethod != null && hookMethod(menuCreateMethod, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 addRecallMenu(param)
             }
         })
-        val clickHooked = menuClickMethod != null && exitMethod != null && hookMethod(menuClickMethod, object : XC_MethodHook() {
+        val clickHooked = menuClickMethod != null && exitMethod != null && hookMethod(menuClickMethod, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 handleRecallMenuClick(param, exitMethod)
             }
@@ -75,7 +75,7 @@ private class MultiRecallHooker(
         return createHooked && clickHooked
     }
 
-    private fun addRecallMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addRecallMenu(param: MethodHook.MethodHookParam) {
         if (!isEnabled()) return
         val selected = MultiSelectMessageResolver.resolve(param.thisObject)
         if (recallMessages(selected) == null) return
@@ -83,7 +83,7 @@ private class MultiRecallHooker(
         addMenuItem(menu)
     }
 
-    private fun handleRecallMenuClick(param: XC_MethodHook.MethodHookParam, exitMethod: Method) {
+    private fun handleRecallMenuClick(param: MethodHook.MethodHookParam, exitMethod: Method) {
         if (!isEnabled()) return
         val menuItem = param.args?.getOrNull(0) as? MenuItem ?: return
         if (menuItem.itemId != MENU_ITEM_ID) return
@@ -170,7 +170,7 @@ private class MultiRecallHooker(
         return prefs.getBoolean(MultiRecallSettings.KEY_ENABLE, MultiRecallSettings.DEFAULT_ENABLE)
     }
 
-    private fun hookMethod(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hookMethod(method: Method, callback: MethodHook): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
             HookRegistry.get().hook(method, callback)

@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.textvoice
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.SharedPreferences
 import android.media.AudioAttributes
@@ -9,7 +10,6 @@ import android.os.Looper
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.SingleMessageMenuLocator
 import h.Hchat.hooks.core.FeatureContext
@@ -83,14 +83,14 @@ internal class TextVoiceRuntime(
     @Synchronized
     fun installMessageMenu(): Boolean {
         val createHooked = SingleMessageMenuLocator.menuCreateMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addPlayMenu(param)
                 }
             })
         }
         val clickHooked = SingleMessageMenuLocator.menuClickMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handlePlayClick(param)
                 }
@@ -246,7 +246,7 @@ internal class TextVoiceRuntime(
         if (deleteFile) currentFile?.delete()
     }
 
-    private fun hook(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hook(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -259,7 +259,7 @@ internal class TextVoiceRuntime(
         }
     }
 
-    private fun addPlayMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addPlayMenu(param: MethodHook.MethodHookParam) {
         if (!playEnabled()) return
         val args = param.args ?: return
         val menu = args.getOrNull(0) ?: return
@@ -270,7 +270,7 @@ internal class TextVoiceRuntime(
         bindings[item] = payload
     }
 
-    private fun handlePlayClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handlePlayClick(param: MethodHook.MethodHookParam) {
         if (!playEnabled()) return
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         if (item.itemId != MENU_ITEM_ID) return

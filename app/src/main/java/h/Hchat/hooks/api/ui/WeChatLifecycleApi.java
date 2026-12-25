@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.ui;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 
 import h.Hchat.hooks.core.HookRegistry;
@@ -8,7 +9,6 @@ import h.Hchat.utils.KavaReflector;
 import java.lang.reflect.Method;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 微信 Activity 生命周期监听 API。
@@ -114,7 +114,7 @@ public final class WeChatLifecycleApi {
     private int hookLifecycleMethod(String methodName, String event) {
         try {
             Method method = KavaReflector.findDeclaredMethod(Activity.class, methodName);
-            HookRegistry.get().hook(method, new XC_MethodHook() {
+            HookRegistry.get().hook(method, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.thisObject instanceof Activity) {

@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.net;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.Context;
 
@@ -16,7 +17,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 微信网络发包器缓存与发包封装。
@@ -58,7 +58,7 @@ public class WeChatNetworkDispatcher {
                 for (Method method : KavaReflector.declaredMethods(queueClass)) {
                     if (!isSendMethodCandidate(method, null) || !hookedQueueMethods.add(method)) continue;
                     try {
-                        HookRegistry.get().hook(method, new XC_MethodHook() {
+                        HookRegistry.get().hook(method, new MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) {
                                 if (dispatcherInstance == null

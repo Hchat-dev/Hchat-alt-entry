@@ -60,7 +60,7 @@ class ProotTerminalView(context: Context) : FrameLayout(context), TermuxSessionV
     fun start(): Boolean {
         runCatching {
             h.Hchat.loader.utils.NativeLibraryLoader()
-                .loadTermux(context.applicationContext ?: context, javaClass.classLoader)
+                .loadTermux(context.applicationContext ?: context)
         }.onFailure { HLog.e("[Hchat:Term] libtermux 预加载失败: ${it.message}", it) }
 
         prepareTerminalView()

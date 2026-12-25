@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.ui;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -10,7 +11,6 @@ import h.Hchat.utils.KavaReflector;
 import java.lang.reflect.Method;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 微信 Activity 启动监听 API。
@@ -83,7 +83,7 @@ public final class WeChatActivityStartApi {
         int count = 0;
         for (Method method : KavaReflector.declaredMethods(clazz)) {
             if (!isStartMethod(method)) continue;
-            HookRegistry.get().hook(method, new XC_MethodHook() {
+            HookRegistry.get().hook(method, new MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Intent intent = findIntent(param.args);

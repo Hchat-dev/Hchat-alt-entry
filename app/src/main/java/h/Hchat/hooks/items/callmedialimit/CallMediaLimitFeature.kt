@@ -1,6 +1,6 @@
 package h.Hchat.hooks.items.callmedialimit
 
-import de.robv.android.xposed.XC_MethodHook
+import h.Hchat.hooks.core.MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -78,20 +78,20 @@ internal class CallMediaLimitHooker(
             val voipEventAccess = locateVoipEventAccess() ?: return false
 
             occupyMethods.forEach { method ->
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled()) return
                         param.result = false
                     }
                 })
             }
-            HookRegistry.get().hook(voipEventAccess.dispatch, object : XC_MethodHook() {
+            HookRegistry.get().hook(voipEventAccess.dispatch, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!isVoicePlaybackGuardActive() || !isEnabled()) return
                     clearVoipUsageResult(param.thisObject, voipEventAccess.resultField)
                 }
             })
-            HookRegistry.get().hook(voicePlaybackGuard, object : XC_MethodHook() {
+            HookRegistry.get().hook(voicePlaybackGuard, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val depth = voicePlaybackGuardDepth.get() ?: 0
                     voicePlaybackGuardDepth.set(depth + 1)

@@ -1,5 +1,6 @@
 package h.Hchat.hooks.api.ui;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -12,7 +13,6 @@ import h.Hchat.utils.KavaReflector;
 import java.lang.reflect.Method;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 当前聊天页 API。
@@ -230,7 +230,7 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new XC_MethodHook() {
+            HookRegistry.get().hook(method, new MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     String talker = firstStringArg(param.args);
@@ -251,7 +251,7 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new XC_MethodHook() {
+            HookRegistry.get().hook(method, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     String talker = callStringMethod(param.thisObject, "getStringExtra", CHAT_USER);
@@ -273,7 +273,7 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new XC_MethodHook() {
+            HookRegistry.get().hook(method, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     String old = currentTalker;

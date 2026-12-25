@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.shortvideo
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,7 +15,6 @@ import android.view.ContextMenu
 import android.view.MenuItem
 import android.widget.Toast
 import h.Hchat.R
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -92,7 +92,7 @@ private class FinderMediaDownloadHooker(
     private fun hookCreateMenu(method: Method): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     findMenuObject(param.args)?.let { addMenuItems(it) }
                 }
@@ -108,7 +108,7 @@ private class FinderMediaDownloadHooker(
     private fun hookClick(method: Method): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleMenuClick(param)
                 }
@@ -258,7 +258,7 @@ private class FinderMediaDownloadHooker(
         return methods
     }
 
-    private fun handleMenuClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleMenuClick(param: MethodHook.MethodHookParam) {
         val item = param.args?.firstOrNull { it is MenuItem } as? MenuItem ?: return
         if (item.itemId != MENU_COPY_LINK && item.itemId != MENU_DOWNLOAD) return
         val media = findFinderMedia(param) ?: run {
@@ -318,7 +318,7 @@ private class FinderMediaDownloadHooker(
     }
 
     private fun findFinderMedia(
-        param: XC_MethodHook.MethodHookParam
+        param: MethodHook.MethodHookParam
     ): FinderMediaDownloadSupport.FinderMedia? {
         param.args?.forEach { arg ->
             if (arg !is MenuItem) {

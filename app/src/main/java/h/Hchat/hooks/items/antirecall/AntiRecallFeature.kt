@@ -1,8 +1,7 @@
 package h.Hchat.hooks.items.antirecall
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.ContentValues
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -68,7 +67,7 @@ class AntiRecallFeature : BaseFeature() {
             var installed = false
             revokeEntries.map { it.method }.forEach { method ->
                 try {
-                    HookRegistry.get().hook(method, object : XC_MethodHook() {
+                    HookRegistry.get().hook(method, object : MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             val args = param.args ?: return
                             val talker = args.getOrNull(0) as? String ?: ""
@@ -213,7 +212,7 @@ class AntiRecallFeature : BaseFeature() {
         var installed = false
         methods.forEach { method ->
             try {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isAntiRecallEnabled(context) || !keepSelfRecallEnabled(context)) return
                         val msgId = (param.args?.getOrNull(0) as? Number)?.toLong() ?: return
@@ -243,7 +242,7 @@ class AntiRecallFeature : BaseFeature() {
         var installed = false
         methods.forEach { method ->
             try {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isAntiRecallEnabled(context) || !keepSelfRecallEnabled(context)) return
                         if (!shouldBlockMsgProcessingClear(param.args)) return
@@ -264,7 +263,7 @@ class AntiRecallFeature : BaseFeature() {
         var installed = false
         methods.forEach { method ->
             try {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isAntiRecallEnabled(context) || !keepSelfRecallEnabled(context)) return
                         if (!shouldBlockLegacySelfRecallMediaCleanup(param.args)) return
@@ -422,7 +421,7 @@ class AntiRecallFeature : BaseFeature() {
         var count = 0
         for (method in KavaReflector.declaredMethods(dbClass)) {
             if (!isUpdateMethod(method)) continue
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!isAntiRecallEnabled(context) || !keepSelfRecallEnabled(context)) return
                     if (!fixSelfRecallUpdateValues(param.args)) return

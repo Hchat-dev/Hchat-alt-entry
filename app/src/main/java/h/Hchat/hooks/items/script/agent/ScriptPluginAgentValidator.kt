@@ -134,7 +134,12 @@ object ScriptPluginAgentValidator {
         Regex("Runtime\\.getRuntime\\(\\)\\.exec|ProcessBuilder") to "包含执行系统进程的代码，保存前请确认来源和用途",
         Regex("ClassLoader|DexClassLoader|createPackageContext") to "包含 ClassLoader 或跨包加载代码，保存前请确认来源和用途",
         Regex("System\\.load(?:Library)?|\\bloadSo\\s*\\(") to "包含Native库加载代码，保存前请确认来源和用途",
-        Regex("java\\.lang\\.reflect|XposedBridge|XposedHelpers|hookBefore|hookAfter|hookReplace") to "包含反射或 Hook 代码，保存前请确认来源和用途",
+        Regex(
+            "java\\.lang\\.reflect|io\\.github\\.libxposed\\.api|XposedInterface|\\bMethodHook|\\bHookHandle\\b|KavaReflector|" +
+                "hookBefore|hookAfter|hookReplace|\\bunhook\\s*\\("
+        ) to "包含反射或 Hook 代码，保存前请确认来源、用途和影响范围",
+        Regex("de\\.robv\\.android\\.xposed|XposedBridge|XposedHelpers|XC_MethodHook|XC_MethodReplacement") to
+            "包含不兼容的旧版 Xposed 引用，保存前请确认来源和用途，并改用脚本的 Hook 或反射接口",
         Regex("\\.delete\\s*\\(") to "包含删除文件的代码，保存前请确认来源和用途",
         Regex("OkHttpClient|new\\s+URL\\s*\\(|Socket|https?://|\\b(?:get|post|download)\\s*\\(\\s*\"https?://") to "包含网络访问代码，保存前请确认请求目标和数据范围"
     )

@@ -49,11 +49,13 @@ void useOnNewFriend(String methodName);
 
 ## 内置环境
 
-已导入 `File`、`Map`、`List`、`Set`、`Consumer`、`Function`、`Field`、`Method`、`Constructor`、`Member`、`XposedBridge`、`XposedHelpers`、`XC_MethodHook`、`WeChatApis`、`KavaReflector`、`DexKitBridge`、`DexFinder`、`DexBridgeHolder`、`PluginCallBack`、fastjson2 常用类和 `me.hd.wauxv.data.bean.MsgInfoBean`。不要重复导入这些类。
+已导入 `File`、`Map`、`List`、`Set`、`Consumer`、`Function`、`Field`、`Method`、`Constructor`、`Member`、`WeChatApis`、`DexKitBridge`、`DexFinder`、`DexBridgeHolder`、`PluginCallBack`、fastjson2 常用类和 `me.hd.wauxv.data.bean.MsgInfoBean`。不要重复导入这些类。
+
+运行时还默认导入 `io.github.libxposed.api.XposedInterface`、`h.Hchat.hooks.core.MethodHook`、`h.Hchat.utils.KavaReflector`，分别注入全局变量 `XposedInterfaceClass`、`MethodHookClass`、`KavaReflectorClass`。这些变量是 `Class` 对象，运行时不向脚本暴露框架实例。旧版 Xposed 框架类不兼容，不提供旧类名或对应的全局变量。迁移时删除旧导入，改用下文的 Hook 和反射全局函数，不要生成依赖旧框架的代码。
 
 可直接使用 `context`、`hostContext`、`classLoader`、`bridge`、`wa`、`waBridge`、`http`、`httpClient`、`audio`、`audioBridge`、`apis`、`dexKit`、`dexKitBridge`、`dexFinder`、`dexBridgeHolder`、`pluginDir`、`pluginDirFile`、`cacheDir`、`cacheDirFile`、`scriptDir`、`scriptDirFile`、`pluginId`、`pluginName`、`pluginAuthor`、`pluginVersion`、`pluginUpdateTime`、`processName`、`pluginProcess`、`isMainProcess`、`isAppBrandProcess`、`hostVerName`、`hostVerCode`、`hostVerClient`、`moduleVer`、`startedAt`。小程序进程中四个 DexKit 对象变量均为 `null`。
 
-类对象变量包括 `WeChatApisClass`、`XposedBridgeClass`、`XposedHelpersClass`、`XC_MethodHookClass`、`DexKitBridgeClass`、`DexFinderClass`、`DexBridgeHolderClass`、`KavaReflectorClass`、`ScriptAudioBridgeClass`、`SilkCodecClass`、`AacCodecClass`、`ConversionClass`、`FieldClass`、`MethodClass`、`ConstructorClass`。
+其它类对象变量包括 `WeChatApisClass`、`DexKitBridgeClass`、`DexFinderClass`、`DexBridgeHolderClass`、`ScriptAudioBridgeClass`、`SilkCodecClass`、`AacCodecClass`、`ConversionClass`、`FieldClass`、`MethodClass`、`ConstructorClass`。
 
 ## 消息对象
 
@@ -463,7 +465,9 @@ void unhook(Object handle);
 
 `findMemberList` 的返回顺序有语义：先放入字符串直接命中的方法/构造器，再追加类命中后展开的全部声明方法和构造器。因此同一类中出现多个签名相似的展开成员，不等于 DexKit 直接命中了多个目标。先用内置逆向工具确认字符串查询在目标版本中直接命中唯一 descriptor；插件代码再按声明类、参数、返回类型和修饰符从前往后取第一个合格成员，不要对包含类展开成员的整个列表强求全局唯一。如果直接查询本身命中多个 descriptor，必须增强字符串锚点或结构签名，不得猜测第一项。
 
-Hook 回调参数运行时是 `XC_MethodHook.MethodHookParam`，常用 `method`、`thisObject`、`args`、`getResult/setResult`、`getThrowable/setThrowable`、`hasThrowable`。`hookReplace` 的 `Function.apply` 返回替代结果。插件关闭或加载失败时 Hook 自动清理，也可手动 `unhook`。
+`hookBefore` 和 `hookAfter` 使用 `Consumer.accept(Object param)`，`hookReplace` 使用 `Function.apply(Object param)` 并返回替代结果。`param` 的实际类型是 `MethodHook.MethodHookParam`，无需强转。可直接访问 `method`、`thisObject`、`args`，调用 `getResult()` / `setResult(value)`、`hasThrowable()`、`getThrowable()` / `setThrowable(error)`、`getObjectExtra(key)` / `setObjectExtra(key, value)`。
+
+三种 Hook 的 BeanShell 返回类型仍为 `Object`，实际句柄为 `XposedInterface.HookHandle`。手动释放使用全局函数 `unhook(handle)`，不要直接操作框架。插件关闭、重载或加载失败时自动清理。
 
 ```java
 Method firstMethod(Object instance, String methodName);
@@ -482,7 +486,7 @@ void setField(Object instance, String fieldName, Object value);
 
 这组插件全局方法是模块 `KavaReflector` 的稳定薄封装，插件优先调用它们，不需要直接操作 `KavaReflector`。`instance` 可传对象或 `SomeClass.class`；传 Class 时处理静态成员或创建实例。`paramCount` 用于区分重载，`params` 使用 `new Object[]{...}`。`firstMethod` 和 `firstField` 会递归父类，失败一般返回 `null`。不带 `params` 的 `invokeMethod(..., paramCount)` 和 `createInstance(..., paramCount)` 只应用于 `paramCount=0`；有参数时必须使用带 `Object[] params` 的重载。
 
-Hook 回调在 BeanShell 中使用 `Consumer.accept(Object param)` / `Function.apply(Object param)` 最稳妥，再通过 `param.args`、`param.thisObject`、`param.getResult()` 等访问真实 `MethodHookParam`。`findMemberList` 可能因类展开返回多个候选；必须先验证直接命中的 descriptor，再核对成员的声明类、参数、返回类型和修饰符，既不能直接 Hook 未验证的第一项，也不能因后续类展开成员重复而误判为目标不唯一。
+`findMemberList` 可能因类展开返回多个候选；必须先验证直接命中的 descriptor，再核对成员的声明类、参数、返回类型和修饰符，既不能直接 Hook 未验证的第一项，也不能因后续类展开成员重复而误判为目标不唯一。
 
 ## Agent 插件工作区工具
 

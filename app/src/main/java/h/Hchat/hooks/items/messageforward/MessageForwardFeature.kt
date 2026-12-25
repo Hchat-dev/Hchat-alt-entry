@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.messageforward
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Intent
 import android.os.Handler
@@ -8,7 +9,6 @@ import android.os.SystemClock
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.sns.PreparedSnsForward
@@ -126,14 +126,14 @@ private class MessageForwardHooker(
         val createMethods = SingleMessageMenuLocator.menuCreateMethods(context, logger)
         val clickMethods = SingleMessageMenuLocator.menuClickMethods(context, logger)
         val createHooked = createMethods.count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addForwardMenu(param)
                 }
             })
         }
         val clickHooked = clickMethods.count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleForwardClick(param)
                 }
@@ -148,13 +148,13 @@ private class MessageForwardHooker(
             MultiSelectMessageMenuLocator.multiSelectExitMethod(context, it, logger)
         }
         val multiCreateHooked = multiCreateMethod != null && multiExitMethod != null &&
-            hook(multiCreateMethod, object : XC_MethodHook() {
+            hook(multiCreateMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addMultiMomentsMenu(param)
                 }
             })
         val multiClickHooked = multiClickMethod != null && multiExitMethod != null &&
-            hook(multiClickMethod, object : XC_MethodHook() {
+            hook(multiClickMethod, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleMultiMomentsClick(param, multiExitMethod)
                 }
@@ -167,7 +167,7 @@ private class MessageForwardHooker(
             includeDetails = false,
             logger = logger
         ).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addFavoriteForwardMenu(param)
                 }
@@ -178,7 +178,7 @@ private class MessageForwardHooker(
             includeDetails = false,
             logger = logger
         ).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handleFavoriteForwardClick(param)
                 }
@@ -201,7 +201,7 @@ private class MessageForwardHooker(
         executor.shutdownNow()
     }
 
-    private fun hook(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hook(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -214,7 +214,7 @@ private class MessageForwardHooker(
         }
     }
 
-    private fun addForwardMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addForwardMenu(param: MethodHook.MethodHookParam) {
         clearBindings()
         if (!singleForwardEnabled()) return
         val args = param.args ?: return
@@ -229,7 +229,7 @@ private class MessageForwardHooker(
         moveAfterRepeat(menu, item)
     }
 
-    private fun handleForwardClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleForwardClick(param: MethodHook.MethodHookParam) {
         if (!singleForwardEnabled()) return
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         if (item.itemId != SingleMessageMenuLocator.HCHAT_FORWARD_MENU_ITEM_ID) return
@@ -252,7 +252,7 @@ private class MessageForwardHooker(
         }
     }
 
-    private fun addMultiMomentsMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addMultiMomentsMenu(param: MethodHook.MethodHookParam) {
         if (!multiMomentsEnabled()) return
         val selected = MultiSelectMessageResolver.resolve(param.thisObject)
         val types = selected.mapNotNull(::nativeMessageType)
@@ -262,7 +262,7 @@ private class MessageForwardHooker(
     }
 
     private fun handleMultiMomentsClick(
-        param: XC_MethodHook.MethodHookParam,
+        param: MethodHook.MethodHookParam,
         exitMethod: Method
     ) {
         if (!multiMomentsEnabled()) return
@@ -297,7 +297,7 @@ private class MessageForwardHooker(
         }
     }
 
-    private fun addFavoriteForwardMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addFavoriteForwardMenu(param: MethodHook.MethodHookParam) {
         if (!favoriteForwardEnabled()) return
         val args = param.args ?: return
         val favorite = FavoriteMenuItemResolver.resolveMenuItem(args.getOrNull(2))
@@ -332,7 +332,7 @@ private class MessageForwardHooker(
     }
 
     @Synchronized
-    private fun handleFavoriteForwardClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleFavoriteForwardClick(param: MethodHook.MethodHookParam) {
         if (!favoriteForwardEnabled()) return
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         if (item.itemId != FAVORITE_FORWARD_MENU_ITEM_ID) return

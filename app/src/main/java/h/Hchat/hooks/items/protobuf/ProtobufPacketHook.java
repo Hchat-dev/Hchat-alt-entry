@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.protobuf;
 
+import h.Hchat.hooks.core.MethodHook;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
@@ -20,7 +21,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import de.robv.android.xposed.XC_MethodHook;
 import h.Hchat.dexkit.DexFinder;
 import h.Hchat.hooks.api.core.WeChatApis;
 import h.Hchat.hooks.core.HookRegistry;
@@ -64,7 +64,7 @@ public class ProtobufPacketHook {
                     if (method.getParameterTypes().length != 3) continue;
                     String desc = base.getName() + "#" + method.toString();
                     if (!hookedDesc.add(desc)) continue;
-                    HookRegistry.get().hook(method, new XC_MethodHook() {
+                    HookRegistry.get().hook(method, new MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             handleDispatch(param);
@@ -234,7 +234,7 @@ public class ProtobufPacketHook {
         }
     }
 
-    private void handleDispatch(XC_MethodHook.MethodHookParam param) {
+    private void handleDispatch(MethodHook.MethodHookParam param) {
         boolean logEnabled = enabled();
         boolean listenerEnabled = ProtobufPacketRuntime.hasListeners();
         if (!logEnabled && !listenerEnabled) return;
@@ -321,7 +321,7 @@ public class ProtobufPacketHook {
         if (!isSceneEndMethod(method)) return 0;
         String desc = method.getDeclaringClass().getName() + "#" + method.toString();
         if (!hookedDesc.add(desc)) return 0;
-        HookRegistry.get().hook(method, new XC_MethodHook() {
+        HookRegistry.get().hook(method, new MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 if (param.args == null || param.args.length < 4) return;

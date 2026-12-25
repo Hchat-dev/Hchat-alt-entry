@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.miniprogramsplashad
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -71,12 +71,12 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
                 stage = DexInstallScheduler.Stage.EARLY,
                 priority = -100
             ) {
-                installAppBrandProcessHook(context, classLoader)
+                installCached(context, classLoader)
             }
         }
 
         @JvmStatic
-        fun installAppBrandProcessHook(context: Context?, classLoader: ClassLoader?): Boolean {
+        fun installCached(context: Context?, classLoader: ClassLoader?): Boolean {
             if (context == null || classLoader == null) return false
             val loaderKey = "${classLoader.javaClass.name}@${System.identityHashCode(classLoader)}"
             synchronized(installedLoaders) {
@@ -94,7 +94,7 @@ class SkipGlobalMiniProgramSplashAdsFeature : BaseFeature() {
                     installedLoaders.add(loaderKey)
                     true
                 }.getOrElse {
-                    HLog.e("$TAG 小程序进程开屏广告 Hook 安装失败: ${it.message}", it)
+                    HLog.e("$TAG 开屏广告缓存 Hook 安装失败: ${it.message}", it)
                     false
                 }
             }
@@ -190,7 +190,7 @@ private fun isSplashAdCheckMethod(method: Method): Boolean {
 }
 
 private fun hookSplashAdCheckMethod(method: Method, context: Context) {
-    HookRegistry.get().hook(method, object : XC_MethodHook() {
+    HookRegistry.get().hook(method, object : MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
             if (SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context)) {
                 param.result = false

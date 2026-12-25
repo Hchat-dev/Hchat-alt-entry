@@ -1,13 +1,14 @@
 package h.Hchat.hooks.items.conversationgroup
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.hooks.core.HookRegistry
+import io.github.libxposed.api.XposedInterface.HookHandle
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import h.Hchat.utils.HLog
 import java.lang.ref.WeakReference
 import java.util.concurrent.ArrayBlockingQueue
@@ -171,8 +172,8 @@ internal class ConversationGroupFileRequest<T> private constructor(
 internal class ConversationGroupFileResultHooks(
     private val onResult: (Activity, Int, Int, Intent?) -> Unit
 ) {
-    private val hooks = linkedMapOf<Class<*>, Set<XC_MethodHook.Unhook>>()
-    private val retiredHooks = linkedSetOf<XC_MethodHook.Unhook>()
+    private val hooks = linkedMapOf<Class<*>, Set<HookHandle>>()
+    private val retiredHooks = linkedSetOf<HookHandle>()
     private var generation = 0L
 
     @Synchronized
@@ -183,7 +184,7 @@ internal class ConversationGroupFileResultHooks(
             var clazz: Class<*>? = activityClass
             while (clazz != null && Activity::class.java.isAssignableFrom(clazz)) {
                 if (!hooks.containsKey(clazz)) {
-                    val handles = XposedBridge.hookAllMethods(clazz, "onActivityResult", object : XC_MethodHook() {
+                    val handles = HookRegistry.get().hookAllMethods(clazz, "onActivityResult", object : MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             val owner = param.thisObject as? Activity ?: return
                             val code = param.args.getOrNull(0) as? Int ?: return
@@ -223,7 +224,7 @@ internal class ConversationGroupFileResultHooks(
         val iterator = retiredHooks.iterator()
         while (iterator.hasNext()) {
             val handle = iterator.next()
-            runCatching { handle.unhook() }
+            runCatching { HookRegistry.get().unhook(handle) }
                 .onSuccess { iterator.remove() }
                 .onFailure { HLog.e("[Hchat:ConversationGroup] 卸载文件选择结果 Hook 失败", it) }
         }

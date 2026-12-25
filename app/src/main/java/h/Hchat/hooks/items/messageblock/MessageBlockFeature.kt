@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.messageblock
 
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.callbacks.XCallback
+import h.Hchat.hooks.core.MethodHook
+import io.github.libxposed.api.XposedInterface
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.model.WeChatMessage
@@ -45,7 +45,7 @@ class MessageBlockFeature : BaseFeature() {
                 if (method.returnType != Void.TYPE) continue
                 val addMsgArgIndexes = addMsgArgIndexes(method, parser)
                 if (addMsgArgIndexes.isEmpty()) continue
-                HookRegistry.get().hook(method, object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                HookRegistry.get().hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val args = param.args ?: return
                         val settings = MessageBlockSettings(context.hostContext())

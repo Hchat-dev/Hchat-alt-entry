@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.forwardlimit
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -144,11 +144,11 @@ private class RemoveForwardLimitHooker(
     private fun hook(
         method: Method,
         label: String,
-        before: (XC_MethodHook.MethodHookParam) -> Unit
+        before: (MethodHook.MethodHookParam) -> Unit
     ): Boolean {
         if (!hookedMethods.add(method)) return true
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     before(param)
                 }

@@ -14,6 +14,7 @@ public final class WeChatTaskApi {
         tasks.put(key, new Task(now + delay, sequence++, key, callback));
     }
     public void cancel(String key) { tasks.remove(key); }
+    public void removeCallbacks(Runnable callback) { tasks.values().removeIf(task -> task.callback() == callback); }
     public boolean has(String key) { return tasks.containsKey(key); }
     public int pendingCount() { return tasks.size(); }
     public void advanceBy(long elapsed) {

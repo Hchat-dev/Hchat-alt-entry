@@ -28,9 +28,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
+import h.Hchat.hooks.core.MethodHook;
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedInterface.HookHandle;
 
 import h.Hchat.dexkit.SettingsDexFinder;
 import h.Hchat.hooks.core.HookRegistry;
@@ -77,7 +77,7 @@ public class SettingsInjector {
     private final SettingsEntrySettings entrySettings;
     private final File dexCacheDir;
     private final HashSet<Class<?>> plusMenuAdapterViewHookedClasses = new HashSet<>();
-    private XC_MethodHook.Unhook contextGetStringUnhook;
+    private HookHandle contextGetStringUnhook;
     private volatile Class<?> modernLocationParentClass;
     private volatile Class<?> modernLocationFrontClass;
 
@@ -163,8 +163,8 @@ public class SettingsInjector {
 
         try {
             // Hook SettingsUI.initView()
-            HookRegistry.get().add(XposedHelpers.findAndHookMethod(dex.settingsUIClass, "initView",
-                    new XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.findDeclaredMethod(dex.settingsUIClass, "initView"),
+                    new MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Activity activity = (Activity) param.thisObject;
@@ -184,7 +184,7 @@ public class SettingsInjector {
                                 h.Hchat.utils.HLog.e(TAG + " [Legacy] 插入失败: " + e.getMessage(), e);
                             }
                         }
-                    }));
+                    });
 
             // Hook onPreferenceTreeClick
             // WeKit 用 resolve().firstMethod { name = "onPreferenceTreeClick" }
@@ -198,7 +198,7 @@ public class SettingsInjector {
             }
             if (targetTreeClick != null) {
                 final Method finalTarget = targetTreeClick;
-                HookRegistry.get().hook(finalTarget, new XC_MethodHook() {
+                HookRegistry.get().hook(finalTarget, new MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         try {
@@ -406,7 +406,7 @@ public class SettingsInjector {
             // hook proxy class 构造函数，确保 handler 被设置
             Constructor<?> proxyConstructor = KavaReflector.findConstructor(proxyClass, activityClass);
             final Constructor<?> finalProxyConstructor = proxyConstructor;
-            HookRegistry.get().hook(proxyConstructor, new XC_MethodHook() {
+            HookRegistry.get().hook(proxyConstructor, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     ProxyBuilder.setInvocationHandler(param.thisObject, handler);
@@ -421,8 +421,8 @@ public class SettingsInjector {
             // 找到返回 SettingLocation 的方法
             for (Method m : KavaReflector.declaredMethods(childSettingItemClass)) {
                 if (m.getReturnType() == dex.settingLocationClass) {
-                    HookRegistry.get().hook(m, new XC_MethodHook(
-                            de.robv.android.xposed.callbacks.XCallback.PRIORITY_HIGHEST) {
+                    HookRegistry.get().hook(m, new MethodHook(
+                            XposedInterface.PRIORITY_HIGHEST) {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
@@ -454,7 +454,7 @@ public class SettingsInjector {
             if (providerMethod == null) {
                 logDetail("[Modern] ClassesProvider 方法未找到，跳过 Provider 注入");
             } else {
-                HookRegistry.get().hook(providerMethod, new XC_MethodHook() {
+                HookRegistry.get().hook(providerMethod, new MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
@@ -571,7 +571,7 @@ public class SettingsInjector {
             return;
         }
 
-        HookRegistry.get().hook(superImportMethod, new XC_MethodHook() {
+        HookRegistry.get().hook(superImportMethod, new MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
@@ -599,9 +599,9 @@ public class SettingsInjector {
 
     private void hookTitleStringResource() {
         if (contextGetStringUnhook != null) return;
-        contextGetStringUnhook = XposedHelpers.findAndHookMethod(
-                Context.class, "getString", int.class,
-                new XC_MethodHook() {
+        contextGetStringUnhook = HookRegistry.get().hook(
+                KavaReflector.findDeclaredMethod(Context.class, "getString", int.class),
+                new MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if ((int) param.args[0] == HCHAT_SETTING_ITEM_NAME_RES_ID) {
@@ -609,7 +609,6 @@ public class SettingsInjector {
                         }
                     }
                 });
-        HookRegistry.get().add(contextGetStringUnhook);
         logDetail("[Modern] Context.getString 标题资源 Hook 已安装");
     }
 
@@ -686,9 +685,8 @@ public class SettingsInjector {
             if (launcherClass == null) return;
 
             // Hook onCreate
-            HookRegistry.get().add(XposedHelpers.findAndHookMethod(launcherClass, "onCreate",
-                    android.os.Bundle.class,
-                    new XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.findDeclaredMethod(launcherClass, "onCreate", android.os.Bundle.class),
+                    new MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
@@ -700,12 +698,11 @@ public class SettingsInjector {
                                 }
                             } catch (Throwable ignored) {}
                         }
-                    }));
+                    });
 
             // Hook onNewIntent
-            HookRegistry.get().add(XposedHelpers.findAndHookMethod(launcherClass, "onNewIntent",
-                    Intent.class,
-                    new XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.findDeclaredMethod(launcherClass, "onNewIntent", Intent.class),
+                    new MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
@@ -716,7 +713,7 @@ public class SettingsInjector {
                                 }
                             } catch (Throwable ignored) {}
                         }
-                    }));
+                    });
 
             logDetail("[LauncherUI] 已安装");
         } catch (Throwable e) {
@@ -745,9 +742,9 @@ public class SettingsInjector {
             Class<?> plusActionViewClass = KavaReflector.loadClass(
                     "com.tencent.mm.ui.HomeUI$PlusActionView", classLoader);
             if (plusActionViewClass == null) return false;
-            for (XC_MethodHook.Unhook unhook : XposedBridge.hookAllConstructors(
+            HookRegistry.get().hookAllConstructors(
                     plusActionViewClass,
-                    new XC_MethodHook() {
+                    new MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
@@ -756,9 +753,7 @@ public class SettingsInjector {
                                 h.Hchat.utils.HLog.e(TAG + " [PlusLongPress] 绑定加号入口失败: " + e.getMessage(), e);
                             }
                         }
-                    })) {
-                HookRegistry.get().add(unhook);
-            }
+                    });
             return true;
         } catch (Throwable e) {
             logDetail("[PlusLongPress] PlusActionView 直接 Hook 不可用: " + e.getMessage());
@@ -832,7 +827,7 @@ public class SettingsInjector {
         }
 
         try {
-            HookRegistry.get().hook(dex.plusSubMenuAdapterMethod, new XC_MethodHook() {
+            HookRegistry.get().hook(dex.plusSubMenuAdapterMethod, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -846,7 +841,7 @@ public class SettingsInjector {
                 }
             });
 
-            HookRegistry.get().hook(dex.plusSubMenuOnItemClickMethod, new XC_MethodHook() {
+            HookRegistry.get().hook(dex.plusSubMenuOnItemClickMethod, new MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
@@ -1205,7 +1200,7 @@ public class SettingsInjector {
             if (plusMenuAdapterViewHookedClasses.contains(adapterClass)) return;
             Method getViewMethod = findAdapterGetViewMethod(adapterClass);
             if (getViewMethod == null) return;
-            HookRegistry.get().hook(getViewMethod, new XC_MethodHook() {
+            HookRegistry.get().hook(getViewMethod, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
@@ -1284,7 +1279,7 @@ public class SettingsInjector {
         HashSet<Method> methods = new HashSet<>();
         for (Method populateMethod : findPlusMenuPopulateMethods(helperClass)) {
             if (!methods.add(populateMethod)) continue;
-            HookRegistry.get().hook(populateMethod, new XC_MethodHook() {
+            HookRegistry.get().hook(populateMethod, new MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     appendPlusMenuItemSafely(param.thisObject);
@@ -1294,7 +1289,7 @@ public class SettingsInjector {
 
         for (Method showMethod : findPlusMenuBaseShowMethods(helperClass)) {
             if (!methods.add(showMethod)) continue;
-            HookRegistry.get().hook(showMethod, new XC_MethodHook() {
+            HookRegistry.get().hook(showMethod, new MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     appendPlusMenuItemSafely(param.thisObject);
@@ -1429,7 +1424,7 @@ public class SettingsInjector {
 
     private void logDetail(String message) {
         if (VERBOSE) {
-            XposedBridge.log(TAG + " " + message);
+            h.Hchat.utils.HLog.i(TAG + " " + message);
         }
     }
 }

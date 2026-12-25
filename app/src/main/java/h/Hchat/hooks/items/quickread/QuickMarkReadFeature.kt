@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.quickread
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -11,7 +12,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -56,7 +56,7 @@ private class QuickMarkReadDragController(
         if (installed) return true
         val methods = collectDispatchMethods()
         if (methods.isEmpty()) return false
-        val callback = object : XC_MethodHook() {
+        val callback = object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val activity = param.thisObject as? Activity ?: return
                 val event = param.args?.getOrNull(0) as? MotionEvent ?: return

@@ -1,12 +1,12 @@
 package h.Hchat.hooks.items.voicepreview
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.SingleMessageMenuLocator
@@ -93,14 +93,14 @@ private class VoicePreviewRuntime(
     @Synchronized
     fun install(): Boolean {
         val createHooked = SingleMessageMenuLocator.menuCreateMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     addPreviewMenu(param)
                 }
             })
         }
         val clickHooked = SingleMessageMenuLocator.menuClickMethods(context, logger).count { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     handlePreviewClick(param)
                 }
@@ -121,7 +121,7 @@ private class VoicePreviewRuntime(
         }
     }
 
-    private fun hook(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hook(method: Method, callback: MethodHook): Boolean {
         if (Modifier.isAbstract(method.modifiers) || method.declaringClass.isInterface) return false
         if (!hookedMethods.add(method)) return true
         return runCatching {
@@ -134,7 +134,7 @@ private class VoicePreviewRuntime(
         }
     }
 
-    private fun addPreviewMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addPreviewMenu(param: MethodHook.MethodHookParam) {
         clearMenuMessageBinding()
         if (!enabled()) return
         val args = param.args ?: return
@@ -149,7 +149,7 @@ private class VoicePreviewRuntime(
         messagesByMenuGroup[item.groupId] = binding
     }
 
-    private fun handlePreviewClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handlePreviewClick(param: MethodHook.MethodHookParam) {
         if (!enabled()) return
         val item = param.args?.firstNotNullOfOrNull { it as? MenuItem } ?: return
         if (item.itemId != MENU_ITEM_ID) return

@@ -1,12 +1,12 @@
 package h.Hchat.hooks.items.quoteclear
 
+import h.Hchat.hooks.core.MethodHook
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -87,7 +87,7 @@ private class QuoteDeleteClearRuntime(
         val onAttached = KavaReflector.findMethodRecursive(footerClass, "onAttachedToWindow") ?: return false
         val onDetached = KavaReflector.findMethodRecursive(footerClass, "onDetachedFromWindow")
         return runCatching {
-            HookRegistry.get().hook(onAttached, object : XC_MethodHook() {
+            HookRegistry.get().hook(onAttached, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject
                     if (footer is View) {
@@ -96,7 +96,7 @@ private class QuoteDeleteClearRuntime(
                 }
             })
             if (onDetached != null) {
-                HookRegistry.get().hook(onDetached, object : XC_MethodHook() {
+                HookRegistry.get().hook(onDetached, object : MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (currentFooterRef.get() === param.thisObject) {
                             currentFooterRef = WeakReference(null)
@@ -120,7 +120,7 @@ private class QuoteDeleteClearRuntime(
             EditorInfo::class.java
         ) ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val input = param.thisObject as? TextView ?: return
                     val footer = footerForInput(input) ?: return
@@ -146,7 +146,7 @@ private class QuoteDeleteClearRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (handleOnKeyDelete(param)) {
                         param.setResult(true)
@@ -161,7 +161,7 @@ private class QuoteDeleteClearRuntime(
         }
     }
 
-    private fun handleOnKeyDelete(param: XC_MethodHook.MethodHookParam): Boolean {
+    private fun handleOnKeyDelete(param: MethodHook.MethodHookParam): Boolean {
         if (!isEnabled()) return false
         val event = param.args?.getOrNull(2) as? KeyEvent ?: return false
         if (event.action != KeyEvent.ACTION_DOWN || event.keyCode != KeyEvent.KEYCODE_DEL) return false
@@ -185,7 +185,7 @@ private class QuoteDeleteClearRuntime(
         return true
     }
 
-    private fun findChatFooter(param: XC_MethodHook.MethodHookParam): Any? {
+    private fun findChatFooter(param: MethodHook.MethodHookParam): Any? {
         (param.args?.getOrNull(0) as? View)?.let { view ->
             findChatFooterInParents(view)?.let { return it }
         }
@@ -292,7 +292,7 @@ private class QuoteDeleteClearRuntime(
         return (KavaReflector.invokeMethod(footer, "getLastText") as? CharSequence)?.toString().orEmpty()
     }
 
-    private fun inputText(param: XC_MethodHook.MethodHookParam, footer: Any): String {
+    private fun inputText(param: MethodHook.MethodHookParam, footer: Any): String {
         val input = param.args?.getOrNull(0) as? TextView
         return input?.text?.toString() ?: lastText(footer)
     }

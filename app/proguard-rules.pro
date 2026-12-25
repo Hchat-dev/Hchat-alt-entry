@@ -6,6 +6,10 @@
 
 # BeanShell 用户脚本引擎
 -keep class bsh.** { *; }
+-keepattributes InnerClasses,EnclosingMethod
+-keep class h.Hchat.hooks.core.MethodHook { *; }
+-keep class h.Hchat.hooks.core.MethodHook$* { *; }
+-keep class h.Hchat.hooks.core.HookRegistry { *; }
 
 # Android Xml API 返回系统 XmlPullParser 实现，接口 ABI 不能重命名或收窄
 -keep class org.xmlpull.v1.** { *; }
@@ -49,8 +53,13 @@
 -keep class me.yun.silk.utils.** { *; }
 
 # Xposed
--keep class de.robv.android.xposed.** { *; }
--keep class h.Hchat.ModuleEntry { *; }
+-dontwarn io.github.libxposed.annotation.**
+-adaptresourcefilecontents META-INF/xposed/java_init.list
+-keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {
+    public <init>();
+}
+-keepnames class h.Hchat.ModuleEntry
+
 -keep class h.Hchat.crash.NativeCrashBridge { *; }
 -keep class h.Hchat.crash.CrashExitInfoApi30 { *; }
 

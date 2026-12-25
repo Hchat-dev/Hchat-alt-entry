@@ -1,10 +1,10 @@
 package h.Hchat.hooks.items.autovieworiginal
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -80,14 +80,14 @@ private class AutoViewOriginalRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(onResume!!, object : XC_MethodHook() {
+            HookRegistry.get().hook(onResume!!, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val activity = param.thisObject as? Activity ?: return
                     bindPageListener(activity)
                     scheduleCurrentPage(activity)
                 }
             })
-            HookRegistry.get().hook(onDestroy!!, object : XC_MethodHook() {
+            HookRegistry.get().hook(onDestroy!!, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val activity = param.thisObject as? Activity ?: return
                     clearActivity(activity)
@@ -124,7 +124,7 @@ private class AutoViewOriginalRuntime(
         }
         if (!hookedPageListenerMethods.add(callback!!)) return
         runCatching {
-            HookRegistry.get().hook(callback, object : XC_MethodHook() {
+            HookRegistry.get().hook(callback, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val owner = readFieldByType(param.thisObject, IMAGE_GALLERY_UI) as? Activity
                         ?: return

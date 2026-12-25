@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.payment.transfer
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.FeatureContext
@@ -49,7 +49,7 @@ object TransferReceiveAccountStore {
                 DexMethodCache.save(prefs, cacheKey, "receive_account_parser", it)
             }
             ?: return false
-        HookRegistry.get().hook(method, object : XC_MethodHook() {
+        HookRegistry.get().hook(method, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val json = param.args.firstOrNull() as? JSONObject ?: return
                 captureItem(context.hostContext(), json)

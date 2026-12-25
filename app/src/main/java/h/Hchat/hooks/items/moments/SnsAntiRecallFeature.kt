@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.moments
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.ContentValues
 import android.content.SharedPreferences
 import android.database.Cursor
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
@@ -84,7 +84,7 @@ private class SnsAntiRecallHooker(
         for (method in KavaReflector.declaredMethods(dbClass)) {
             if (!isSnsWriteMethod(method) && !isSnsRawQueryMethod(method)) continue
             if (!hookedMethods.add(method)) continue
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     try {
                         if (isSnsWriteMethod(method)) {
@@ -191,7 +191,7 @@ private class SnsAntiRecallHooker(
         val method = findEnableFlutterSnsPageMethod() ?: return 0
         if (!hookedMethods.add(method)) return 0
         return try {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (isMomentAntiRecallEnabled() && isForceLegacyProfileEnabled()) {
                         param.result = false

@@ -1,10 +1,10 @@
 package h.Hchat.hooks.items.customfriendavatar
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.hooks.core.HookRegistry
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -75,7 +75,7 @@ object CustomFriendAvatarPicker {
     private fun hookActivityResult(clazz: Class<*>) {
         if (!hookedClasses.add(clazz)) return
         runCatching {
-            XposedBridge.hookAllMethods(clazz, "onActivityResult", object : XC_MethodHook() {
+            HookRegistry.get().hookAllMethods(clazz, "onActivityResult", object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val requestCode = param.args.getOrNull(0) as? Int ?: return
                     val result = pending.remove(requestCode) ?: return

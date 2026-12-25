@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.conversationgroup
 
+import h.Hchat.hooks.core.MethodHook
 import android.database.Cursor
 import android.os.Handler
 import android.os.Looper
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -113,7 +113,7 @@ internal object ConversationGroupHomeProjection {
             DexMethodCache.saveConstructor(prefs, runtime, cacheKey, candidates.single())
             candidates
         }
-        constructors.forEach { constructor -> hook(constructor, object : XC_MethodHook() {
+        constructors.forEach { constructor -> hook(constructor, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 if (!isActive(installation)) return
                 val scope = queryScopes.get()?.lastOrNull() ?: return
@@ -185,7 +185,7 @@ internal object ConversationGroupHomeProjection {
                 it.parameterTypes.isEmpty() && Cursor::class.java.isAssignableFrom(it.returnType)
             }
             check(queries.isNotEmpty()) { "旧版首页 Cursor 查询缺失" }
-            (queries + changes).forEach { method -> hook(method, object : XC_MethodHook() {
+            (queries + changes).forEach { method -> hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!captureRefresh(installation, param.thisObject, Refresh(notice))) return
                     enterQuery(installation)
@@ -200,7 +200,7 @@ internal object ConversationGroupHomeProjection {
             }, installation) }
         }
         methods.filter { it.returnType == String::class.java && it.parameterTypes.isEmpty() }.forEach { root ->
-            hook(root, object : XC_MethodHook() {
+            hook(root, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!isActive(installation)) return
                     if ((legacyDepth.get() ?: 0) <= 0 || param.hasThrowable()) return
@@ -244,7 +244,7 @@ internal object ConversationGroupHomeProjection {
                 val values = KavaReflector.invokeMethod(native, "convertTo") as? android.content.ContentValues
                 return values?.getAsString("username")
             }
-            hook(page, object : XC_MethodHook() {
+            hook(page, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (isActive(installation)) enterQuery(installation)
                 }
@@ -275,7 +275,7 @@ internal object ConversationGroupHomeProjection {
                     } finally { leaveQuery(installation) }
                 }
             }, installation)
-            hook(visible, object : XC_MethodHook() {
+            hook(visible, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!isActive(installation)) return
                     if (param.result != true) return
@@ -298,7 +298,7 @@ internal object ConversationGroupHomeProjection {
         }
         updates.forEach { update ->
             installModernBindingHook(update, installation)
-            hook(update, object : XC_MethodHook() {
+            hook(update, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val argument = param.args?.getOrNull(0)
                 captureRefresh(installation, param.thisObject, Refresh(
@@ -329,7 +329,7 @@ internal object ConversationGroupHomeProjection {
                 it.returnType == Void.TYPE && it.parameterTypes.contentEquals(arrayOf(types[0]))
         }
         check(bindings.size == 1) { "首页原生列表绑定通知候选数异常: ${bindings.size}" }
-        hook(bindings.single(), object : XC_MethodHook() {
+        hook(bindings.single(), object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.hasThrowable()) return
                 val argument = param.args.firstOrNull()?.takeIf(types[0]::isInstance) ?: return
@@ -480,7 +480,7 @@ internal object ConversationGroupHomeProjection {
             types[types.size - 2] == Integer.TYPE && types.last() == String::class.java
     }
 
-    private fun hook(method: Member, callback: XC_MethodHook, installation: Installation): Unit = synchronized(lifecycleLock) {
+    private fun hook(method: Member, callback: MethodHook, installation: Installation): Unit = synchronized(lifecycleLock) {
         if (!isActive(installation)) throw CancellationException("首页安装代次已失效")
         if (!installed.add(method)) return
         try { HookRegistry.get().withInstallationGeneration(installation.hooks) { HookRegistry.get().hook(method, callback) } }

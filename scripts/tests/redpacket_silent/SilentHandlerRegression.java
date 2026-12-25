@@ -23,7 +23,7 @@ public final class SilentHandlerRegression {
     private static int checks, scenarios, failures;
     private static final List<Fixture> fixtures = new ArrayList<>();
     private interface CheckedRunnable { void run() throws Throwable; }
-    private record Notice(String amount, String talker, String nativeUrl, String sendId) {}
+    private record Notice(String amount, String talker, String nativeUrl) {}
     private record Failure(String talker, String nativeUrl, String sendId, String reason) {}
 
     public static void main(String[] args) {
@@ -81,7 +81,7 @@ public final class SilentHandlerRegression {
             f.fire(open, success);
             f.fire(open, success);
             f.fire(receive, response);
-            equal(List.of(new Notice("1.25", receive.talker, receive.nativeUrl, "one")), f.notices,
+            equal(List.of(new Notice("1.25", receive.talker, receive.nativeUrl)), f.notices,
                     "successful callback is routed once");
             equal(List.of(receive.nativeUrl), f.stats, "amount statistics run once");
             check(f.state.silentFinishedSet.contains("one"), "finished packet is remembered");
@@ -112,7 +112,8 @@ public final class SilentHandlerRegression {
             check(f.tasks.has("redpacket_open_timeout:own"), "conflict leaves open timeout active");
             f.fire(open, amount(50));
             equal("0.50", f.notices.get(0).amount(), "matching request can still complete");
-            check(!HLog.errors.isEmpty(), "ID conflicts leave a diagnostic");
+            String diagnostic = "[Hchat:RedPacket] 红包响应ID不匹配: request=own response=other";
+            equal(List.of(diagnostic, diagnostic), HLog.errors, "both ID conflicts leave the original diagnostic");
         }
     }
 
@@ -125,7 +126,7 @@ public final class SilentHandlerRegression {
         f.fire(c, timing("time-C"));
         f.fire(f.open("C"), amount(300));
         f.fire(f.open("B"), amount(200).put("sendid", "B"));
-        equal(List.of("A", "C", "B"), f.notices.stream().map(Notice::sendId).toList(),
+        equal(List.of(a.nativeUrl, c.nativeUrl, b.nativeUrl), f.notices.stream().map(Notice::nativeUrl).toList(),
                 "completion order must follow the corresponding request object");
         equal(List.of(a.nativeUrl, c.nativeUrl, b.nativeUrl), f.stats, "statistics preserve packet URLs");
         equal(List.of("A@chatroom", "C@chatroom", "B@chatroom"),
@@ -254,14 +255,18 @@ public final class SilentHandlerRegression {
 
     private static void groupCandidates() throws Throwable {
         Fixture f = new Fixture();
-        f.settings.fakeEnabled = true;
         f.start("candidate", "123@chatroom", false);
+        equal(1, f.receives("candidate").size(), "initial receive targets only the actual conversation");
+        f.tasks.advanceBy(5400);
+        f.tasks.advanceBy(6300);
         List<ReceiveRequest> requests = f.receives("candidate");
-        equal(3, requests.size(), "native candidate requests are distinct");
+        equal(3, requests.size(), "two retries provide three native receive attempts");
+        equal(3L, requests.stream().distinct().count(), "native candidate requests are distinct");
         ReceiveRequest winner = requests.get(1);
-        equal("123@@chatroom", winner.talker, "second candidate has a distinct request talker");
+        equal("123@chatroom", winner.talker, "retry retains the original group");
         f.fire(winner, timing("winner-token").put("sendId", "candidate"));
         OpenRequest open = f.open("candidate");
+        equal("winner-token", open.timing, "late response from the second attempt wins");
         equal(winner.talker, open.talker, "open preserves the selected candidate");
         for (ReceiveRequest request : requests) f.fire(request, timing("other-token"));
         equal(1, f.opens("candidate").size(), "other candidate callbacks cannot trigger another open");
@@ -403,9 +408,10 @@ public final class SilentHandlerRegression {
         equal(1, timed.notices.size(), "receive timeout recovery completes normally");
 
         Fixture candidates = new Fixture();
-        candidates.settings.fakeEnabled = true;
         candidates.start("candidate-error", "456@chatroom", false);
+        candidates.tasks.advanceBy(5400);
         List<ReceiveRequest> requests = candidates.receives("candidate-error");
+        equal(2, requests.size(), "both receive attempts can still respond");
         HookRegistry.get().fire(requests.get(0), 1, "candidate rejected", timing("error-token"));
         equal(0, candidates.opens("candidate-error").size(), "error from one group candidate does not open");
         candidates.fire(requests.get(1), timing("valid-token"));
@@ -455,7 +461,7 @@ public final class SilentHandlerRegression {
         f.fire(openB, amount(100));
         equal(0, f.notices.size(), "cleaned open cannot settle another pending packet");
         f.fire(openC, amount(30));
-        equal("C", f.notices.get(0).sendId(), "remaining packet still settles normally");
+        equal(url("C", false), f.notices.get(0).nativeUrl(), "remaining packet still settles normally");
     }
 
     private static void invalidAmounts() throws Throwable {
@@ -594,7 +600,7 @@ public final class SilentHandlerRegression {
             dex.unionOpenCtor10 = UnionOpenRequest.class.getConstructor(ten);
             dex.unionOpenCtor9 = UnionOpenRequest.class.getConstructor(nine);
             handler = new RedPacketSilentHandler(dex, settings, state, network, stats::add,
-                    (amount, talker, nativeUrl, sendId, json) -> notices.add(new Notice(amount, talker, nativeUrl, sendId)),
+                    (amount, talker, nativeUrl) -> notices.add(new Notice(amount, talker, nativeUrl)),
                     (talker, nativeUrl, sendId, reason) -> failed.add(new Failure(talker, nativeUrl, sendId, reason)),
                     logs::add);
             handler.hookReceiveCallback(); handler.hookOpenCallback();

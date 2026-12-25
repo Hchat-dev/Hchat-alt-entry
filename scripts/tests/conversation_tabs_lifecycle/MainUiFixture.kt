@@ -1,8 +1,8 @@
 package com.tencent.mm.ui.conversation
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ListView
 import android.widget.RelativeLayout
 import com.tencent.mm.ui.conversation.recycler.ConversationRecyclerView
 
@@ -49,9 +49,9 @@ class MainUIView : RelativeLayout() {
     var list: View = ConversationListView()
         private set
     val mask = View()
-    val background = View().apply { visibility = View.GONE }
+    val backgroundView = View().apply { visibility = View.GONE }
     init {
-        addView(background, LayoutParams(400, 1000))
+        addView(backgroundView, LayoutParams(400, 1000))
         addView(list, LayoutParams(400, 1000).apply {
             topMargin = 20
             addRule(ALIGN_PARENT_TOP)
@@ -70,14 +70,26 @@ class MainUIView : RelativeLayout() {
         return old
     }
 }
-class ConversationListView : ViewGroup() {
+class ConversationListView : ListView() {
     // Synthetic collapsed-header baseline: 60 px remains in the list viewport.
     // Together with the native 20 px list margin this puts the first conversation
     // below this fixture's 24 + 56 px status/title area. This is not device evidence.
     val nativeHeader = View().apply { measureAndLayout(top = -940, height = 1000) }
     val firstConversation = View().apply { measureAndLayout(top = 60, height = 56) }
     init {
-        addView(nativeHeader, LayoutParams(400, 1000))
+        addHeaderView(nativeHeader, null, false)
         addView(firstConversation, LayoutParams(400, 56))
+    }
+    fun layoutHeaders() {
+        var offset = nativeHeader.bottom
+        for (index in 1 until headerViewsCount) {
+            val wrapper = getChildAt(index) as android.widget.LinearLayout
+            val spacer = wrapper.getChildAt(0)
+            val height = if (wrapper.visibility == GONE || spacer.visibility == GONE) 0 else spacer.layoutParams.height
+            wrapper.measureAndLayout(height, offset)
+            spacer.measureAndLayout(height)
+            offset += height
+        }
+        firstConversation.layout(top = offset)
     }
 }

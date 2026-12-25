@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.roundavatar
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Notification
 import android.app.NotificationManager
 import android.graphics.Bitmap
@@ -9,7 +10,6 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.drawable.Icon
 import android.widget.ImageView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -114,7 +114,7 @@ private class RoundAvatarRuntime(
     private fun hookRadius(member: Member, radiusIndex: Int, maskIndex: Int): Boolean {
         if (hookedMembers.contains(member)) return true
         return runCatching {
-            HookRegistry.get().hook(member, object : XC_MethodHook() {
+            HookRegistry.get().hook(member, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!RoundAvatarSettings.enabled(context.hostContext())) return
                     if (radiusIndex !in param.args.indices) return
@@ -141,7 +141,7 @@ private class RoundAvatarRuntime(
         ) ?: return
         if (!notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!RoundAvatarSettings.enabled(context.hostContext())) return
                     val source = param.args.firstOrNull() as? Bitmap ?: return
@@ -165,7 +165,7 @@ private class RoundAvatarRuntime(
         ) ?: return
         if (!notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!RoundAvatarSettings.enabled(context.hostContext())) return
                     val icon = param.args.firstOrNull() as? Icon ?: return
@@ -186,7 +186,7 @@ private class RoundAvatarRuntime(
     private fun hookNotificationPost(method: Method?) {
         if (method == null || !notificationHookedMembers.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!RoundAvatarSettings.enabled(context.hostContext())) return
                     val notification = param.args.firstOrNull { it is Notification } as? Notification ?: return

@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.custombottombar
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.hooks.core.HookRegistry
 import android.app.Activity
 import android.content.Intent
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,7 +86,7 @@ object CustomBottomBarIconPicker {
     private fun hookActivityResult(clazz: Class<*>) {
         if (!resultHookedClasses.add(clazz)) return
         runCatching {
-            XposedBridge.hookAllMethods(clazz, "onActivityResult", object : XC_MethodHook() {
+            HookRegistry.get().hookAllMethods(clazz, "onActivityResult", object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val requestCode = param.args.getOrNull(0) as? Int ?: return
                     val request = pending[requestCode] ?: return
@@ -139,7 +139,7 @@ object CustomBottomBarIconPicker {
     private fun hookActivityDestroy(clazz: Class<*>) {
         if (!destroyHookedClasses.add(clazz)) return
         runCatching {
-            XposedBridge.hookAllMethods(clazz, "onDestroy", object : XC_MethodHook() {
+            HookRegistry.get().hookAllMethods(clazz, "onDestroy", object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val activity = param.thisObject as? Activity ?: return
                     pending.entries.forEach { entry ->

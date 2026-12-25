@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.script
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -12,7 +13,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.message.OutgoingTextDecoratorRegistry
 import h.Hchat.hooks.core.FeatureContext
@@ -92,7 +92,7 @@ object ScriptSendButtonHook {
                 return false
             }
             if (!clickHookInstalled) {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                HookRegistry.get().hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val footer = findChatFooter(param.thisObject) ?: return
                         lastChatFooter = WeakReference(footer)
@@ -188,7 +188,7 @@ object ScriptSendButtonHook {
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(attachMethod, object : XC_MethodHook() {
+            HookRegistry.get().hook(attachMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     trackInputView(findInputView(param.thisObject))
                 }
@@ -215,7 +215,7 @@ object ScriptSendButtonHook {
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (dispatchingSyntheticCancel.get() == true) return
                     runCatching {
@@ -244,7 +244,7 @@ object ScriptSendButtonHook {
     }
 
     private fun handleLongPressTouch(
-        param: XC_MethodHook.MethodHookParam,
+        param: MethodHook.MethodHookParam,
         sendClickListenerClass: Class<*>
     ) {
         val view = param.thisObject as? View ?: return

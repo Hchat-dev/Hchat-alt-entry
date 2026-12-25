@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.miniprogramvideoad
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -68,7 +68,7 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
                     return false
                 }
                 return runCatching {
-                    HookRegistry.get().hook(subscribeHandler, object : XC_MethodHook() {
+                    HookRegistry.get().hook(subscribeHandler, object : MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             if (param.args.getOrNull(0) != EVENT_VIDEO_TIME_UPDATE) return
                             if (!isEnabled(context)) return

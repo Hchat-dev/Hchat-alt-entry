@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.hideavatar
 
+import h.Hchat.hooks.core.MethodHook
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -71,7 +71,7 @@ private class HideChatAvatarRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     applyVisibility(param.args)
                 }

@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.liquidglassmenu
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -20,7 +21,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.BaseFeature
@@ -80,7 +80,7 @@ private class LiquidGlassMenuController(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(tryShowMethod, object : XC_MethodHook() {
+            HookRegistry.get().hook(tryShowMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val instance = param.thisObject ?: return
                     val config = LiquidGlassMenuSettings.read(prefs)

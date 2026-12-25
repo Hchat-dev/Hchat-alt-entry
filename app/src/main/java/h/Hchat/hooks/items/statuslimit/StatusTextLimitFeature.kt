@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.statuslimit
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -40,24 +40,22 @@ class StatusTextLimitFeature : BaseFeature() {
         }
 
         @JvmStatic
-        fun install(context: Context?, classLoader: ClassLoader?) {
-            if (context == null || classLoader == null || installed) return
+        fun install(context: Context?, classLoader: ClassLoader?): Boolean {
+            if (context == null || classLoader == null) return false
             synchronized(this) {
-                if (installed) return
+                if (installed) return true
                 val activityClass = KavaReflector.loadClass(STATUS_ACTIVITY, classLoader)
                 if (activityClass == null) {
                     HLog.e("$TAG 未找到状态词编辑页类")
-                    installed = true
-                    return
+                    return false
                 }
                 val constructors = KavaReflector.declaredConstructors(activityClass)
                 if (constructors.isEmpty()) {
                     HLog.e("$TAG 未找到状态词编辑页构造方法")
-                    installed = true
-                    return
+                    return false
                 }
                 constructors.forEach { constructor ->
-                    HookRegistry.get().hook(constructor, object : XC_MethodHook() {
+                    HookRegistry.get().hook(constructor, object : MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             if (!isEnabled(context)) return
                             expandLimit(param.thisObject)
@@ -65,6 +63,7 @@ class StatusTextLimitFeature : BaseFeature() {
                     })
                 }
                 installed = true
+                return true
             }
         }
 

@@ -1,14 +1,14 @@
 package h.Hchat.hooks.items.script
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.utils.HLog
+import io.github.libxposed.api.XposedInterface.HookHandle
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -45,7 +45,7 @@ class ScriptPluginBridge internal constructor(
     val dexKit: ScriptDexKitBridge? = null
 ) {
     val apis: Class<WeChatApis> = WeChatApis::class.java
-    private val pluginHooks = ConcurrentHashMap<String, CopyOnWriteArrayList<XC_MethodHook.Unhook>>()
+    private val pluginHooks = ConcurrentHashMap<String, CopyOnWriteArrayList<HookHandle>>()
     private val pluginFloatingBars = ConcurrentHashMap<String, CopyOnWriteArrayList<ScriptFloatingGlassBarHandle>>()
     private val pluginDialogCallbacks = ConcurrentHashMap<String, MutableSet<DialogCallbackGate<*>>>()
     private val configLock = Any()
@@ -68,12 +68,12 @@ class ScriptPluginBridge internal constructor(
     }
 
     fun log(message: Any?) {
-        XposedBridge.log("[Hchat:Script] ${message ?: "null"}")
+        HLog.i("[Hchat:Script] ${message ?: "null"}")
     }
 
     fun log(pluginName: String?, pluginDir: File?, message: Any?) {
         val text = message?.toString() ?: "null"
-        XposedBridge.log("[Hchat:Script] [${pluginName.orEmpty()}] $text")
+        HLog.i("[Hchat:Script] [${pluginName.orEmpty()}] $text")
         val dir = pluginDir ?: return
         runCatching {
             if (!dir.isDirectory) dir.mkdirs()
@@ -451,7 +451,7 @@ class ScriptPluginBridge internal constructor(
     }
 
     fun findClass(className: String): Class<*> {
-        return XposedHelpers.findClass(className, classLoader)
+        return KavaReflector.loadClass(className, classLoader) ?: throw ClassNotFoundException(className)
     }
 
     fun firstMethod(instance: Any?, methodName: String?): Method? = firstMethod(instance, methodName, -1)
@@ -523,15 +523,15 @@ class ScriptPluginBridge internal constructor(
 
     fun hookBefore(
         member: Member,
-        callback: Consumer<XC_MethodHook.MethodHookParam>
-    ): XC_MethodHook.Unhook = hookBefore(null, member, callback)
+        callback: Consumer<MethodHook.MethodHookParam>
+    ): HookHandle = hookBefore(null, member, callback)
 
     fun hookBefore(
         pluginId: String?,
         member: Member,
-        callback: Consumer<XC_MethodHook.MethodHookParam>
-    ): XC_MethodHook.Unhook {
-        val unhook = HookRegistry.get().hook(member, object : XC_MethodHook() {
+        callback: Consumer<MethodHook.MethodHookParam>
+    ): HookHandle {
+        val unhook = HookRegistry.get().hook(member, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 callback.accept(param)
             }
@@ -542,15 +542,15 @@ class ScriptPluginBridge internal constructor(
 
     fun hookAfter(
         member: Member,
-        callback: Consumer<XC_MethodHook.MethodHookParam>
-    ): XC_MethodHook.Unhook = hookAfter(null, member, callback)
+        callback: Consumer<MethodHook.MethodHookParam>
+    ): HookHandle = hookAfter(null, member, callback)
 
     fun hookAfter(
         pluginId: String?,
         member: Member,
-        callback: Consumer<XC_MethodHook.MethodHookParam>
-    ): XC_MethodHook.Unhook {
-        val unhook = HookRegistry.get().hook(member, object : XC_MethodHook() {
+        callback: Consumer<MethodHook.MethodHookParam>
+    ): HookHandle {
+        val unhook = HookRegistry.get().hook(member, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 callback.accept(param)
             }
@@ -561,15 +561,15 @@ class ScriptPluginBridge internal constructor(
 
     fun hookReplace(
         member: Member,
-        callback: Function<XC_MethodHook.MethodHookParam, Any?>
-    ): XC_MethodHook.Unhook = hookReplace(null, member, callback)
+        callback: Function<MethodHook.MethodHookParam, Any?>
+    ): HookHandle = hookReplace(null, member, callback)
 
     fun hookReplace(
         pluginId: String?,
         member: Member,
-        callback: Function<XC_MethodHook.MethodHookParam, Any?>
-    ): XC_MethodHook.Unhook {
-        val unhook = HookRegistry.get().hook(member, object : XC_MethodHook() {
+        callback: Function<MethodHook.MethodHookParam, Any?>
+    ): HookHandle {
+        val unhook = HookRegistry.get().hook(member, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 param.result = callback.apply(param)
             }
@@ -578,14 +578,14 @@ class ScriptPluginBridge internal constructor(
         return unhook
     }
 
-    fun unhook(unhook: XC_MethodHook.Unhook?) {
+    fun unhook(unhook: HookHandle?) {
         HookRegistry.get().unhook(unhook)
         if (unhook != null) {
             pluginHooks.values.forEach { it.remove(unhook) }
         }
     }
 
-    fun unhook(pluginId: String?, unhook: XC_MethodHook.Unhook?) {
+    fun unhook(pluginId: String?, unhook: HookHandle?) {
         if (pluginId != null && unhook != null) {
             pluginHooks[pluginId]?.remove(unhook)
         }
@@ -593,7 +593,7 @@ class ScriptPluginBridge internal constructor(
     }
 
     fun unhook(pluginId: String?, handle: Any?) {
-        unhook(pluginId, handle as? XC_MethodHook.Unhook)
+        unhook(pluginId, handle as? HookHandle)
     }
 
     fun unhookPlugin(pluginId: String?) {
@@ -621,7 +621,7 @@ class ScriptPluginBridge internal constructor(
         }
     }
 
-    private fun rememberHook(pluginId: String?, unhook: XC_MethodHook.Unhook?) {
+    private fun rememberHook(pluginId: String?, unhook: HookHandle?) {
         if (pluginId.isNullOrBlank() || unhook == null) return
         pluginHooks.getOrPut(pluginId) { CopyOnWriteArrayList() }.add(unhook)
     }

@@ -1,5 +1,7 @@
 package h.Hchat.hooks.items.hometextcolor
 
+import h.Hchat.hooks.core.MethodHook
+import io.github.libxposed.api.XposedInterface
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -19,8 +21,6 @@ import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.callbacks.XCallback
 import h.Hchat.R
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
@@ -345,7 +345,7 @@ private class HomeTextColorRuntime(
     private fun installAdapterHook(method: Method?, kind: RowKind): Boolean {
         if (method == null) return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+            HookRegistry.get().hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     (param.args?.getOrNull(1) as? View)?.let {
                         deferredConversationRows.remove(it)
@@ -386,7 +386,7 @@ private class HomeTextColorRuntime(
             modernConversationHolderInstalled = runCatching {
                 HookRegistry.get().hook(
                     methods.holder,
-                    object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                    object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             if (destroyed || param.hasThrowable()) return
                             val holder = param.args?.getOrNull(0) ?: return
@@ -409,7 +409,7 @@ private class HomeTextColorRuntime(
             modernConversationBindInstalled = runCatching {
                 HookRegistry.get().hook(
                     methods.bind,
-                    object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                    object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             val holder = param.args?.getOrNull(1) ?: return
                             val row = modernConversationRows[holder]?.get() ?: return
@@ -598,7 +598,7 @@ private class HomeTextColorRuntime(
     private fun installLayoutInflaterHook(method: Method?): Boolean {
         if (method == null) return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+            HookRegistry.get().hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (destroyed || param.hasThrowable()) return
                     val view = param.result as? View ?: return
@@ -756,7 +756,7 @@ private class HomeTextColorRuntime(
     private fun installRecyclerAdapterHook(method: Method?, label: String): Boolean {
         if (method == null) return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+            HookRegistry.get().hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     findRootView(param.args?.getOrNull(0))?.let {
                         deferredConversationRows.remove(it)

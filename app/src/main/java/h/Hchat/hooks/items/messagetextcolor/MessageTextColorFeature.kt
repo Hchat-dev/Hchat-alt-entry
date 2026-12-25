@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.messagetextcolor
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -11,7 +12,6 @@ import android.text.style.ClickableSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.R
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
@@ -96,7 +96,7 @@ private class MessageTextColorRenderer(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     applyTextColor(param)
                 }
@@ -109,7 +109,7 @@ private class MessageTextColorRenderer(
         }
     }
 
-    private fun applyTextColor(param: XC_MethodHook.MethodHookParam) {
+    private fun applyTextColor(param: MethodHook.MethodHookParam) {
         val args = param.args ?: return
         if (args.size < 2) return
         val holder = args[0] ?: return

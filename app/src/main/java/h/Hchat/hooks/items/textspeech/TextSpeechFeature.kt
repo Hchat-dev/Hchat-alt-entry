@@ -1,8 +1,8 @@
 package h.Hchat.hooks.items.textspeech
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.view.KeyEvent
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.BaseFeature
@@ -51,7 +51,7 @@ class TextSpeechFeature : BaseFeature() {
             return
         }
         runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val event = param.args.getOrNull(0) as? KeyEvent ?: return
                     if (runtime?.handleVolumeKey(event) == true) param.result = true

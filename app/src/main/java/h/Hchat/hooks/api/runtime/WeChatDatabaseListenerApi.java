@@ -1,5 +1,7 @@
 package h.Hchat.hooks.api.runtime;
 
+import h.Hchat.hooks.core.MethodHook;
+import io.github.libxposed.api.XposedInterface;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.text.TextUtils;
@@ -15,7 +17,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * 微信 SqliteDB wrapper 变更与查询监听 API。
@@ -258,7 +259,7 @@ public final class WeChatDatabaseListenerApi {
                 continue;
             }
             try {
-                HookRegistry.get().hook(method, new XC_MethodHook(de.robv.android.xposed.callbacks.XCallback.PRIORITY_LOWEST) {
+                HookRegistry.get().hook(method, new MethodHook(XposedInterface.PRIORITY_LOWEST) {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (query) {

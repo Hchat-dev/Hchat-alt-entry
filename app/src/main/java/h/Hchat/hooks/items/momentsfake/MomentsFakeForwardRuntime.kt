@@ -1,13 +1,13 @@
 package h.Hchat.hooks.items.momentsfake
 
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.utils.HLog
 import android.content.ContentValues
 import android.database.Cursor
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.sns.SnsContextMenuTarget
@@ -282,7 +282,7 @@ internal class MomentsFakeForwardRuntime(
 
     private fun trace(message: String) {
         if (!debugLoggingEnabled()) return
-        XposedBridge.log("$TAG $message")
+        HLog.i("$TAG $message")
     }
 
     private fun debugLoggingEnabled(): Boolean = prefs.getBoolean(
@@ -467,7 +467,7 @@ internal class MomentsFakeForwardRuntime(
         }.onFailure { logger("朋友圈 Improve 分页诊断入口定位失败", it) }.getOrNull() ?: return false
         DexMethodCache.save(cachePrefs, runtimeKey, CACHE_IMPROVE_PAGE_QUERY, method)
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     logImprovePageDiagnostic(param)
                 }
@@ -482,7 +482,7 @@ internal class MomentsFakeForwardRuntime(
             method.parameterTypes.size == 1 && List::class.java.isAssignableFrom(method.returnType)
     }
 
-    private fun logImprovePageDiagnostic(param: XC_MethodHook.MethodHookParam) {
+    private fun logImprovePageDiagnostic(param: MethodHook.MethodHookParam) {
         if (!debugLoggingEnabled()) return
         if (SystemClock.elapsedRealtime() > diagnosticUntilElapsed) return
         val registered = prefs.getStringSet(
@@ -786,7 +786,7 @@ internal class MomentsFakeForwardRuntime(
         if (timelineAdapterTrackerInstalled) return true
         if (!isTimelineLocalReloadMethod(method)) return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val adapter = param.thisObject ?: return
                     if (method.declaringClass.isInstance(adapter)) {
@@ -814,7 +814,7 @@ internal class MomentsFakeForwardRuntime(
         ) ?: return false
         if (method.returnType != Void.TYPE || Modifier.isStatic(method.modifiers)) return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val rawId = KavaReflector.readField(param.thisObject, "field_snsId") ?: return
                     val id = normalizeId(rawId.toString()) ?: return
@@ -876,7 +876,7 @@ internal class MomentsFakeForwardRuntime(
         }.getOrNull() ?: return false
         DexMethodCache.save(cachePrefs, runtimeKey, CACHE_DELETE_CALLBACK, method)
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val id = findTaggedId(param.thisObject) ?: return
                     if (!isFakeId(id)) return
@@ -951,7 +951,7 @@ internal class MomentsFakeForwardRuntime(
         queryPredicateMethod = predicate
         if (!userQueryDiagnosticInstalled) {
             userQueryDiagnosticInstalled = runCatching {
-                HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+                HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         logUserQueryDiagnostic(param)
                     }
@@ -961,7 +961,7 @@ internal class MomentsFakeForwardRuntime(
         }
         if (!timelineQueryDiagnosticInstalled) {
             timelineQueryDiagnosticInstalled = runCatching {
-                HookRegistry.get().hook(KavaReflector.accessible(timeline) ?: timeline, object : XC_MethodHook() {
+                HookRegistry.get().hook(KavaReflector.accessible(timeline) ?: timeline, object : MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         logTimelineQueryDiagnostic(param)
                     }
@@ -1001,7 +1001,7 @@ internal class MomentsFakeForwardRuntime(
             method.parameterTypes[0].name == "com.tencent.mm.sdk.event.IEvent"
     }
 
-    private fun logUserQueryDiagnostic(param: XC_MethodHook.MethodHookParam) {
+    private fun logUserQueryDiagnostic(param: MethodHook.MethodHookParam) {
         if (!debugLoggingEnabled()) return
         val limit = (param.args.getOrNull(2) as? Number)?.toInt() ?: return
         if (limit == VERIFY_QUERY_LIMIT) return
@@ -1084,7 +1084,7 @@ internal class MomentsFakeForwardRuntime(
         logRegisteredState("query:$page:$caller")
     }
 
-    private fun logTimelineQueryDiagnostic(param: XC_MethodHook.MethodHookParam) {
+    private fun logTimelineQueryDiagnostic(param: MethodHook.MethodHookParam) {
         if (!debugLoggingEnabled()) return
         val ids = prefs.getStringSet(
             MomentsFakeInteractionSettings.KEY_FAKE_FORWARD_IDS,

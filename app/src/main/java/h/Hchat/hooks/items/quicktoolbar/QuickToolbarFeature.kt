@@ -1,5 +1,7 @@
 package h.Hchat.hooks.items.quicktoolbar
 
+import h.Hchat.hooks.core.MethodHook
+import io.github.libxposed.api.XposedInterface.HookHandle
 import android.app.Activity
 import android.app.Application
 import android.content.SharedPreferences
@@ -8,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.BaseFeature
@@ -81,7 +82,7 @@ private class QuickToolbarRuntime(
     private val appPanelToFooter = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<View>>())
     private val pendingRefreshes = Collections.synchronizedMap(WeakHashMap<View, MutableList<Runnable>>())
     private val iconRetryCount = Collections.synchronizedMap(WeakHashMap<View, Int>())
-    private val hooks = ArrayList<XC_MethodHook.Unhook>()
+    private val hooks = ArrayList<HookHandle>()
 
     @Volatile
     private var active = true
@@ -189,15 +190,15 @@ private class QuickToolbarRuntime(
         val resolved = QuickToolbarDexFinder(context, logger).resolve() ?: return false
         targets = resolved
 
-        val installedHooks = ArrayList<XC_MethodHook.Unhook>()
-        fun addHook(member: Member?, callback: XC_MethodHook) {
+        val installedHooks = ArrayList<HookHandle>()
+        fun addHook(member: Member?, callback: MethodHook) {
             if (member == null) return
             if (member is Method && member.declaringClass.name.startsWith("android.")) return
             installedHooks.add(HookRegistry.get().hook(member, callback))
         }
 
         try {
-            addHook(resolved.chatFooterAttachMethod, object : XC_MethodHook() {
+            addHook(resolved.chatFooterAttachMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? View ?: return
                     if (!resolved.chatFooterClass.isInstance(footer)) return
@@ -206,7 +207,7 @@ private class QuickToolbarRuntime(
                 }
             })
 
-            addHook(resolved.chatFooterDetachMethod, object : XC_MethodHook() {
+            addHook(resolved.chatFooterDetachMethod, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? View ?: return
                     if (!resolved.chatFooterClass.isInstance(footer)) return
@@ -214,7 +215,7 @@ private class QuickToolbarRuntime(
                 }
             })
 
-            addHook(resolved.chatFooterSetUserNameMethod, object : XC_MethodHook() {
+            addHook(resolved.chatFooterSetUserNameMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? View ?: return
                     if (!resolved.chatFooterClass.isInstance(footer)) return
@@ -228,28 +229,28 @@ private class QuickToolbarRuntime(
                 }
             })
 
-            addHook(resolved.appPanelInitMethod, object : XC_MethodHook() {
+            addHook(resolved.appPanelInitMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val panel = param.thisObject ?: return
                     refreshForAppPanel(panel, listOf(0L, 350L, 1300L))
                 }
             })
 
-            addHook(resolved.appPanelLoadConfigMethod, object : XC_MethodHook() {
+            addHook(resolved.appPanelLoadConfigMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val panel = param.thisObject ?: return
                     refreshForAppPanel(panel, listOf(0L, 200L))
                 }
             })
 
-            addHook(resolved.appPanelRefreshMethod, object : XC_MethodHook() {
+            addHook(resolved.appPanelRefreshMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val panel = param.thisObject ?: return
                     refreshForAppPanel(panel, listOf(0L, 300L, 1200L))
                 }
             })
 
-            addHook(resolved.appPanelInitAppGridMethod, object : XC_MethodHook() {
+            addHook(resolved.appPanelInitAppGridMethod, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (QuickToolbarNativeBridge.isSelfInitializingGrid()) return
                     val panel = param.args?.firstOrNull() ?: return

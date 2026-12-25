@@ -14,6 +14,17 @@ private fun valid(code: String) {
     check(result.canSave) { "Valid BeanShell rejected: ${result.errors}\n$code" }
 }
 
+private fun checkHookWarning(code: String, expected: String) {
+    val main = ScriptPluginAgentValidator.validate(draft(code))
+    val additional = ScriptPluginAgentValidator.validateAdditionalCode("lib/hook.bsh", code)
+    for (issues in listOf(main.issues, additional)) {
+        check(issues.none { it.level == ScriptPluginAgentIssueLevel.ERROR }) { "$code: $issues" }
+        check(issues.any { it.level == ScriptPluginAgentIssueLevel.WARNING && it.risky && expected in it.message }) {
+            "Missing risk warning for $code: $issues"
+        }
+    }
+}
+
 private fun invalid(code: String, path: String = "main.java", line: Int? = null) {
     val issues = if (path == "main.java") ScriptPluginAgentValidator.validate(draft(code)).errors
         else ScriptPluginAgentValidator.validateAdditionalCode(path, code).filter { it.level == ScriptPluginAgentIssueLevel.ERROR }
@@ -73,6 +84,19 @@ fun main(args: Array<String>) {
     check(ScriptPluginAgentValidator.validateAdditionalCode("lib/empty.bsh", "").isEmpty())
     check(!ScriptPluginAgentValidator.validate(draft(" ")).canSave)
 
+    listOf(
+        "import java.lang.reflect.Method;", "import io.github.libxposed.api.*;",
+        "XposedInterface.HookHandle handle;", "MethodHook.MethodHookParam param;",
+        "type = XposedInterfaceClass;", "type = MethodHookClass;", "type = KavaReflectorClass;",
+        "KavaReflector.readField(target, name);", "hookBefore(member, callback);",
+        "hookAfter(member, callback);", "hookReplace(member, callback);", "unhook(handle);"
+    ).forEach { checkHookWarning(it, "反射或 Hook") }
+    listOf(
+        "import de.robv.android.xposed.*;", "type = XposedBridgeClass;", "type = XposedHelpersClass;",
+        "type = XC_MethodHookClass;", "XC_MethodHook.MethodHookParam param;", "XC_MethodReplacement callback;"
+    ).forEach { checkHookWarning(it, "旧版 Xposed") }
+    check(ScriptPluginAgentValidator.validate(draft("void onLoad() { log(\"ready\"); }")).warnings.isEmpty())
+
     // There is no shared interpreter/global source-file mutation across concurrent Agent sessions.
     val executor = Executors.newFixedThreadPool(3)
     try {
@@ -87,5 +111,5 @@ fun main(args: Array<String>) {
         executor.shutdownNow()
     }
     check(HLog.failures.isEmpty()) { "Unexpected parser failures: ${HLog.failures}" }
-    println("PASS: BeanShell grammar, preprocess compatibility, source diagnostics, additional files, no execution and concurrent sessions")
+    println("PASS: BeanShell grammar, preprocess compatibility, source diagnostics, additional files, Hook risk warnings, no execution and concurrent sessions")
 }

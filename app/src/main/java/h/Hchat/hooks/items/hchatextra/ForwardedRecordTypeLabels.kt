@@ -1,5 +1,7 @@
 package h.Hchat.hooks.items.hchatextra
 
+import h.Hchat.hooks.core.MethodHook
+import io.github.libxposed.api.XposedInterface.HookHandle
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -12,7 +14,6 @@ import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -39,7 +40,7 @@ internal class ForwardedRecordTypeLabels(
     // Values must not strongly retain a descendant of the weak row key.
     private val rows = WeakHashMap<View, RowState>()
     private val adapters = WeakHashMap<BaseAdapter, Boolean>()
-    private var unhook: XC_MethodHook.Unhook? = null
+    private var unhook: HookHandle? = null
     @Volatile private var destroyed = false
     private var lastFailure = 0L
 
@@ -50,7 +51,7 @@ internal class ForwardedRecordTypeLabels(
         if (unhook != null) return true
         return try {
             val targets = locate() ?: return false
-            unhook = HookRegistry.get().hook(targets.bind, object : XC_MethodHook() {
+            unhook = HookRegistry.get().hook(targets.bind, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (Looper.myLooper() != Looper.getMainLooper()) return
                     (param.args.getOrNull(1) as? View)?.let(::clearRow)

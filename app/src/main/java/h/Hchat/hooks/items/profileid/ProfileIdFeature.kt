@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.profileid
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,8 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -105,7 +104,7 @@ class ProfileIdFeature : BaseFeature() {
             methodsOf(clazz)
                 .firstOrNull { it.name == "onPreferenceTreeClick" && it.parameterTypes.size >= 2 }
                 ?.let { method ->
-                    HookRegistry.get().hook(method, object : XC_MethodHook() {
+                    HookRegistry.get().hook(method, object : MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             val activity = param.thisObject as? Activity ?: return
                             val preference = param.args.getOrNull(1) ?: return
@@ -131,14 +130,14 @@ class ProfileIdFeature : BaseFeature() {
             clazz: Class<*>,
             methodName: String,
             vararg parameterTypes: Class<*>,
-            block: (XC_MethodHook.MethodHookParam) -> Unit
+            block: (MethodHook.MethodHookParam) -> Unit
         ) {
             val method = KavaReflector.findMethodRecursive(clazz, methodName, *parameterTypes)
             if (method == null) {
                 h.Hchat.utils.HLog.e("$TAG 未找到 ${clazz.name}#$methodName")
                 return
             }
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching { block(param) }.onFailure {
                         h.Hchat.utils.HLog.e("$TAG 注入资料页 ID 失败: ${it.message}", it)

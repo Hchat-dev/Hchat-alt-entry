@@ -1,10 +1,10 @@
 package h.Hchat.hooks.items.conversationtabs
 
+import h.Hchat.hooks.core.MethodHook
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ListView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
@@ -84,7 +84,7 @@ internal object ConversationTabsEmptyFooterGuard {
             Int::class.javaPrimitiveType!!
         ) ?: return
         runCatching {
-            HookRegistry.get().hook(onLayout, object : XC_MethodHook() {
+            HookRegistry.get().hook(onLayout, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val list = param.thisObject as? ViewGroup ?: return
                     if (!enabledProvider()) return

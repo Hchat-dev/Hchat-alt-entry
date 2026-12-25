@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.customfriendavatar
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
@@ -16,7 +17,6 @@ import android.view.ContextMenu
 import android.view.MenuItem
 import android.view.View
 import android.widget.ImageView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -130,7 +130,7 @@ private class CustomFriendAvatarRuntime(
                 method.name == "notify" && types.isNotEmpty() && types.last() == Notification::class.java
             }
             .forEach { method ->
-                hook(method, object : XC_MethodHook() {
+                hook(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!CustomFriendAvatarSettings.notificationsEnabled(context.hostContext())) return
                         val notification = param.args.lastOrNull() as? Notification ?: return
@@ -146,7 +146,7 @@ private class CustomFriendAvatarRuntime(
     fun installDesktopShortcutHook(): Boolean {
         if (desktopShortcutInstalled) return true
         val method = locateDesktopShortcutMethod() ?: return false
-        desktopShortcutInstalled = hook(method, object : XC_MethodHook() {
+        desktopShortcutInstalled = hook(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 runCatching { replaceDesktopShortcutIcon(param) }
                     .onFailure { logger("替换桌面快捷方式头像失败", it) }
@@ -155,7 +155,7 @@ private class CustomFriendAvatarRuntime(
         return desktopShortcutInstalled
     }
 
-    private fun replaceDesktopShortcutIcon(param: XC_MethodHook.MethodHookParam) {
+    private fun replaceDesktopShortcutIcon(param: MethodHook.MethodHookParam) {
         if (!CustomFriendAvatarSettings.desktopShortcutEnabled(context.hostContext())) return
         if (param.args.getOrNull(2) as? Boolean != true) return
         val wxid = (param.args.getOrNull(1) as? String)?.trim().orEmpty()
@@ -175,7 +175,7 @@ private class CustomFriendAvatarRuntime(
     @Synchronized
     fun install(): Boolean {
         val avatarMembers = locateAvatarMembers() ?: return false
-        val legacy = hook(avatarMembers.legacyLoad, object : XC_MethodHook() {
+        val legacy = hook(avatarMembers.legacyLoad, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val requestedWxid = param.args.getOrNull(1) as? String ?: return
                 val source = automaticGroupAvatarSource(requestedWxid) ?: return
@@ -198,7 +198,7 @@ private class CustomFriendAvatarRuntime(
                 param.result = null
             }
         })
-        val constructor = hook(avatarMembers.workerConstructor, object : XC_MethodHook() {
+        val constructor = hook(avatarMembers.workerConstructor, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val requestedWxid = param.args.getOrNull(1) as? String ?: return
                 val source = automaticGroupAvatarSource(requestedWxid) ?: return
@@ -219,7 +219,7 @@ private class CustomFriendAvatarRuntime(
             }
         })
         val modify = avatarMembers.workerModify?.let { method ->
-            hook(method, object : XC_MethodHook() {
+            hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val target = param.args.getOrNull(0) ?: return
                     val requestedWxid = param.args.getOrNull(2) as? String ?: return
@@ -239,7 +239,7 @@ private class CustomFriendAvatarRuntime(
                 }
             })
         } ?: true
-        val draw = hook(avatarMembers.draw, object : XC_MethodHook() {
+        val draw = hook(avatarMembers.draw, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val wxid = drawableWxids[param.thisObject].orEmpty()
                 if (wxid.isBlank()) return
@@ -276,7 +276,7 @@ private class CustomFriendAvatarRuntime(
     private fun installConversationMenu() {
         ConversationMenuExtensionRegistry.register(conversationMenuExtension)
         val method = ConversationMenuLocator.menuCreateMethod(context, logger) ?: return
-        hook(method, object : XC_MethodHook() {
+        hook(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (!CustomFriendAvatarSettings.conversationMenuEnabled(context.hostContext())) return
                 val menu = param.args.getOrNull(0) as? ContextMenu ?: return
@@ -303,7 +303,7 @@ private class CustomFriendAvatarRuntime(
             }
             .firstOrNull { it.returnType == Void.TYPE && it.declaringClass.name.startsWith("com.tencent.mm.ui.conversation.") }
             ?: return
-        hook(method, object : XC_MethodHook() {
+        hook(method, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val clicked = param.args.getOrNull(0) as? MenuItem ?: return
                 if (clicked.itemId != CONVERSATION_MENU_ID) return
@@ -387,7 +387,7 @@ private class CustomFriendAvatarRuntime(
         return null
     }
 
-    private fun hook(member: Member, callback: XC_MethodHook): Boolean {
+    private fun hook(member: Member, callback: MethodHook): Boolean {
         if (member is Method && (Modifier.isAbstract(member.modifiers) || member.declaringClass.isInterface)) return false
         if (!hookedMembers.add(member)) return true
         return runCatching {

@@ -1,5 +1,7 @@
 package h.Hchat.hooks.items.payment.gift;
 
+import h.Hchat.hooks.core.MethodHook;
+import io.github.libxposed.api.XposedInterface.HookHandle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -10,7 +12,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import de.robv.android.xposed.XC_MethodHook;
 
 import h.Hchat.dexkit.DexFinder;
 import h.Hchat.hooks.core.HookRegistry;
@@ -54,7 +55,7 @@ public class GiftMessageHook {
                 }
                 if (indexes.isEmpty()) continue;
 
-                XC_MethodHook.Unhook unhook = HookRegistry.get().hook(method, new XC_MethodHook() {
+                HookHandle unhook = HookRegistry.get().hook(method, new MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         Object[] args = param.args;

@@ -4,6 +4,7 @@ import android.content.Context
 import h.Hchat.BuildConfig
 import h.Hchat.hooks.items.script.ScriptPluginRuntime
 import h.Hchat.hooks.items.script.market.PluginMarketSettings
+import h.Hchat.loader.utils.NativeLibraryLoader
 import h.Hchat.utils.HLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -114,37 +115,7 @@ object ProotEnvironment {
             .getOrElse { "" }
     }
 
-    fun moduleApkPath(): String? {
-        val cl = ProotEnvironment::class.java.classLoader
-        if (cl != null) {
-            val s = cl.toString()
-            val idx = s.indexOf("module=")
-            if (idx >= 0) {
-                val start = idx + 7
-                var end = s.indexOf(",", start)
-                if (end < 0) end = s.indexOf("]", start)
-                if (end > start) {
-                    val p = s.substring(start, end).trim()
-                    if (p.isNotEmpty() && File(p).exists()) return p
-                }
-            }
-        }
-        runCatching {
-            File("/data/app").listFiles()?.forEach { dir ->
-                if (dir != null && dir.isDirectory && dir.name.contains("h.Hchat")) {
-                    val apk = File(dir, "base.apk")
-                    if (apk.exists()) return apk.absolutePath
-                    dir.listFiles()?.forEach { sub ->
-                        if (sub.isDirectory && sub.name.contains("h.Hchat")) {
-                            val a = File(sub, "base.apk")
-                            if (a.exists()) return a.absolutePath
-                        }
-                    }
-                }
-            }
-        }
-        return null
-    }
+    fun moduleApkPath(): String? = NativeLibraryLoader.getModuleApkPath()
 
     private fun moduleContext(context: Context): Context {
         return if (context.packageName == BuildConfig.APPLICATION_ID) {

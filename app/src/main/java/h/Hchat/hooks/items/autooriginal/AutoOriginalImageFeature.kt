@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.autooriginal
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
@@ -71,7 +71,7 @@ private class AutoOriginalImageRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!prefs.getBoolean(
                             AutoOriginalImageSettings.KEY_ENABLE,

@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.moments
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
@@ -10,7 +11,6 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Adapter
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -261,7 +261,7 @@ private class MomentsKeywordBlockRuntime(
         if (snsTimelineQueryHookInstalled) return true
         val method = locateSnsTimelineQueryMethod() ?: return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val sql = param.args.getOrNull(0) as? String ?: return
                     val rewritten = rewriteTimelineQuery(sql)
@@ -285,7 +285,7 @@ private class MomentsKeywordBlockRuntime(
             return true
         }
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.args.getOrNull(3) as? View
                     if (!filterSnapshot.isActive(filterByAuthor = true)) {
@@ -328,7 +328,7 @@ private class MomentsKeywordBlockRuntime(
         if (improveTimelineHookInstalled) return true
         val method = locateImproveTimelineBindMethod() ?: return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.thisObject as? View
                     if (!filterSnapshot.isActive(filterByAuthor = true)) {
@@ -373,7 +373,7 @@ private class MomentsKeywordBlockRuntime(
         if (profileListHookInstalled) return true
         val method = locateProfileListBindMethod() ?: return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.args.getOrNull(1) as? View
                     if (!filterSnapshot.isActive(filterByAuthor = false)) {
@@ -420,7 +420,7 @@ private class MomentsKeywordBlockRuntime(
         }
         val method = locateFlutterProfileSwitchMethod() ?: return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : XC_MethodHook() {
+            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (activeKeywords().isNotEmpty()) param.result = false
                 }
@@ -655,7 +655,7 @@ private class MomentsKeywordBlockRuntime(
         )
     }
 
-    private fun profileListInfo(param: XC_MethodHook.MethodHookParam): Any? {
+    private fun profileListInfo(param: MethodHook.MethodHookParam): Any? {
         val adapter = param.thisObject as? Adapter ?: return null
         val position = (param.args.getOrNull(0) as? Number)?.toInt() ?: return null
         return runCatching { adapter.getItem(position) }.getOrNull()

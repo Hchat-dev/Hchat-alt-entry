@@ -1,10 +1,10 @@
 package h.Hchat.hooks.items.chattime
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.SharedPreferences
 import android.view.View
 import android.widget.AbsListView
 import android.widget.TextView
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -115,7 +115,7 @@ private class ChatTimeStyleRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val active = isEnabled() && currentMode() != ChatTimeStyleSettings.MODE_ORIGINAL
                     if (!active && bindings.isEmpty()) return

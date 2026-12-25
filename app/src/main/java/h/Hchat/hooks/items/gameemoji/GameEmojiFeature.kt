@@ -1,9 +1,9 @@
 package h.Hchat.hooks.items.gameemoji
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.core.BaseFeature
@@ -71,7 +71,7 @@ private class GameEmojiRuntime(
         val fields = resolveEmojiFields(method.parameterTypes[1]) ?: return false
         emojiFields = fields
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (replaying.get() == true) return
                     val emojiInfo = param.args?.getOrNull(1) ?: return
@@ -100,7 +100,7 @@ private class GameEmojiRuntime(
 
     private fun interceptForChoice(
         method: Method,
-        param: XC_MethodHook.MethodHookParam,
+        param: MethodHook.MethodHookParam,
         gameType: GameType
     ) {
         val activity = (WeChatApis.currentActivity()?.currentActivity() as? Activity)

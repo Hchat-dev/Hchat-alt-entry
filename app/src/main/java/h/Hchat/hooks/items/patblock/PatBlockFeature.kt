@@ -1,7 +1,8 @@
 package h.Hchat.hooks.items.patblock
 
+import android.content.Context
+import h.Hchat.hooks.core.MethodHook
 import android.view.View
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -9,6 +10,8 @@ import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.HchatStorage
+import h.Hchat.utils.HLog
+import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
@@ -26,8 +29,8 @@ class PatBlockFeature : BaseFeature() {
     }
 
     override fun onFeatureInstall(context: FeatureContext) {
-        hooker = PatBlockHooker(context, ::logFeatureError)
-        if (hooker?.install(allowDexSearch = false) != true) {
+        hooker = PatBlockHooker(context.hostContext(), context.hostClassLoader(), ::logFeatureError)
+        if (hooker?.install() != true) {
             scheduleInstall()
         }
         subscribe(Events.DexReady::class.java) {
@@ -37,7 +40,7 @@ class PatBlockFeature : BaseFeature() {
 
     private fun scheduleInstall() {
         DexInstallScheduler.schedule(ID, name()) {
-            hooker?.install(allowDexSearch = true) == true
+            hooker?.install(context()?.dexKitBridge()) == true
         }
     }
 
@@ -47,19 +50,22 @@ class PatBlockFeature : BaseFeature() {
 
     companion object {
         const val ID = "disable_pat"
+
+        fun isEnabled(context: Context): Boolean = HchatStorage.preferences(context, PatBlockSettings.PREFS_NAME)
+            .getBoolean(PatBlockSettings.KEY_ENABLE, PatBlockSettings.DEFAULT_ENABLE)
+
+        fun installCached(context: Context, loader: ClassLoader): Boolean =
+            PatBlockHooker(context, loader) { message, error -> HLog.e("[Hchat:$ID] $message", error) }.install()
     }
 }
 
 private class PatBlockHooker(
-    private val context: FeatureContext,
+    private val context: Context,
+    private val loader: ClassLoader,
     private val logger: (String, Throwable?) -> Unit
 ) {
-    private val settingsPrefs = HchatStorage.preferences(
-        context.hostContext(),
-        PatBlockSettings.PREFS_NAME
-    )
     private val methodPrefs = DexMethodCache.prefs(
-        context.hostContext(),
+        context,
         "Hchat_disable_pat_method_cache"
     )
 
@@ -67,13 +73,13 @@ private class PatBlockHooker(
     private var installed = false
 
     @Synchronized
-    fun install(allowDexSearch: Boolean): Boolean {
+    fun install(bridge: DexKitBridge? = null): Boolean {
         if (installed) return true
-        val method = locateAvatarDoubleClickMethod(allowDexSearch) ?: return false
+        val method = locateAvatarDoubleClickMethod(bridge) ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (isEnabled()) {
+                    if (PatBlockFeature.isEnabled(context)) {
                         param.result = true
                     }
                 }
@@ -86,22 +92,14 @@ private class PatBlockHooker(
         }
     }
 
-    private fun locateAvatarDoubleClickMethod(allowDexSearch: Boolean): Method? {
+    private fun locateAvatarDoubleClickMethod(bridge: DexKitBridge?): Method? {
         val cacheKey = methodCacheKey()
-        val cached = DexMethodCache.load(
-            methodPrefs,
-            cacheKey,
-            context.hostClassLoader(),
-            CACHE_AVATAR_DOUBLE_CLICK
-        )
-        if (cached != null) {
-            if (isAvatarDoubleClickMethod(cached)) return cached
-            DexMethodCache.clear(methodPrefs, cacheKey, CACHE_AVATAR_DOUBLE_CLICK)
-        }
-        if (!allowDexSearch) return null
+        val cached = DexMethodCache.loadCrossProcess(methodPrefs, cacheKey, loader, CACHE_AVATAR_DOUBLE_CLICK)
+        if (cached != null && isAvatarDoubleClickMethod(cached)) return cached
+        if (bridge == null) return null
 
         val candidates = runCatching {
-            context.dexKitBridge().findMethod(
+            bridge.findMethod(
                 FindMethod().apply {
                     matcher(
                         MethodMatcher().apply {
@@ -114,7 +112,7 @@ private class PatBlockHooker(
                     )
                 }
             ).mapNotNull { data ->
-                runCatching { data.getMethodInstance(context.hostClassLoader()) }.getOrNull()
+                runCatching { data.getMethodInstance(loader) }.getOrNull()
             }.filter(::isAvatarDoubleClickMethod)
                 .distinctBy { it.toGenericString() }
         }.getOrElse {
@@ -144,12 +142,8 @@ private class PatBlockHooker(
             !Modifier.isAbstract(method.modifiers)
     }
 
-    private fun isEnabled(): Boolean {
-        return settingsPrefs.getBoolean(PatBlockSettings.KEY_ENABLE, PatBlockSettings.DEFAULT_ENABLE)
-    }
-
     private fun methodCacheKey(): String {
-        return DexMethodCache.runtimeKey(context.hostContext(), context.hostClassLoader())
+        return DexMethodCache.runtimeKey(context, loader)
             .takeIf { it.isNotBlank() }
             ?.let { "$it|$CACHE_SCHEMA" }
             .orEmpty()

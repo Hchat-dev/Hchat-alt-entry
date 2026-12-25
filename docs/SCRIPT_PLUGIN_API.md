@@ -116,9 +116,8 @@ process=main
 | `Method` | `java.lang.reflect.Method` | Java 反射方法。 |
 | `Constructor` | `java.lang.reflect.Constructor` | Java 反射构造函数。 |
 | `Member` | `java.lang.reflect.Member` | 反射成员基类。 |
-| `XposedBridge` | `de.robv.android.xposed.XposedBridge` | Xposed 原生接口。 |
-| `XposedHelpers` | `de.robv.android.xposed.XposedHelpers` | Xposed 辅助接口。 |
-| `XC_MethodHook` | `de.robv.android.xposed.XC_MethodHook` | Xposed Hook 回调类。 |
+| `XposedInterface` | `io.github.libxposed.api.XposedInterface` | Hook 接口类型，脚本不获得框架实例。 |
+| `MethodHook` | `h.Hchat.hooks.core.MethodHook` | Hchat Hook 封装，回调参数为 `MethodHook.MethodHookParam`。 |
 | `WeChatApis` | `h.Hchat.hooks.api.core.WeChatApis` | Hchat 内部微信 API 入口，进阶用法。普通插件优先使用本文档里的 WA 风格函数。 |
 | `KavaReflector` | `h.Hchat.utils.KavaReflector` | Hchat 反射封装，进阶用法。 |
 | `DexKitBridge` | `org.luckypray.dexkit.DexKitBridge` | DexKit 原始桥接类，进阶用法。 |
@@ -141,8 +140,8 @@ process=main
 | `dexKitBridge` | DexKit 原始桥接对象。 |
 | `dexFinder` | Hchat DexFinder 实例。 |
 | `dexBridgeHolder` | DexKit 持有器。 |
-| `XposedBridgeClass` / `XposedHelpersClass` / `XC_MethodHookClass` | 对应 Xposed 类对象。 |
-| `WeChatApisClass` / `KavaReflectorClass` | 对应 Hchat 内部类对象。 |
+| `XposedInterfaceClass` / `MethodHookClass` / `KavaReflectorClass` | 分别是 `XposedInterface`、`MethodHook`、`KavaReflector` 的 `Class` 对象，不是实例。 |
+| `WeChatApisClass` | `WeChatApis` 的类对象。 |
 | `DexKitBridgeClass` / `DexFinderClass` / `DexBridgeHolderClass` | 对应 DexKit 相关类对象。 |
 | `FieldClass` / `MethodClass` / `ConstructorClass` | 对应 Java 反射类对象。 |
 | `ScriptAudioBridgeClass` / `SilkCodecClass` / `AacCodecClass` / `ConversionClass` | 对应音频桥和编解码类对象。 |
@@ -151,6 +150,7 @@ process=main
 注意事项：
 
 - 只要上表已经列出，就不要再手动导入，避免 WA 旧插件迁移时因为类名或包名不同导致加载失败。
+- 旧版 Xposed 框架类不兼容，脚本环境不提供旧类名或对应的全局变量。迁移时请删除旧导入，改用下文的 Hook 和反射全局函数。
 - Hchat 已兼容 `me.hd.wauxv.data.bean.info.FriendInfo` 和 `me.hd.wauxv.data.bean.info.GroupInfo`。旧 WA 插件如果强转这两个类型，`getFriendList()` 和 `getGroupList()` 可以直接使用。
 - Hchat 已内置 `com.alibaba.fastjson2:fastjson2`，旧插件可以继续使用 `JSON`、`JSONObject`、`JSONArray`、`JSONPath` 等 fastjson2 写法。
 - 脚本里自定义 `class Foo { ... }` 且没有显式构造函数时，Hchat 会自动补一个空构造，兼容 `new Foo()` 这类旧 WA 插件写法。
@@ -837,8 +837,7 @@ void onLoad() {
         return;
     }
     hookBefore(method, new Consumer() {
-        public void accept(Object value) {
-            XC_MethodHook.MethodHookParam param = (XC_MethodHook.MethodHookParam) value;
+        public void accept(Object param) {
             // 只处理已逆向确认的参数和返回值。
         }
     });
@@ -1993,10 +1992,17 @@ startTransform(7, pluginDir + "/a.mp3", cacheDir + "/a.aac", 44100, new java.uti
 | --- | --- |
 | `className` | 完整类名，例如 `com.tencent.mm.ui.LauncherUI`。 |
 | `member` | `Method` 或 `Constructor`。 |
-| `callback` | 回调对象。Hook 参数运行时实际对象是 `XC_MethodHook.MethodHookParam`。脚本加载前会把 `MethodHookParam` 类型声明兼容为 `Object`，运行时回调参数仍是原始 `XC_MethodHook.MethodHookParam`。 |
-| `handle` | `hookBefore/hookAfter/hookReplace` 返回的 Hook 句柄。 |
+| `callback` | 前置和后置回调用 `Consumer.accept(Object param)`；替换回调用 `Function.apply(Object param)` 并返回替代结果。三者收到的 `param` 都是 `MethodHook.MethodHookParam`，无需强转。 |
+| `handle` | `hookBefore`、`hookAfter`、`hookReplace` 在 BeanShell 中的返回类型仍为 `Object`，实际句柄为 `XposedInterface.HookHandle`。手动释放时调用 `unhook(handle)`。 |
 
-通过这些接口注册的 Hook 会在插件关闭、重载或加载失败时自动清理，并同步从模块全局 Hook 注册表释放句柄。插件自行保存的句柄、对象以及直接调用 Xposed API 注册的 Hook 仍需插件自行管理。
+`param` 提供以下字段和方法：
+
+- `method`、`thisObject`、`args`：目标成员、调用对象和参数数组。
+- `getResult()` / `setResult(value)`：读取或设置返回值。
+- `hasThrowable()`、`getThrowable()` / `setThrowable(error)`：判断是否有异常、读取或设置异常。
+- `getObjectExtra(key)` / `setObjectExtra(key, value)`：按键读取或设置本次调用的附加数据。
+
+通过这些接口注册的 Hook 会在插件关闭、重载或加载失败时自动清理，并同步从模块全局 Hook 注册表释放句柄。插件自行保存的引用仍需自行清理。
 
 示例：
 
@@ -2004,13 +2010,18 @@ startTransform(7, pluginDir + "/a.mp3", cacheDir + "/a.aac", 44100, new java.uti
 Class clazz = findClass("com.tencent.mm.ui.LauncherUI");
 Method method = clazz.getDeclaredMethod("onResume", new Class[0]);
 
-Object handle = hookAfter(method, new java.util.function.Consumer() {
+Object handle = hookAfter(method, new Consumer() {
     public void accept(Object param) {
-        log("onResume");
+        log(param.method.getName());
     }
 });
 
-unhook(handle);
+void onUnload() {
+    if (handle != null) {
+        unhook(handle);
+        handle = null;
+    }
+}
 ```
 
 ## DexKit

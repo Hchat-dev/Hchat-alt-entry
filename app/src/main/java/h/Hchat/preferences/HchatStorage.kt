@@ -4,13 +4,39 @@ import android.content.Context
 import android.content.SharedPreferences
 import h.Hchat.utils.HLog
 import io.fastkv.FastKV
+import io.fastkv.FastKVConfig
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 object HchatStorage {
     private const val TAG = "[Hchat:Storage]"
     private const val DIR_NAME = "Hchat"
     private val cache = ConcurrentHashMap<String, SharedPreferences>()
+    private var reloadExecutor: ThreadPoolExecutor? = null
+
+    fun enableHotReload(): Boolean {
+        if (cache.isNotEmpty() || reloadExecutor != null ||
+            FastKVConfig::class.java.classLoader !== HchatStorage::class.java.classLoader
+        ) return false
+        val executor = ThreadPoolExecutor(0, Int.MAX_VALUE, 2, TimeUnit.SECONDS, SynchronousQueue())
+        FastKVConfig.setExecutor(executor)
+        reloadExecutor = executor
+        return true
+    }
+
+    fun closeForHotReload(): Boolean {
+        val executor = reloadExecutor ?: return false
+        if (executor.poolSize != 0) return false
+        for ((key, prefs) in cache) {
+            cache.remove(key)
+            (prefs as FastKV).close()
+        }
+        executor.shutdown()
+        return true
+    }
 
     @JvmStatic
     fun preferences(context: Context, name: String): SharedPreferences {

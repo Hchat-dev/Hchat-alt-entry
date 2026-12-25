@@ -1,15 +1,26 @@
 package android.widget
 
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
 
-class HorizontalScrollView(context: Context) : ViewGroup(context) {
-    var isHorizontalScrollBarEnabled = true
+open class AbsListView : ViewGroup() {
+    class LayoutParams(width: Int, height: Int) : ViewGroup.LayoutParams(width, height)
+}
+open class ListView : AbsListView() {
+    var headerViewsCount = 0
+        private set
+    var firstVisiblePosition = 0
+        private set
+    fun addHeaderView(view: View, data: Any?, selectable: Boolean) {
+        addView(view, headerViewsCount++, view.layoutParams)
+    }
+    fun setSelection(position: Int) { firstVisiblePosition = position }
 }
 class LinearLayout(context: Context) : ViewGroup(context) {
     var orientation = 0
-    var gravity = 0
-    companion object { const val HORIZONTAL = 0 }
+    class LayoutParams(width: Int, height: Int) : ViewGroup.LayoutParams(width, height)
+    companion object { const val VERTICAL = 1 }
 }
 open class FrameLayout(context: Context = Context()) : ViewGroup(context) {
     class LayoutParams(width: Int, height: Int) : ViewGroup.LayoutParams(width, height) {

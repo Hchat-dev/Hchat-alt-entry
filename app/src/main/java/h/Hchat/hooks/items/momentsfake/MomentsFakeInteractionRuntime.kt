@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.momentsfake
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.ContentValues
 import android.database.Cursor
@@ -9,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.hooks.api.core.WeChatApis
 import h.Hchat.hooks.api.sns.SnsCachedNativeLookup
 import h.Hchat.hooks.api.sns.SnsContextMenuTarget
@@ -90,7 +90,7 @@ internal class MomentsFakeInteractionRuntime(
             runCatching {
                 HookRegistry.get().hook(
                     KavaReflector.accessible(method) ?: method,
-                    object : XC_MethodHook() {
+                    object : MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             mergeIntoNativeInfo(param.thisObject)
                         }
@@ -309,7 +309,7 @@ internal class MomentsFakeInteractionRuntime(
         return runCatching {
             HookRegistry.get().hook(
                 KavaReflector.accessible(method) ?: method,
-                object : XC_MethodHook() {
+                object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val nativeInfo = param.args?.getOrNull(0) ?: return
                         val snsId = snsId(nativeInfo) ?: return

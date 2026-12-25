@@ -1,5 +1,6 @@
 package h.Hchat.hooks.items.voiceforward
 
+import h.Hchat.hooks.core.MethodHook
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -12,7 +13,6 @@ import android.widget.AdapterView
 import android.widget.ListAdapter
 import android.widget.ListView
 import android.widget.Toast
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -183,7 +183,7 @@ private class VoiceForwardHooker(
     }
 
     private fun hookChatMethod(method: Method, menuCreate: Boolean): Boolean {
-        return hookMethod(method, object : XC_MethodHook() {
+        return hookMethod(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (menuCreate) addForwardMenu(param)
             }
@@ -195,7 +195,7 @@ private class VoiceForwardHooker(
     }
 
     private fun hookFavoriteMenuCreateMethod(method: Method): Boolean {
-        return hookMethod(method, object : XC_MethodHook() {
+        return hookMethod(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 addFavoriteMenu(param)
             }
@@ -203,7 +203,7 @@ private class VoiceForwardHooker(
     }
 
     private fun hookFavoriteClickMethod(method: Method): Boolean {
-        return hookMethod(method, object : XC_MethodHook() {
+        return hookMethod(method, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 handleFavoriteClick(param)
             }
@@ -227,7 +227,7 @@ private class VoiceForwardHooker(
             addAll(locateFavoriteSearchItemClickMethods())
         }.distinctBy(Method::toGenericString)
         methods.forEach { method ->
-            if (hookMethod(method, object : XC_MethodHook() {
+            if (hookMethod(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         handleFavoriteSelectClick(param)
                     }
@@ -290,7 +290,7 @@ private class VoiceForwardHooker(
             val clazz = KavaReflector.loadClass(className, context.hostClassLoader()) ?: return@forEach
             val method = KavaReflector.findMethod(clazz, "onCreate", Bundle::class.java)
                 ?: return@forEach
-            if (hookMethod(method, object : XC_MethodHook() {
+            if (hookMethod(method, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         removeVoiceFromFavoriteSelectorIntent(param.thisObject)
                     }
@@ -322,7 +322,7 @@ private class VoiceForwardHooker(
                     )
             }
             .forEach { queryMethod ->
-                if (hookMethod(queryMethod, object : XC_MethodHook() {
+                if (hookMethod(queryMethod, object : MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             removeVoiceFromFavoriteAdapter(param.thisObject)
                         }
@@ -336,7 +336,7 @@ private class VoiceForwardHooker(
                     method.parameterTypes.isEmpty() &&
                     method.returnType == Void.TYPE
             }
-            if (resetMethod != null && hookMethod(resetMethod, object : XC_MethodHook() {
+            if (resetMethod != null && hookMethod(resetMethod, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         removeVoiceFromFavoriteAdapter(param.thisObject)
                     }
@@ -423,7 +423,7 @@ private class VoiceForwardHooker(
                         }
                 }
                 .forEach { method ->
-                    hookMethod(method, object : XC_MethodHook() {
+                    hookMethod(method, object : MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             if (!favoriteClickForwardEnabled()) return
                             if (param.thisObject !in favoriteSelectorFilters) return
@@ -524,7 +524,7 @@ private class VoiceForwardHooker(
     }
 
     private fun hookMultiNativeMenuCreateMethod(method: Method): Boolean {
-        return hookMethod(method, object : XC_MethodHook() {
+        return hookMethod(method, object : MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 addMultiNativeVoiceMenu(param)
             }
@@ -532,14 +532,14 @@ private class VoiceForwardHooker(
     }
 
     private fun hookMultiNativeMenuClickMethod(method: Method, exitMethod: Method): Boolean {
-        return hookMethod(method, object : XC_MethodHook() {
+        return hookMethod(method, object : MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 handleMultiNativeVoiceMenuClick(param, exitMethod)
             }
         })
     }
 
-    private fun hookMethod(method: Method, callback: XC_MethodHook): Boolean {
+    private fun hookMethod(method: Method, callback: MethodHook): Boolean {
         if (!hookedMethods.add(method)) return true
         return try {
             HookRegistry.get().hook(method, callback)
@@ -555,7 +555,7 @@ private class VoiceForwardHooker(
         return DexMethodCache.runtimeKey(context.hostContext(), context.hostClassLoader())
     }
 
-    private fun addForwardMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addForwardMenu(param: MethodHook.MethodHookParam) {
         if (!isEnabled()) return
         val allowForward = chatForwardEnabled() && !messageForwardMenuEnabled()
         val allowSave = chatSaveEnabled()
@@ -575,7 +575,7 @@ private class VoiceForwardHooker(
         }
     }
 
-    private fun addFavoriteMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addFavoriteMenu(param: MethodHook.MethodHookParam) {
         if (!isEnabled()) return
         val allowForward = favoriteMenuForwardEnabled()
         val allowSave = favoriteSaveEnabled()
@@ -605,7 +605,7 @@ private class VoiceForwardHooker(
         }
     }
 
-    private fun addMultiNativeVoiceMenu(param: XC_MethodHook.MethodHookParam) {
+    private fun addMultiNativeVoiceMenu(param: MethodHook.MethodHookParam) {
         if (!isEnabled() || (!chatMultiForwardEnabled() && !chatMultiMergeEnabled())) return
         val messages = MultiSelectMessageResolver.resolve(param.thisObject)
         if (messages.isEmpty() || messages.any { !isVoiceMessage(it) }) return
@@ -660,7 +660,7 @@ private class VoiceForwardHooker(
         return 0
     }
 
-    private fun handleForwardClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleForwardClick(param: MethodHook.MethodHookParam) {
         if (!isEnabled()) return
         val args = param.args ?: return
         val menuItem = args.getOrNull(0) as? MenuItem ?: return
@@ -688,7 +688,7 @@ private class VoiceForwardHooker(
         param.result = true
     }
 
-    private fun handleFavoriteClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleFavoriteClick(param: MethodHook.MethodHookParam) {
         if (!isEnabled()) return
         val args = param.args ?: return
         val menuItem = args.getOrNull(0) as? MenuItem ?: return
@@ -720,7 +720,7 @@ private class VoiceForwardHooker(
         param.result = null
     }
 
-    private fun handleFavoriteSelectClick(param: XC_MethodHook.MethodHookParam) {
+    private fun handleFavoriteSelectClick(param: MethodHook.MethodHookParam) {
         if (!favoriteClickForwardEnabled()) return
         val view = param.args?.getOrNull(1) as? View ?: return
         val selectActivity = favoriteSelectActivity(param.thisObject)
@@ -777,7 +777,7 @@ private class VoiceForwardHooker(
         param.result = null
     }
 
-    private fun handleMultiNativeVoiceMenuClick(param: XC_MethodHook.MethodHookParam, exitMethod: Method) {
+    private fun handleMultiNativeVoiceMenuClick(param: MethodHook.MethodHookParam, exitMethod: Method) {
         if (!isEnabled()) return
         val args = param.args ?: return
         val menuItem = args.getOrNull(0) as? MenuItem ?: return
@@ -1512,7 +1512,7 @@ private class VoiceForwardHooker(
         return FavoriteMenuItemResolver.resolveMenuItem(source)
     }
 
-    private fun resolveFavoriteVoiceMenuItem(param: XC_MethodHook.MethodHookParam): Any? {
+    private fun resolveFavoriteVoiceMenuItem(param: MethodHook.MethodHookParam): Any? {
         val args = param.args ?: return null
         val candidates = listOfNotNull(
             args.getOrNull(2),

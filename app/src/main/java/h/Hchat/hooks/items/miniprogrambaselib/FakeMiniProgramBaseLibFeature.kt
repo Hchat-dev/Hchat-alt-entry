@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.miniprogrambaselib
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
@@ -97,7 +97,7 @@ private class MiniProgramCompatibilityRuntime(
         return runCatching {
             val launchConstructor = locateLaunchConstructor() ?: return false
             locatePrivateOpenUrlMethod() ?: return false
-            HookRegistry.get().hook(launchConstructor, object : XC_MethodHook() {
+            HookRegistry.get().hook(launchConstructor, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!FakeMiniProgramBaseLibFeature.isEnabled(context.hostContext())) return
                     if (param.args.size <= LIB_VERSION_ARG_INDEX) return
@@ -257,7 +257,7 @@ private fun isPrivateOpenUrlMethod(method: Method): Boolean {
 }
 
 private fun hookPrivateOpenUrlMethod(method: Method, context: Context) {
-    HookRegistry.get().hook(method, object : XC_MethodHook() {
+    HookRegistry.get().hook(method, object : MethodHook() {
         override fun beforeHookedMethod(param: MethodHookParam) {
             if (!FakeMiniProgramBaseLibFeature.isEnabled(context)) return
             val request = param.args.getOrNull(1) as? JSONObject ?: return

@@ -2,8 +2,9 @@ package h.Hchat.hooks.items.script.agent
 
 import android.content.Context
 import android.content.res.Resources
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
+import h.Hchat.hooks.core.MethodHook
+import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.utils.KavaReflector
 import h.Hchat.utils.HLog
 
 object ModuleResourceMenuFallback {
@@ -31,14 +32,12 @@ object ModuleResourceMenuFallback {
 
     private fun hookClickDispatch(classLoader: ClassLoader) {
         try {
-            val menuBuilderClass = Class.forName(MENU_BUILDER, false, classLoader)
-            XposedHelpers.findAndHookMethod(
-                MENU_BUILDER,
-                classLoader,
-                "dispatchMenuItemSelected",
-                menuBuilderClass,
-                android.view.MenuItem::class.java,
-                object : XC_MethodHook() {
+            val menuBuilderClass = checkNotNull(KavaReflector.loadClass(MENU_BUILDER, classLoader))
+            val dispatch = checkNotNull(KavaReflector.findDeclaredMethod(
+                menuBuilderClass, "dispatchMenuItemSelected", menuBuilderClass, android.view.MenuItem::class.java
+            ))
+            HookRegistry.get().hook(dispatch,
+                object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val item = param.args?.getOrNull(1) as? android.view.MenuItem ?: return
                         val menu = param.args?.getOrNull(0) ?: param.thisObject
@@ -73,8 +72,8 @@ object ModuleResourceMenuFallback {
 
     private fun closeActionMode(menu: Any?) {
         runCatching {
-            val actionMode = XposedHelpers.getObjectField(menu, "mCallback") ?: return
-            XposedHelpers.callMethod(actionMode, "finish")
+            val actionMode = KavaReflector.readField(menu, "mCallback") ?: return
+            KavaReflector.invokeMethod(actionMode, "finish")
         }
     }
 
@@ -89,15 +88,13 @@ object ModuleResourceMenuFallback {
 
     private fun hookTitleResourceOverload(classLoader: ClassLoader, method: String) {
         try {
-            XposedHelpers.findAndHookMethod(
-                MENU_BUILDER,
-                classLoader,
-                method,
-                INT,
-                INT,
-                INT,
-                INT,
-                object : XC_MethodHook() {
+            val owner = checkNotNull(KavaReflector.loadClass(MENU_BUILDER, classLoader))
+            val resourceMethod = checkNotNull(KavaReflector.findDeclaredMethod(owner, method, INT, INT, INT, INT))
+            val textMethod = checkNotNull(KavaReflector.findDeclaredMethod(
+                owner, method, INT, INT, INT, CharSequence::class.java
+            ))
+            HookRegistry.get().hook(resourceMethod,
+                object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val args = param.args ?: return
                         if (args.size < 4) return
@@ -124,10 +121,8 @@ object ModuleResourceMenuFallback {
                         if (termuxMenu) markSelectionMenu(param.thisObject)
 
                         val item = runCatching {
-                            XposedHelpers.callMethod(
-                                param.thisObject,
-                                method,
-                                arrayOf(INT, INT, INT, CharSequence::class.java),
+                            KavaReflector.invoke(
+                                textMethod, param.thisObject,
                                 args[0],
                                 args[1],
                                 args[2],
@@ -151,17 +146,17 @@ object ModuleResourceMenuFallback {
     }.getOrDefault(false)
 
     private fun fromMenuCallback(menuBuilder: Any): Boolean = runCatching {
-        val actionMode = XposedHelpers.getObjectField(menuBuilder, "mCallback") ?: return false
-        val callback = XposedHelpers.getObjectField(actionMode, "mCallback") ?: return false
+        val actionMode = KavaReflector.readField(menuBuilder, "mCallback") ?: return false
+        val callback = KavaReflector.readField(actionMode, "mCallback") ?: return false
         callback.javaClass.name.startsWith("com.termux.view")
     }.getOrDefault(false)
 
     private fun resourcesOf(menuBuilder: Any): Resources? =
-        runCatching { XposedHelpers.getObjectField(menuBuilder, "mResources") as? Resources }
+        runCatching { KavaReflector.readField(menuBuilder, "mResources") as? Resources }
             .getOrNull()
-            ?: runCatching { XposedHelpers.callMethod(menuBuilder, "getResources") as? Resources }
+            ?: runCatching { KavaReflector.invokeMethod(menuBuilder, "getResources") as? Resources }
                 .getOrNull()
 
     private fun contextOf(menuBuilder: Any): Context? =
-        runCatching { XposedHelpers.callMethod(menuBuilder, "getContext") as? Context }.getOrNull()
+        runCatching { KavaReflector.invokeMethod(menuBuilder, "getContext") as? Context }.getOrNull()
 }

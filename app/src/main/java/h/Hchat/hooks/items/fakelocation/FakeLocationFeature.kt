@@ -1,7 +1,7 @@
 package h.Hchat.hooks.items.fakelocation
 
+import h.Hchat.hooks.core.MethodHook
 import android.content.Context
-import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -61,7 +61,7 @@ class FakeLocationFeature : BaseFeature() {
         }
 
         @JvmStatic
-        fun installAppBrandProcessHook(context: Context, classLoader: ClassLoader): Boolean {
+        fun installCached(context: Context, classLoader: ClassLoader): Boolean {
             val prefs = DexMethodCache.prefs(context, CACHE_PREFS_NAME)
             val runtimeKey = DexMethodCache.runtimeKey(context, classLoader)
             val callbacks = DexMethodCache.loadListCrossProcess(
@@ -162,7 +162,7 @@ private object FakeLocationProcessHooker {
         callbacks.forEach { callback ->
             if (!hookedCallbacks.add(callback)) return@forEach
             runCatching {
-                HookRegistry.get().hook(callback, object : XC_MethodHook() {
+                HookRegistry.get().hook(callback, object : MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         runCatching {
                             hookLocationGetters(context, param.args?.firstOrNull(), logger)
@@ -201,7 +201,7 @@ private object FakeLocationProcessHooker {
     private fun hookGetter(context: Context, method: Method, value: () -> Double) {
         if (!hookedGetters.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
+            HookRegistry.get().hook(method, object : MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!FakeLocationFeature.isEnabled(context)) return
                     param.result = value()

@@ -24,15 +24,18 @@ const compiler = [
 ];
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-conversation-tabs-lifecycle-'));
 const artifact = path.join(output, 'tabs-lifecycle.jar');
-const source = fs.readFileSync(path.join(root,
-    'app/src/main/java/h/Hchat/hooks/items/conversationtabs/ConversationTabsRuntime.kt'), 'utf8');
+const production = path.join(root, 'app/src/main/java/h/Hchat/hooks/items/conversationtabs');
+const source = fs.readFileSync(path.join(production, 'ConversationTabsRuntime.kt'), 'utf8');
+const bar = fs.readFileSync(path.join(production, 'ConversationTabsGlassBar.kt'), 'utf8');
+const spacer = bar.match(/^internal val CONVERSATION_TABS_SPACER_HEIGHT_DP: Dp = [0-9]+\.dp$/m);
+if (!spacer) throw new Error('Production spacer height missing');
 function between(start, end) {
     const from = source.indexOf(start);
     const to = source.indexOf(end, from + start.length);
     if (from < 0 || to < 0) throw new Error(`Production boundary missing: ${start}`);
     return source.slice(from, to);
 }
-let methods = between('    fun initialize(', '    private fun reload()');
+let methods = between('    fun initialize(', '    private fun ensureUnreadObserver()');
 // Optional mutation checks prove the scenarios reject both lifecycle and position regressions.
 const mutation = process.env.TABS_LIFECYCLE_MUTATION;
 if (mutation === 'missed-resume') {
@@ -49,14 +52,14 @@ if (mutation === 'missed-resume') {
     if (!methods.includes(original)) throw new Error('Position mutation boundary missing');
     methods = methods.replace(original, 'val visibleTop = 0 // Simulate the original root-origin placement.');
 } else if (mutation === 'shift-mask') {
-    const original = 'listParams.topMargin = desired';
+    const original = 'if (ensureListSpacer(list, spacerHeightPx)) {';
     if (!methods.includes(original)) throw new Error('Mask mutation boundary missing');
     methods = methods.replace(original, original + '\n' +
         '            for (index in 0 until host.root.childCount) {\n' +
         '                val child = host.root.getChildAt(index)\n' +
         '                val params = child.layoutParams as? RelativeLayout.LayoutParams ?: continue\n' +
         '                if (child !== list && params.getRule(RelativeLayout.ALIGN_PARENT_TOP) != 0) {\n' +
-        '                    params.topMargin = desired\n' +
+        '                    params.topMargin = spacerHeightPx\n' +
         '                    child.layoutParams = params\n' +
         '                }\n' +
         '            }');
@@ -67,8 +70,8 @@ const fixture = path.join(root, 'scripts/tests/conversation_tabs_lifecycle/Runti
 const extracted = path.join(output, 'ConversationTabsRuntime.kt');
 fs.writeFileSync(extracted, fs.readFileSync(fixture, 'utf8')
     .replace('// PRODUCTION_CONSTANTS', between('    private const val TAG', '    private val main'))
-    .replace('// PRODUCTION_HOST', between('    private data class Host(', '    fun initialize('))
-    .replace('// PRODUCTION_METHODS', methods));
+    .replace('// PRODUCTION_HOST', between('    private data class SpacerHeader(', '    fun initialize('))
+    .replace('// PRODUCTION_METHODS', methods) + '\n' + spacer[0] + '\n');
 function run(args) {
     const result = spawnSync(process.env.JAVA || 'java', args, {
         cwd: root, encoding: 'utf8', timeout: 120000

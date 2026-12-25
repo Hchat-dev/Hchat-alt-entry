@@ -58,6 +58,13 @@ internal fun FloatingChatFooterMiuixPage(
     var menuDispersion by remember { mutableStateOf(initial.menuDispersion) }
     var menuBgAlpha by remember { mutableIntStateOf(initial.menuBgAlpha) }
     var menuTextColor by remember { mutableStateOf(initial.menuTextColor) }
+    var appPanelGlassEnabled by remember { mutableStateOf(initial.appPanelGlassEnabled) }
+    var appPanelLiquidGlass by remember { mutableStateOf(initial.appPanelLiquidGlass) }
+    var appPanelCornerRadius by remember { mutableIntStateOf(initial.appPanelCornerRadius) }
+    var appPanelBlurRadius by remember { mutableIntStateOf(initial.appPanelBlurRadius) }
+    var appPanelBgAlpha by remember { mutableIntStateOf(initial.appPanelBgAlpha) }
+    var appPanelHorizontalMargin by remember { mutableIntStateOf(initial.appPanelHorizontalMargin) }
+    var appPanelVerticalMargin by remember { mutableIntStateOf(initial.appPanelVerticalMargin) }
 
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -284,6 +291,118 @@ internal fun FloatingChatFooterMiuixPage(
                                 sideMargin = FloatingChatFooterSettings.DEFAULT_SIDE_MARGIN
                                 inputPaddingLeft = FloatingChatFooterSettings.DEFAULT_INPUT_PADDING_LEFT
                                 inputPaddingRight = FloatingChatFooterSettings.DEFAULT_INPUT_PADDING_RIGHT
+                            }
+                        )
+                    }
+                }
+            }
+
+            item { SmallTitle(text = "加号功能面板") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = appPanelGlassEnabled,
+                        title = "加号面板液态框",
+                        summary = "为聊天 + 号功能页加上与底栏一致的圆角液态毛玻璃框",
+                        onCheckedChange = {
+                            appPanelGlassEnabled = it
+                            sp.edit().putBoolean(FloatingChatFooterSettings.KEY_APP_PANEL_ENABLE, it).apply()
+                        }
+                    )
+                    if (appPanelGlassEnabled) {
+                        InsetDivider()
+                        SwitchRow(
+                            checked = appPanelLiquidGlass,
+                            title = "液态玻璃",
+                            summary = if (glassSupported) {
+                                "开启背景模糊与通透玻璃质感，关闭后改用半透明底色"
+                            } else {
+                                "当前系统不支持实时模糊，将使用半透明底色"
+                            },
+                            onCheckedChange = {
+                                appPanelLiquidGlass = it
+                                sp.edit().putBoolean(FloatingChatFooterSettings.KEY_APP_PANEL_LIQUID_GLASS, it).apply()
+                            }
+                        )
+                        if (appPanelLiquidGlass) {
+                            InsetDivider()
+                            FloatingFooterSliderRow(
+                                label = "模糊强度 ${appPanelBlurRadius}dp",
+                                value = appPanelBlurRadius,
+                                valueRange = FloatingChatFooterSettings.MIN_APP_PANEL_BLUR_RADIUS..FloatingChatFooterSettings.MAX_APP_PANEL_BLUR_RADIUS,
+                                keyPoints = listOf(0f, 8f, 16f, 24f, 32f, 40f),
+                                onValueChange = {
+                                    appPanelBlurRadius = FloatingChatFooterSettings.normalizeAppPanelBlurRadius(it)
+                                },
+                                onValueChangeFinished = {
+                                    sp.edit().putInt(FloatingChatFooterSettings.KEY_APP_PANEL_BLUR_RADIUS, appPanelBlurRadius).apply()
+                                }
+                            )
+                        }
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "背景不透明度 ${appPanelBgAlpha}%",
+                            value = appPanelBgAlpha,
+                            valueRange = FloatingChatFooterSettings.MIN_APP_PANEL_BG_ALPHA..FloatingChatFooterSettings.MAX_APP_PANEL_BG_ALPHA,
+                            keyPoints = listOf(0f, 25f, 50f, 75f, 100f),
+                            onValueChange = {
+                                appPanelBgAlpha = FloatingChatFooterSettings.normalizeAppPanelBgAlpha(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_APP_PANEL_BG_ALPHA, appPanelBgAlpha).apply()
+                            }
+                        )
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "圆角角度 ${appPanelCornerRadius}dp",
+                            value = appPanelCornerRadius,
+                            valueRange = FloatingChatFooterSettings.MIN_APP_PANEL_CORNER_RADIUS..FloatingChatFooterSettings.MAX_APP_PANEL_CORNER_RADIUS,
+                            keyPoints = listOf(6f, 14f, 22f, 30f, 40f),
+                            onValueChange = {
+                                appPanelCornerRadius = FloatingChatFooterSettings.normalizeAppPanelCornerRadius(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_APP_PANEL_CORNER_RADIUS, appPanelCornerRadius).apply()
+                            }
+                        )
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "左右间距 ${appPanelHorizontalMargin}dp",
+                            value = appPanelHorizontalMargin,
+                            valueRange = FloatingChatFooterSettings.MIN_APP_PANEL_MARGIN..FloatingChatFooterSettings.MAX_APP_PANEL_MARGIN,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                appPanelHorizontalMargin = FloatingChatFooterSettings.normalizeAppPanelMargin(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_APP_PANEL_HORIZONTAL_MARGIN, appPanelHorizontalMargin).apply()
+                            }
+                        )
+                        InsetDivider()
+                        FloatingFooterSliderRow(
+                            label = "上下间距 ${appPanelVerticalMargin}dp",
+                            value = appPanelVerticalMargin,
+                            valueRange = FloatingChatFooterSettings.MIN_APP_PANEL_MARGIN..FloatingChatFooterSettings.MAX_APP_PANEL_MARGIN,
+                            keyPoints = listOf(0f, 8f, 16f, 24f, 32f),
+                            onValueChange = {
+                                appPanelVerticalMargin = FloatingChatFooterSettings.normalizeAppPanelMargin(it)
+                            },
+                            onValueChangeFinished = {
+                                sp.edit().putInt(FloatingChatFooterSettings.KEY_APP_PANEL_VERTICAL_MARGIN, appPanelVerticalMargin).apply()
+                            }
+                        )
+                        InsetDivider()
+                        ActionRow(
+                            title = "恢复加号面板默认样式",
+                            summary = "还原圆角、模糊、透明度与上下左右间距",
+                            onClick = {
+                                FloatingChatFooterSettings.resetAppPanelStyle(sp)
+                                appPanelLiquidGlass = FloatingChatFooterSettings.DEFAULT_APP_PANEL_LIQUID_GLASS
+                                appPanelCornerRadius = FloatingChatFooterSettings.DEFAULT_APP_PANEL_CORNER_RADIUS
+                                appPanelBlurRadius = FloatingChatFooterSettings.DEFAULT_APP_PANEL_BLUR_RADIUS
+                                appPanelBgAlpha = FloatingChatFooterSettings.DEFAULT_APP_PANEL_BG_ALPHA
+                                appPanelHorizontalMargin = FloatingChatFooterSettings.DEFAULT_APP_PANEL_HORIZONTAL_MARGIN
+                                appPanelVerticalMargin = FloatingChatFooterSettings.DEFAULT_APP_PANEL_VERTICAL_MARGIN
                             }
                         )
                     }

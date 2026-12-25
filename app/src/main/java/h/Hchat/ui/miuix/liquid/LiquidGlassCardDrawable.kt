@@ -105,7 +105,7 @@ internal class LiquidGlassCardDrawable(
     }
     private val bloomStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = (1.05f * density).coerceAtLeast(1.1f)
+        strokeWidth = (0.7f * density).coerceAtLeast(1f)
     }
     private val shadowRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -437,21 +437,21 @@ internal class LiquidGlassCardDrawable(
         )
 
         val refrRatio = (style.refractionDp / 36f).coerceIn(0f, 1f)
-        innerHaloPaint.strokeWidth = ((1.2f + refrRatio * 2.0f) * density).coerceAtLeast(1.2f)
-        val haloScale = 0.55f + refrRatio * 0.55f
+        innerHaloPaint.strokeWidth = ((0.70f + refrRatio * 0.45f) * density).coerceAtLeast(0.9f)
+        val haloScale = 0.55f + refrRatio * 0.45f
         val haloColors = if (style.isDark) {
             intArrayOf(
-                AndroidColor.argb((68 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((18 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((12 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((40 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                AndroidColor.argb((36 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((10 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((8 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((22 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
             )
         } else {
             intArrayOf(
-                AndroidColor.argb((130 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((44 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((30 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((84 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                AndroidColor.argb((54 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((18 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((12 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((34 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
             )
         }
         innerHaloPaint.shader = LinearGradient(
@@ -496,17 +496,17 @@ internal class LiquidGlassCardDrawable(
 
         val bloomColors = if (style.isDark) {
             intArrayOf(
-                AndroidColor.argb(160, 255, 255, 255),
-                AndroidColor.argb(64, 255, 255, 255),
-                AndroidColor.argb(48, 255, 255, 255),
-                AndroidColor.argb(110, 255, 255, 255)
+                AndroidColor.argb(105, 255, 255, 255),
+                AndroidColor.argb(38, 255, 255, 255),
+                AndroidColor.argb(26, 255, 255, 255),
+                AndroidColor.argb(72, 255, 255, 255)
             )
         } else {
             intArrayOf(
-                AndroidColor.argb(252, 255, 255, 255),
-                AndroidColor.argb(198, 255, 255, 255),
-                AndroidColor.argb(178, 255, 255, 255),
-                AndroidColor.argb(232, 255, 255, 255)
+                AndroidColor.argb(175, 255, 255, 255),
+                AndroidColor.argb(95, 255, 255, 255),
+                AndroidColor.argb(72, 255, 255, 255),
+                AndroidColor.argb(138, 255, 255, 255)
             )
         }
         bloomStrokePaint.shader = LinearGradient(

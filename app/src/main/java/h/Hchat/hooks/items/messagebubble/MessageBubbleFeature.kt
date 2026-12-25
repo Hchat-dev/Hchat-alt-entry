@@ -9,10 +9,15 @@ import android.graphics.ColorFilter
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableContainer
+import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.NinePatchDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -897,10 +902,22 @@ private class MessageBubbleRenderer(
             emptyList()
         }
 
-        val clearedInnerBgs = if (clearInnerCardBackgrounds && view is ViewGroup) {
-            clearInnerAppCardBackgrounds(view, style.isDark)
-        } else {
-            emptyList()
+        val clearedInnerBgs = ArrayList<InnerBgState>(6)
+        val clearedInnerFgs = ArrayList<InnerFgState>(2)
+        val clearedCardStates = ArrayList<CardViewBgState>(2)
+        val hiddenBgImages = ArrayList<HiddenViewState>(2)
+        if (clearInnerCardBackgrounds && view is ViewGroup) {
+            clearInnerAppCardBackgrounds(
+                container = view,
+                isDark = style.isDark,
+                density = density,
+                outBgs = clearedInnerBgs,
+                outFgs = clearedInnerFgs,
+                outCardViews = clearedCardStates,
+                outHiddenImages = hiddenBgImages
+            )
+            if (view.clipChildren) view.clipChildren = false
+            if (view.clipToPadding) view.clipToPadding = false
         }
 
         val textBubbleId = bubbleViewIds[TEXT_BUBBLE_VIEW_RESOURCE]
@@ -924,7 +941,10 @@ private class MessageBubbleRenderer(
             originalMinimumHeight = if (isTextBubble) origMinHeight else null,
             originalTextMinHeight = origTextMinHeight,
             imageColorFilterStates = iconTintStates,
-            clearedInnerBackgrounds = clearedInnerBgs
+            clearedInnerBackgrounds = clearedInnerBgs,
+            clearedInnerForegrounds = clearedInnerFgs,
+            clearedCardViewStates = clearedCardStates,
+            hiddenBgImages = hiddenBgImages
         )
         view.setTag(R.id.hchat_message_bubble_original, state)
         if (view.elevation != 0f) view.elevation = 0f
@@ -937,15 +957,46 @@ private class MessageBubbleRenderer(
             }
         }
         val viewContext = view.context
-        view.background = LiquidGlassCardDrawable(
+        val liquidDrawable = LiquidGlassCardDrawable(
             hostViewRef = WeakReference(view),
             initialBackdropSourceRef = backdropSource?.let(::WeakReference),
             initialStyle = style,
             density = density,
             styleProvider = { readCurrentLiquidStyle(viewContext) }
         )
+        view.background = liquidDrawable
         activeLiquidBubbleViews[view] = WeakReference(root)
-        applyLiquidBubblePadding(view, state, density, verticalPaddingDp)
+        applyLiquidBubblePadding(view, state, density, verticalPaddingDp, equalizeHorizontal = clearInnerCardBackgrounds)
+        if (clearInnerCardBackgrounds && view is ViewGroup) {
+            // One-shot post pass in case WeChat applies inner card white backgrounds asynchronously after bind.
+            view.post {
+                if (view.isAttachedToWindow &&
+                    view.background === liquidDrawable &&
+                    view.getTag(R.id.hchat_message_bubble_original) === state
+                ) {
+                    val beforeCount = state.clearedInnerBackgrounds.size +
+                        state.clearedInnerForegrounds.size +
+                        state.clearedCardViewStates.size +
+                        state.hiddenBgImages.size
+                    clearInnerAppCardBackgrounds(
+                        container = view,
+                        isDark = style.isDark,
+                        density = density,
+                        outBgs = state.clearedInnerBackgrounds,
+                        outFgs = state.clearedInnerForegrounds,
+                        outCardViews = state.clearedCardViewStates,
+                        outHiddenImages = state.hiddenBgImages
+                    )
+                    val afterCount = state.clearedInnerBackgrounds.size +
+                        state.clearedInnerForegrounds.size +
+                        state.clearedCardViewStates.size +
+                        state.hiddenBgImages.size
+                    if (afterCount > beforeCount) {
+                        view.invalidate()
+                    }
+                }
+            }
+        }
         targetTextColor?.let { color ->
             textColorStates.forEach { textState -> applyTextContrast(textState, color) }
             if (iconTintStates.isNotEmpty()) {
@@ -962,62 +1013,188 @@ private class MessageBubbleRenderer(
         view.invalidate()
     }
 
-    private fun clearInnerAppCardBackgrounds(container: ViewGroup, isDark: Boolean): List<InnerBgState> {
-        val cleared = ArrayList<InnerBgState>(4)
+    private fun clearInnerAppCardBackgrounds(
+        container: ViewGroup,
+        isDark: Boolean,
+        density: Float,
+        outBgs: MutableList<InnerBgState>,
+        outFgs: MutableList<InnerFgState>,
+        outCardViews: MutableList<CardViewBgState>,
+        outHiddenImages: MutableList<HiddenViewState>
+    ) {
+        val smallBadgePx = (44f * density).roundToInt()
+        val maxDividerPx = (3f * density).roundToInt().coerceAtLeast(2)
+
+        fun isSmallBadge(v: View): Boolean {
+            val w = v.width.takeIf { it > 0 } ?: v.layoutParams?.width ?: 0
+            val h = v.height.takeIf { it > 0 } ?: v.layoutParams?.height ?: 0
+            return w in 1..smallBadgePx && h in 1..smallBadgePx
+        }
+
+        fun clearViewBg(v: View) {
+            val bg = v.background ?: return
+            if (bg is LiquidGlassCardDrawable || isTransparentDrawable(bg)) return
+            if (!isPlainCardBackgroundDrawable(bg, isDark, depth = 0)) return
+            if (outBgs.none { it.view === v }) {
+                outBgs += InnerBgState(
+                    view = v,
+                    background = bg,
+                    paddingLeft = v.paddingLeft,
+                    paddingTop = v.paddingTop,
+                    paddingRight = v.paddingRight,
+                    paddingBottom = v.paddingBottom
+                )
+            }
+            val pl = v.paddingLeft
+            val pt = v.paddingTop
+            val pr = v.paddingRight
+            val pb = v.paddingBottom
+            v.background = null
+            v.setPadding(pl, pt, pr, pb)
+        }
+
+        fun clearViewFg(v: View) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            val fg = v.foreground ?: return
+            if (isTransparentDrawable(fg) || !isPlainCardBackgroundDrawable(fg, isDark, depth = 0)) return
+            if (outFgs.none { it.view === v }) {
+                outFgs += InnerFgState(view = v, foreground = fg)
+            }
+            v.foreground = null
+        }
+
+        fun clearCardViewIfNeeded(v: ViewGroup) {
+            val clsName = v.javaClass.name
+            if (!clsName.contains("CardView", ignoreCase = true)) return
+            val getBg = KavaReflector.findMethodRecursive(v.javaClass, "getCardBackgroundColor")
+            val setBgColor = KavaReflector.findMethodRecursive(v.javaClass, "setCardBackgroundColor", Integer.TYPE)
+            val setBgState = KavaReflector.findMethodRecursive(v.javaClass, "setCardBackgroundColor", ColorStateList::class.java)
+            val getElev = KavaReflector.findMethodRecursive(v.javaClass, "getCardElevation")
+            val setElev = KavaReflector.findMethodRecursive(v.javaClass, "setCardElevation", java.lang.Float.TYPE)
+            if (setBgColor == null && setBgState == null) return
+            val origBg = getBg?.let { runCatching { it.invoke(v) as? ColorStateList }.getOrNull() }
+            val origElev = getElev?.let { runCatching { it.invoke(v) as? Float }.getOrNull() }
+            if (outCardViews.none { it.view === v }) {
+                outCardViews += CardViewBgState(v, origBg, origElev)
+            }
+            runCatching {
+                when {
+                    setBgColor != null -> setBgColor.invoke(v, Color.TRANSPARENT)
+                    setBgState != null -> setBgState.invoke(v, ColorStateList.valueOf(Color.TRANSPARENT))
+                }
+                setElev?.invoke(v, 0f)
+            }
+        }
+
         fun walk(v: View, depth: Int) {
-            if (depth > 4 || v.visibility != View.VISIBLE) return
-            if (v is ImageView || v is TextView) return
+            if (depth > 6 || v.visibility != View.VISIBLE) return
+            if (v is TextView) {
+                if (!isSmallBadge(v)) {
+                    clearViewBg(v)
+                }
+                return
+            }
+            if (v is ImageView) {
+                // Keep cover thumbnails and source icons untouched; only strip large card backgrounds
+                // or full-card non-photo backdrop ImageViews (covering >= 85% of the card).
+                if (!isSmallBadge(v) && (v.width <= 0 || container.width <= 0 || v.width >= container.width * 0.7f)) {
+                    clearViewBg(v)
+                    clearViewFg(v)
+                }
+                val imgDrawable = v.drawable
+                if (container.width > 0 && container.height > 0 &&
+                    v.width >= container.width * 0.85f &&
+                    v.height >= container.height * 0.85f &&
+                    imgDrawable != null &&
+                    isPlainCardBackgroundDrawable(imgDrawable, isDark, depth = 0)
+                ) {
+                    if (outHiddenImages.none { it.view === v }) {
+                        outHiddenImages += HiddenViewState(v, v.visibility)
+                    }
+                    v.visibility = View.INVISIBLE
+                }
+                return
+            }
             if (v is ViewGroup) {
-                val bg = v.background
-                if (bg != null && bg !is LiquidGlassCardDrawable && isPlainCardBackgroundDrawable(bg, isDark)) {
-                    cleared += InnerBgState(
-                        view = v,
-                        background = bg,
-                        paddingLeft = v.paddingLeft,
-                        paddingTop = v.paddingTop,
-                        paddingRight = v.paddingRight,
-                        paddingBottom = v.paddingBottom
-                    )
-                    val pl = v.paddingLeft
-                    val pt = v.paddingTop
-                    val pr = v.paddingRight
-                    val pb = v.paddingBottom
-                    v.background = null
-                    v.setPadding(pl, pt, pr, pb)
+                if (!isSmallBadge(v)) {
+                    clearCardViewIfNeeded(v)
+                    clearViewBg(v)
+                    clearViewFg(v)
                 }
                 for (i in 0 until v.childCount) {
                     walk(v.getChildAt(i), depth + 1)
                 }
+                return
+            }
+            // Plain non-group decorative background View (skip thin 1~2dp hairline dividers).
+            val isThinLine = v.height in 1..maxDividerPx && v.width > maxDividerPx * 4
+            if (!isThinLine && !isSmallBadge(v)) {
+                clearViewBg(v)
+                clearViewFg(v)
             }
         }
+
         for (i in 0 until container.childCount) {
             walk(container.getChildAt(i), 1)
         }
-        return cleared
     }
 
-    private fun isPlainCardBackgroundDrawable(drawable: Drawable, isDark: Boolean): Boolean {
+    private fun isTransparentDrawable(drawable: Drawable): Boolean =
+        drawable is ColorDrawable && Color.alpha(drawable.color) == 0
+
+    private fun isPlainCardBackgroundDrawable(drawable: Drawable, isDark: Boolean, depth: Int): Boolean {
+        if (depth > 4) return false
+        if (drawable is BitmapDrawable) return false
         if (drawable is ColorDrawable) {
             val c = drawable.color
             if (Color.alpha(c) < 16) return false
             val r = Color.red(c)
             val g = Color.green(c)
             val b = Color.blue(c)
-            val isNeutral = kotlin.math.abs(r - g) <= 18 && kotlin.math.abs(g - b) <= 18
+            val isNeutral = kotlin.math.abs(r - g) <= 22 && kotlin.math.abs(g - b) <= 22
             return if (!isDark) {
-                isNeutral && r >= 220
+                isNeutral && r >= 210
             } else {
-                isNeutral && r <= 64
+                isNeutral && r <= 72
             }
         }
-        return drawable is NinePatchDrawable || drawable is GradientDrawable
+        if (drawable is NinePatchDrawable || drawable is GradientDrawable) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && drawable is DrawableWrapper) {
+            val inner = drawable.drawable ?: return false
+            return isPlainCardBackgroundDrawable(inner, isDark, depth + 1)
+        }
+        if (drawable is DrawableContainer) {
+            val cur = drawable.current ?: return true
+            return isPlainCardBackgroundDrawable(cur, isDark, depth + 1)
+        }
+        if (drawable is LayerDrawable) {
+            val count = drawable.numberOfLayers
+            if (count <= 0) return false
+            var matched = false
+            for (i in 0 until count) {
+                val layer = drawable.getDrawable(i) ?: continue
+                if (isTransparentDrawable(layer)) continue
+                if (!isPlainCardBackgroundDrawable(layer, isDark, depth + 1)) return false
+                matched = true
+            }
+            return matched
+        }
+        val clsName = drawable.javaClass.name
+        return clsName.contains("RoundRect", ignoreCase = true) ||
+            clsName.contains("MaterialShape", ignoreCase = true) ||
+            clsName.contains("PaintDrawable", ignoreCase = true) ||
+            clsName.contains("ShapeDrawable", ignoreCase = true) ||
+            clsName.contains("RippleDrawable", ignoreCase = true)
     }
 
     private fun applyLiquidBubblePadding(
         view: View,
         state: OriginalState,
         density: Float,
-        verticalPaddingDp: Int
+        verticalPaddingDp: Int,
+        equalizeHorizontal: Boolean = false
     ) {
         val shadowInsetPx = (LIQUID_BUBBLE_SHADOW_INSET_DP * density).roundToInt()
         val textBubbleId = bubbleViewIds[TEXT_BUBBLE_VIEW_RESOURCE]
@@ -1030,6 +1207,14 @@ private class MessageBubbleRenderer(
                 vertPx + shadowInsetPx,
                 right + shadowInsetPx,
                 vertPx + shadowInsetPx
+            )
+        } else if (equalizeHorizontal) {
+            val avgH = (state.paddingLeft + state.paddingRight) / 2
+            view.setPadding(
+                avgH + shadowInsetPx,
+                state.paddingTop + shadowInsetPx,
+                avgH + shadowInsetPx,
+                state.paddingBottom + shadowInsetPx
             )
         } else {
             view.setPadding(
@@ -1357,6 +1542,32 @@ private class MessageBubbleRenderer(
             inner.view.background = inner.background
             inner.view.setPadding(inner.paddingLeft, inner.paddingTop, inner.paddingRight, inner.paddingBottom)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            state.clearedInnerForegrounds.forEach { inner ->
+                inner.view.foreground = inner.foreground
+            }
+        }
+        state.clearedCardViewStates.forEach { card ->
+            runCatching {
+                if (card.cardBackgroundColor != null) {
+                    KavaReflector.findMethodRecursive(
+                        card.view.javaClass,
+                        "setCardBackgroundColor",
+                        ColorStateList::class.java
+                    )?.invoke(card.view, card.cardBackgroundColor)
+                }
+                if (card.cardElevation != null) {
+                    KavaReflector.findMethodRecursive(
+                        card.view.javaClass,
+                        "setCardElevation",
+                        java.lang.Float.TYPE
+                    )?.invoke(card.view, card.cardElevation)
+                }
+            }
+        }
+        state.hiddenBgImages.forEach { hidden ->
+            hidden.view.visibility = hidden.visibility
+        }
         view.setTag(R.id.hchat_message_bubble_original, null)
         view.invalidate()
     }
@@ -1543,6 +1754,22 @@ private class MessageBubbleRenderer(
         val paddingBottom: Int
     )
 
+    private data class InnerFgState(
+        val view: View,
+        val foreground: Drawable?
+    )
+
+    private data class CardViewBgState(
+        val view: ViewGroup,
+        val cardBackgroundColor: ColorStateList?,
+        val cardElevation: Float?
+    )
+
+    private data class HiddenViewState(
+        val view: View,
+        val visibility: Int
+    )
+
     private data class OriginalState(
         val background: Drawable?,
         val paddingLeft: Int,
@@ -1554,7 +1781,10 @@ private class MessageBubbleRenderer(
         val originalMinimumHeight: Int? = null,
         val originalTextMinHeight: Int? = null,
         val imageColorFilterStates: List<ImageColorFilterState> = emptyList(),
-        val clearedInnerBackgrounds: List<InnerBgState> = emptyList()
+        val clearedInnerBackgrounds: MutableList<InnerBgState> = ArrayList(),
+        val clearedInnerForegrounds: MutableList<InnerFgState> = ArrayList(),
+        val clearedCardViewStates: MutableList<CardViewBgState> = ArrayList(),
+        val hiddenBgImages: MutableList<HiddenViewState> = ArrayList()
     )
 
     private data class ImageColorFilterState(

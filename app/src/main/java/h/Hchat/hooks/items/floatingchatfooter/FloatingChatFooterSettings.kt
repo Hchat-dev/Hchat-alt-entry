@@ -26,7 +26,14 @@ data class FloatingChatFooterConfig(
     val menuRefraction: Int,
     val menuDispersion: Boolean,
     val menuBgAlpha: Int,
-    val menuTextColor: String
+    val menuTextColor: String,
+    val appPanelGlassEnabled: Boolean,
+    val appPanelLiquidGlass: Boolean,
+    val appPanelCornerRadius: Int,
+    val appPanelBlurRadius: Int,
+    val appPanelBgAlpha: Int,
+    val appPanelHorizontalMargin: Int,
+    val appPanelVerticalMargin: Int
 )
 
 object FloatingChatFooterSettings {
@@ -57,6 +64,14 @@ object FloatingChatFooterSettings {
     const val KEY_MENU_BG_ALPHA = "menu_bg_alpha"
     const val KEY_MENU_TEXT_COLOR = "menu_text_color"
 
+    const val KEY_APP_PANEL_ENABLE = "app_panel_enable"
+    const val KEY_APP_PANEL_LIQUID_GLASS = "app_panel_liquid_glass"
+    const val KEY_APP_PANEL_CORNER_RADIUS = "app_panel_corner_radius"
+    const val KEY_APP_PANEL_BLUR_RADIUS = "app_panel_blur_radius"
+    const val KEY_APP_PANEL_BG_ALPHA = "app_panel_bg_alpha"
+    const val KEY_APP_PANEL_HORIZONTAL_MARGIN = "app_panel_horizontal_margin"
+    const val KEY_APP_PANEL_VERTICAL_MARGIN = "app_panel_vertical_margin"
+
     const val CURRENT_STYLE_VERSION = 2
 
     const val DEFAULT_ENABLE = false
@@ -82,6 +97,14 @@ object FloatingChatFooterSettings {
     const val DEFAULT_MENU_BG_ALPHA = 24
     const val DEFAULT_MENU_TEXT_COLOR = ""
 
+    const val DEFAULT_APP_PANEL_ENABLE = false
+    const val DEFAULT_APP_PANEL_LIQUID_GLASS = true
+    const val DEFAULT_APP_PANEL_CORNER_RADIUS = 24
+    const val DEFAULT_APP_PANEL_BLUR_RADIUS = 6
+    const val DEFAULT_APP_PANEL_BG_ALPHA = 24
+    const val DEFAULT_APP_PANEL_HORIZONTAL_MARGIN = 14
+    const val DEFAULT_APP_PANEL_VERTICAL_MARGIN = 8
+
     const val MIN_BLUR_RADIUS = 0
     const val MAX_BLUR_RADIUS = 40
     const val MIN_GLASS_ALPHA = 0
@@ -103,6 +126,15 @@ object FloatingChatFooterSettings {
     const val MAX_MENU_BLUR_RADIUS = 40
     const val MIN_MENU_BG_ALPHA = 0
     const val MAX_MENU_BG_ALPHA = 100
+
+    const val MIN_APP_PANEL_CORNER_RADIUS = 6
+    const val MAX_APP_PANEL_CORNER_RADIUS = 40
+    const val MIN_APP_PANEL_BLUR_RADIUS = 0
+    const val MAX_APP_PANEL_BLUR_RADIUS = 40
+    const val MIN_APP_PANEL_BG_ALPHA = 0
+    const val MAX_APP_PANEL_BG_ALPHA = 100
+    const val MIN_APP_PANEL_MARGIN = 0
+    const val MAX_APP_PANEL_MARGIN = 32
 
     fun preferences(context: Context): SharedPreferences =
         HchatStorage.preferences(context, PREFS_NAME)
@@ -146,6 +178,23 @@ object FloatingChatFooterSettings {
             ),
             menuTextColor = cleanMenuTextColor(
                 prefs.getString(KEY_MENU_TEXT_COLOR, DEFAULT_MENU_TEXT_COLOR)
+            ),
+            appPanelGlassEnabled = prefs.getBoolean(KEY_APP_PANEL_ENABLE, DEFAULT_APP_PANEL_ENABLE),
+            appPanelLiquidGlass = prefs.getBoolean(KEY_APP_PANEL_LIQUID_GLASS, DEFAULT_APP_PANEL_LIQUID_GLASS),
+            appPanelCornerRadius = normalizeAppPanelCornerRadius(
+                prefs.getInt(KEY_APP_PANEL_CORNER_RADIUS, DEFAULT_APP_PANEL_CORNER_RADIUS)
+            ),
+            appPanelBlurRadius = normalizeAppPanelBlurRadius(
+                prefs.getInt(KEY_APP_PANEL_BLUR_RADIUS, DEFAULT_APP_PANEL_BLUR_RADIUS)
+            ),
+            appPanelBgAlpha = normalizeAppPanelBgAlpha(
+                prefs.getInt(KEY_APP_PANEL_BG_ALPHA, DEFAULT_APP_PANEL_BG_ALPHA)
+            ),
+            appPanelHorizontalMargin = normalizeAppPanelMargin(
+                prefs.getInt(KEY_APP_PANEL_HORIZONTAL_MARGIN, DEFAULT_APP_PANEL_HORIZONTAL_MARGIN)
+            ),
+            appPanelVerticalMargin = normalizeAppPanelMargin(
+                prefs.getInt(KEY_APP_PANEL_VERTICAL_MARGIN, DEFAULT_APP_PANEL_VERTICAL_MARGIN)
             )
         )
     }
@@ -179,6 +228,17 @@ object FloatingChatFooterSettings {
             .apply()
     }
 
+    fun resetAppPanelStyle(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_APP_PANEL_LIQUID_GLASS, DEFAULT_APP_PANEL_LIQUID_GLASS)
+            .putInt(KEY_APP_PANEL_CORNER_RADIUS, DEFAULT_APP_PANEL_CORNER_RADIUS)
+            .putInt(KEY_APP_PANEL_BLUR_RADIUS, DEFAULT_APP_PANEL_BLUR_RADIUS)
+            .putInt(KEY_APP_PANEL_BG_ALPHA, DEFAULT_APP_PANEL_BG_ALPHA)
+            .putInt(KEY_APP_PANEL_HORIZONTAL_MARGIN, DEFAULT_APP_PANEL_HORIZONTAL_MARGIN)
+            .putInt(KEY_APP_PANEL_VERTICAL_MARGIN, DEFAULT_APP_PANEL_VERTICAL_MARGIN)
+            .apply()
+    }
+
     fun isLayoutPreferenceKey(key: String?): Boolean {
         return key == KEY_ENABLE ||
             key == KEY_UNIFIED_BAR ||
@@ -192,7 +252,14 @@ object FloatingChatFooterSettings {
             key == KEY_BOTTOM_MARGIN ||
             key == KEY_SIDE_MARGIN ||
             key == KEY_INPUT_PADDING_LEFT ||
-            key == KEY_INPUT_PADDING_RIGHT
+            key == KEY_INPUT_PADDING_RIGHT ||
+            key == KEY_APP_PANEL_ENABLE ||
+            key == KEY_APP_PANEL_LIQUID_GLASS ||
+            key == KEY_APP_PANEL_CORNER_RADIUS ||
+            key == KEY_APP_PANEL_BLUR_RADIUS ||
+            key == KEY_APP_PANEL_BG_ALPHA ||
+            key == KEY_APP_PANEL_HORIZONTAL_MARGIN ||
+            key == KEY_APP_PANEL_VERTICAL_MARGIN
     }
 
     fun isMenuPreferenceKey(key: String?): Boolean {
@@ -219,6 +286,14 @@ object FloatingChatFooterSettings {
         value.coerceIn(MIN_MENU_BLUR_RADIUS, MAX_MENU_BLUR_RADIUS)
     fun normalizeMenuBgAlpha(value: Int): Int =
         value.coerceIn(MIN_MENU_BG_ALPHA, MAX_MENU_BG_ALPHA)
+    fun normalizeAppPanelCornerRadius(value: Int): Int =
+        value.coerceIn(MIN_APP_PANEL_CORNER_RADIUS, MAX_APP_PANEL_CORNER_RADIUS)
+    fun normalizeAppPanelBlurRadius(value: Int): Int =
+        value.coerceIn(MIN_APP_PANEL_BLUR_RADIUS, MAX_APP_PANEL_BLUR_RADIUS)
+    fun normalizeAppPanelBgAlpha(value: Int): Int =
+        value.coerceIn(MIN_APP_PANEL_BG_ALPHA, MAX_APP_PANEL_BG_ALPHA)
+    fun normalizeAppPanelMargin(value: Int): Int =
+        value.coerceIn(MIN_APP_PANEL_MARGIN, MAX_APP_PANEL_MARGIN)
 
     fun cleanMenuTextColor(raw: String?): String {
         val trimmed = raw?.trim().orEmpty()

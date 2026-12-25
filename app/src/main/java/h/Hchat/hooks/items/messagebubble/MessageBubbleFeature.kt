@@ -1300,9 +1300,12 @@ private class MessageBubbleRenderer(
         val orig = savedRowVerticalPaddings[root] ?: (root.paddingTop to root.paddingBottom).also {
             savedRowVerticalPaddings[root] = it
         }
+        // Compensate the extra transparent shadow margin added around the bubble (6dp vs baseline 3dp)
+        // so rows stay just as compact while giving the 8dp Gaussian outer shadow full breathing room.
+        val shadowCompPx = ((LIQUID_BUBBLE_SHADOW_INSET_DP - 3).coerceAtLeast(0) * density).roundToInt()
         val gapPx = (verticalGapDp * density).roundToInt()
-        val topDelta = gapPx / 2
-        val bottomDelta = gapPx - topDelta
+        val topDelta = gapPx / 2 - shadowCompPx
+        val bottomDelta = gapPx - gapPx / 2 - shadowCompPx
         val nextTop = (orig.first + topDelta).coerceAtLeast(0)
         val nextBottom = (orig.second + bottomDelta).coerceAtLeast(0)
         if (root.paddingTop != nextTop || root.paddingBottom != nextBottom) {
@@ -1908,7 +1911,7 @@ private class MessageBubbleRenderer(
 
     private companion object {
         const val TAG = "[Hchat:MessageBubble]"
-        const val LIQUID_BUBBLE_SHADOW_INSET_DP = 3
+        const val LIQUID_BUBBLE_SHADOW_INSET_DP = 6
         const val HOST_PACKAGE = "com.tencent.mm"
         const val CHATTING_VIEW_ITEMS_PACKAGE = "com.tencent.mm.ui.chatting.viewitems."
         const val FOLD_SYSTEM_VIEW_CLASS =

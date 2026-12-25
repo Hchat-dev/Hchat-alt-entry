@@ -1376,7 +1376,7 @@ internal class FloatingChatFooterController(
             insetTopDp = insetTopDp,
             insetRightDp = hMarginDp,
             insetBottomDp = insetBottomDp,
-            shadowEnabled = false,
+            shadowEnabled = true,
             uniformWhiteBorder = true
         )
 

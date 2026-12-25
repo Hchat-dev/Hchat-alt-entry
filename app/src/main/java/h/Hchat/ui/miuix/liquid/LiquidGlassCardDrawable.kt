@@ -2,6 +2,7 @@ package h.Hchat.ui.miuix.liquid
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ColorFilter
@@ -43,7 +44,7 @@ internal data class LiquidGlassCardStyle(
     val insetRightDp: Int = 0,
     val insetBottomDp: Int = 0,
     val shadowEnabled: Boolean = true,
-    val uniformWhiteBorder: Boolean = false
+    val uniformWhiteBorder: Boolean = true
 )
 
 /**
@@ -109,9 +110,11 @@ internal class LiquidGlassCardDrawable(
         style = Paint.Style.STROKE
         strokeWidth = (0.7f * density).coerceAtLeast(1f)
     }
-    private val shadowRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
+    private var cachedShadowBlurPx = Float.NaN
+    private var cachedShadowDark: Boolean? = null
 
     private var cachedLeft = Float.NaN
     private var cachedTop = Float.NaN
@@ -145,11 +148,12 @@ internal class LiquidGlassCardDrawable(
 
         ensureShaders(style, left, top, right, bottom)
 
-        // 1. Omnidirectional (360°) soft outer drop shadow strictly outside cardRect.
+        // 1. Omnidirectional (360°) Gaussian soft outer drop shadow matching FloatingChatFooter's
+        // Compose dropShadow(radius = 8.dp, alpha = 0.09f light / 0.30f dark).
         if (style.shadowEnabled) {
             val availSpread = min(min(inL, inR), min(inT, inB))
             if (availSpread >= 1.5f * density) {
-                drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, min(availSpread, 7.5f * density))
+                drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, availSpread)
             }
         }
 
@@ -366,29 +370,23 @@ internal class LiquidGlassCardDrawable(
         style: LiquidGlassCardStyle,
         rect: RectF,
         radius: Float,
-        maxSpreadPx: Float
+        availSpreadPx: Float
     ) {
-        val bands = 4
-        val stepPx = maxSpreadPx / bands.toFloat()
-        shadowRingPaint.strokeWidth = stepPx * 1.45f
-        val peakAlpha = if (style.isDark) 0.25f else 0.088f
-
-        for (i in 0 until bands) {
-            val t = (i + 0.5f) / bands.toFloat()
-            val inv = 1f - t
-            val weight = inv * inv * inv
-            val alphaInt = (peakAlpha * weight * 255f).roundToInt()
-            if (alphaInt <= 0) continue
-            shadowRingPaint.color = AndroidColor.argb(alphaInt, 0, 0, 0)
-            val expand = stepPx * (i + 0.5f)
-            tempRect.set(
-                rect.left - expand,
-                rect.top - expand,
-                rect.right + expand,
-                rect.bottom + expand
+        // Match Compose chatLiquidGlassDropShadow(shadowRadius = 8.dp, alpha = 0.09f light / 0.30f dark)
+        // using hardware-accelerated Skia BlurMaskFilter.Blur.OUTER (single GPU draw call, zero interior tint).
+        val targetBlurPx = (8.0f * density).coerceAtMost((availSpreadPx * 1.15f).coerceAtLeast(1.5f * density))
+        if (cachedShadowBlurPx != targetBlurPx || cachedShadowDark != style.isDark) {
+            cachedShadowBlurPx = targetBlurPx
+            cachedShadowDark = style.isDark
+            shadowPaint.color = AndroidColor.argb(
+                if (style.isDark) (0.30f * 255f).roundToInt() else (0.09f * 255f).roundToInt(),
+                0,
+                0,
+                0
             )
-            canvas.drawRoundRect(tempRect, radius + expand, radius + expand, shadowRingPaint)
+            shadowPaint.maskFilter = BlurMaskFilter(targetBlurPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
         }
+        canvas.drawRoundRect(rect, radius, radius, shadowPaint)
     }
 
     private fun ensureShaders(

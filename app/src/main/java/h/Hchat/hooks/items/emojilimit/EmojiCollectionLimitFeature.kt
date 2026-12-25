@@ -26,30 +26,33 @@ class EmojiCollectionLimitFeature : BaseFeature() {
 
     override fun onFeatureInstall(context: FeatureContext) {
         val version = WeChatApis.version()?.current() ?: return
-        if (version.packageName != "com.tencent.mm" || version.versionName != "8.0.80" ||
-            version.versionCode != 3220L
-        ) return
+        val target = EmojiCollectionLimitPolicy.target(
+            version.packageName,
+            version.versionName,
+            version.versionCode
+        ) ?: return
 
         // Install the hook on supported hosts so the switch can take effect during this process.
-        DexInstallScheduler.schedule(ID, name()) { installLimitHook(context) }
+        DexInstallScheduler.schedule(ID, name()) { installLimitHook(context, target) }
     }
 
-    private fun installLimitHook(context: FeatureContext): Boolean {
+    private fun installLimitHook(context: FeatureContext, target: EmojiCollectionLimitTarget): Boolean {
         val host = context.hostContext()
         val loader = context.hostClassLoader()
         val prefs = DexMethodCache.prefs(host, "Hchat_emoji_collection_limit_method_cache")
         val runtimeKey = DexMethodCache.runtimeKey(host, loader)
-        val cached = DexMethodCache.load(prefs, runtimeKey, loader, CACHE_METHOD)?.takeIf(::isLimitGetter)
+        val cached = DexMethodCache.load(prefs, runtimeKey, loader, CACHE_METHOD)
+            ?.takeIf { isLimitGetter(it, target) }
         // The storage full check, collection manager and album picker share this getter.
         val method = cached ?: context.dexKitBridge().findMethod(
             FindMethod().matcher(
-                MethodMatcher().declaredClass("tr.a0").name("a").paramCount(0)
-                    .returnType("int").usingEqStrings("CustomEmojiMaxSize")
+                MethodMatcher().declaredClass(target.getterClass).name("a").paramCount(0)
+                    .returnType("int").usingEqStrings(EmojiCollectionLimitPolicy.ANCHOR_STRING)
             )
-        ).singleOrNull()?.getMethodInstance(loader)?.takeIf(::isLimitGetter)
+        ).singleOrNull()?.getMethodInstance(loader)?.takeIf { isLimitGetter(it, target) }
         if (method == null) {
             DexMethodCache.clear(prefs, runtimeKey, CACHE_METHOD)
-            logError("未匹配收藏上限方法 tr.a0.a()I，跳过 Hook", null)
+            logError("未匹配收藏上限方法 ${target.getterClass}.a()I，跳过 Hook", null)
             return false
         }
 
@@ -63,8 +66,8 @@ class EmojiCollectionLimitFeature : BaseFeature() {
         return true
     }
 
-    private fun isLimitGetter(method: Method): Boolean =
-        method.declaringClass.name == "tr.a0" && method.name == "a" && method.parameterCount == 0 &&
+    private fun isLimitGetter(method: Method, target: EmojiCollectionLimitTarget): Boolean =
+        method.declaringClass.name == target.getterClass && method.name == "a" && method.parameterCount == 0 &&
             method.returnType == Int::class.javaPrimitiveType && Modifier.isPublic(method.modifiers) &&
             Modifier.isStatic(method.modifiers)
 
@@ -74,5 +77,26 @@ class EmojiCollectionLimitFeature : BaseFeature() {
         const val DEFAULT_ENABLED = false
         private const val EXPANDED_LIMIT = 5000
         private const val CACHE_METHOD = "limit_getter_v1"
+    }
+}
+
+internal data class EmojiCollectionLimitTarget(
+    val versionName: String,
+    val versionCode: Long,
+    val getterClass: String
+)
+
+internal object EmojiCollectionLimitPolicy {
+    const val PACKAGE_NAME = "com.tencent.mm"
+    const val ANCHOR_STRING = "CustomEmojiMaxSize"
+
+    private val targets = listOf(
+        EmojiCollectionLimitTarget("8.0.80", 3220L, "tr.a0"),
+        EmojiCollectionLimitTarget("8.0.81", 3240L, "cs.b0")
+    )
+
+    fun target(packageName: String?, versionName: String?, versionCode: Long): EmojiCollectionLimitTarget? {
+        if (packageName != PACKAGE_NAME) return null
+        return targets.firstOrNull { it.versionName == versionName && it.versionCode == versionCode }
     }
 }

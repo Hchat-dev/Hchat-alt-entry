@@ -480,9 +480,14 @@ private class LauncherListCardController(
 ) {
     private var config: HomeListCardConfig = initialConfig
     private var styleSignature: Int = computeSignature(initialConfig, isNightMode(activity))
+    private var cachedCustomTextColor: Int? = HomeListCardSettings.parseColorOrNull(initialConfig.textColor)
     private var attached = false
     private var destroyed = false
     private var lastFullScanMs = 0L
+    private var lastMeChromeAuditMs = 0L
+    private var lastMeProfileCleanMs = 0L
+    private var cachedChattingOverlayRef = WeakReference<View>(null)
+    private var lastChatOverlayScanMs = 0L
 
     private val styledRows = WeakHashMap<View, RowSavedState>()
     private val styledBanners = WeakHashMap<View, RowSavedState>()
@@ -552,6 +557,9 @@ private class LauncherListCardController(
         val nextSig = computeSignature(next, isNightMode(activity))
         val changed = nextSig != styleSignature
         styleSignature = nextSig
+        cachedCustomTextColor = HomeListCardSettings.parseColorOrNull(next.textColor)
+        lastMeChromeAuditMs = 0L
+        lastMeProfileCleanMs = 0L
         scanAndApply(forceRefresh = changed)
     }
 
@@ -571,37 +579,67 @@ private class LauncherListCardController(
     private fun onPreDrawTick() {
         val decor = activity.window?.decorView ?: return
         if (!decor.isAttachedToWindow || decor.windowVisibility != View.VISIBLE) return
+        val now = SystemClock.uptimeMillis()
+
+        // Fast O(1) exit when WeChat's chat overlay is active on top of LauncherUI so home list
+        // styling never steals frame time while scrolling inside chats.
+        val cachedChat = cachedChattingOverlayRef.get()
+        if (cachedChat != null && cachedChat.isAttachedToWindow &&
+            cachedChat.visibility == View.VISIBLE && cachedChat.isShown &&
+            cachedChat.width > 0 && cachedChat.height > 0 && cachedChat.alpha > 0.01f
+        ) {
+            if (savedMeStatusBar != null) restoreMeTabStatusBar()
+            return
+        }
+        if ((now - lastChatOverlayScanMs) >= CHAT_OVERLAY_CHECK_INTERVAL_MS) {
+            lastChatOverlayScanMs = now
+            if (hasVisibleChattingOverlay(decor)) {
+                if (savedMeStatusBar != null) restoreMeTabStatusBar()
+                return
+            }
+        }
+
         val isDark = isNightMode(activity)
         val nextSig = computeSignature(config, isDark)
         val force = nextSig != styleSignature
         if (force) {
             styleSignature = nextSig
+            cachedCustomTextColor = HomeListCardSettings.parseColorOrNull(config.textColor)
+            lastMeChromeAuditMs = 0L
+            lastMeProfileCleanMs = 0L
         }
-        val now = SystemClock.uptimeMillis()
-        if (force || trackedLists.isEmpty() || (now - lastFullScanMs) >= FULL_SCAN_INTERVAL_MS) {
+        if (force || trackedLists.isEmpty()) {
             scanAndApply(forceRefresh = force)
             return
         }
         // Fast path: only inspect visible direct children of already-discovered home tab lists.
         var hasAlive = false
+        var hasVisibleList = false
         var activeMeList: ViewGroup? = null
         for (i in trackedLists.indices) {
             val list = trackedLists[i].get() ?: continue
             if (!list.isAttachedToWindow) continue
             hasAlive = true
             if (list.isShown && list.visibility == View.VISIBLE && !isInsideChatting(list)) {
+                hasVisibleList = true
                 if (applyToListContainer(list, isDark, forceRefresh = false)) {
                     activeMeList = list
                 }
             }
         }
-        if (config.profileEnabled && activeMeList != null && !hasVisibleChattingOverlay(decor)) {
-            applyMeTabStatusBar(activeMeList, isDark)
-        } else {
-            restoreMeTabStatusBar()
-        }
-        if (!hasAlive) {
+        // Only run full DecorView discovery when no tracked home list is currently visible
+        // (e.g. switched to a newly inflated tab) or periodically at a relaxed interval.
+        if (!hasAlive || (!hasVisibleList && (now - lastFullScanMs) >= TAB_RESCAN_INTERVAL_MS)) {
             scanAndApply(forceRefresh = false)
+            return
+        }
+        if (config.profileEnabled && activeMeList != null) {
+            if (savedMeStatusBar == null || (now - lastMeChromeAuditMs) >= ME_CHROME_AUDIT_INTERVAL_MS) {
+                lastMeChromeAuditMs = now
+                applyMeTabStatusBar(activeMeList, isDark)
+            }
+        } else if (savedMeStatusBar != null) {
+            restoreMeTabStatusBar()
         }
     }
 
@@ -624,6 +662,7 @@ private class LauncherListCardController(
         }
         val meList = activeMeList
         if (config.profileEnabled && meList != null && !hasVisibleChattingOverlay(decor)) {
+            lastMeChromeAuditMs = SystemClock.uptimeMillis()
             applyMeTabStatusBar(meList, isDark)
         } else {
             restoreMeTabStatusBar()
@@ -675,9 +714,37 @@ private class LauncherListCardController(
 
         var sawMeProfile = false
         val headerCount = if (list is ListView) list.headerViewsCount else 0
+        val customColor = cachedCustomTextColor
         for (i in 0 until list.childCount) {
             val child = list.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.height <= 0 || child.width <= 0) continue
+
+            // Ultra-fast O(1) cache hit for already-styled rows/banners/profiles to avoid per-frame subtree walks.
+            if (!forceRefresh) {
+                val existingRow = styledRows[child]
+                if (existingRow != null && existingRow.signature == styleSignature &&
+                    child.background is LiquidGlassCardDrawable
+                ) {
+                    if (customColor != null) applyRowTextColor(child, customColor)
+                    continue
+                }
+                val existingBanner = styledBanners[child]
+                if (existingBanner != null && existingBanner.signature == styleSignature &&
+                    child.background is LiquidGlassCardDrawable
+                ) {
+                    if (customColor != null) applyRowTextColor(child, customColor)
+                    continue
+                }
+                val existingProfile = styledProfiles[child]
+                if (existingProfile != null && child.background is LiquidGlassCardDrawable) {
+                    sawMeProfile = true
+                    if (config.profileEnabled) {
+                        styleMeProfileHeader(child, list, backdropSource, isDark, density, forceRefresh = false)
+                    }
+                    continue
+                }
+            }
+
             val hDp = child.height / density
             if (isMeProfileHeader(child, hDp)) {
                 sawMeProfile = true
@@ -1345,8 +1412,13 @@ private class LauncherListCardController(
         val profileSig = styleSignature * 31 + insetTopDp
         activeMeProfileRef = WeakReference(profile)
         if (existing != null && existing.signature == profileSig && hasOurDrawable && !forceRefresh) {
-            // Re-strip inner white backgrounds even on cache hit in case WeChat re-binds the header view.
-            cleanProfileDescendants(profile, isDark, density)
+            // Periodically re-strip inner white backgrounds in case WeChat re-binds the header view,
+            // without walking the entire profile subtree on every 120Hz frame.
+            val now = SystemClock.uptimeMillis()
+            if ((now - lastMeProfileCleanMs) >= ME_PROFILE_CLEAN_INTERVAL_MS) {
+                lastMeProfileCleanMs = now
+                cleanProfileDescendants(profile, isDark, density)
+            }
             return
         }
 
@@ -2409,7 +2481,11 @@ private class LauncherListCardController(
         if (root.visibility != View.VISIBLE) return false
         val name = root.javaClass.name
         if (name.endsWith("ChattingContent") || name.endsWith("ChattingScrollLayout")) {
-            return root.isShown && root.width > 0 && root.height > 0 && root.alpha > 0.01f
+            val visible = root.isShown && root.width > 0 && root.height > 0 && root.alpha > 0.01f
+            if (visible) {
+                cachedChattingOverlayRef = WeakReference(root)
+            }
+            return visible
         }
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
@@ -2675,7 +2751,10 @@ private class LauncherListCardController(
     )
 
     companion object {
-        private const val FULL_SCAN_INTERVAL_MS = 700L
+        private const val TAB_RESCAN_INTERVAL_MS = 450L
+        private const val CHAT_OVERLAY_CHECK_INTERVAL_MS = 450L
+        private const val ME_CHROME_AUDIT_INTERVAL_MS = 600L
+        private const val ME_PROFILE_CLEAN_INTERVAL_MS = 450L
         private const val COMPACT_BANNER_CONTENT_DP = 36f
         private const val COMPACT_BANNER_INNER_PAD_V_DP = 2f
         private val DEVICE_STATUS_BANNER_KEYWORDS = listOf(
@@ -2709,6 +2788,7 @@ private class ContactProfileCardController(
     private var attached = false
     private var destroyed = false
     private var lastFullScanMs = 0L
+    private var lastChromeAuditMs = 0L
 
     private var trackedListRef = WeakReference<ViewGroup>(null)
     private val styledHeaders = WeakHashMap<View, RowSavedState>()
@@ -2797,17 +2877,18 @@ private class ContactProfileCardController(
         }
         val scrolling = cachedList != null && isListActivelyScrolledOrPressed(cachedList)
         if (!scrolling && (force || cachedList == null || !cachedList.isAttachedToWindow ||
-            (now - lastFullScanMs) >= FULL_SCAN_INTERVAL_MS)
+            (now - lastFullScanMs) >= CONTACT_FULL_SCAN_INTERVAL_MS)
         ) {
             scanAndApply(forceRefresh = force)
             return
         }
-        val activeList = cachedList ?: return
-        if (activeList.isShown && activeList.visibility == View.VISIBLE) {
-            applyToList(activeList, isDark, forceRefresh = force, isScrolling = scrolling)
+        if (cachedList == null) return
+        if (cachedList.isShown && cachedList.visibility == View.VISIBLE) {
+            applyToList(cachedList, isDark, forceRefresh = force, isScrolling = scrolling)
         }
-        if (!scrolling) {
-            applyChromeImmersive(decor, activeList, isDark)
+        if (!scrolling && (force || savedStatusBar == null || (now - lastChromeAuditMs) >= CONTACT_CHROME_AUDIT_INTERVAL_MS)) {
+            lastChromeAuditMs = now
+            applyChromeImmersive(decor, cachedList, isDark)
         }
     }
 
@@ -2834,6 +2915,7 @@ private class ContactProfileCardController(
             applyToList(list, isDark, forceRefresh, isScrolling = scrolling)
         }
         if (!scrolling) {
+            lastChromeAuditMs = SystemClock.uptimeMillis()
             applyChromeImmersive(decor, list, isDark)
         }
     }
@@ -4213,6 +4295,7 @@ private class ContactProfileCardController(
     )
 
     companion object {
-        private const val FULL_SCAN_INTERVAL_MS = 700L
+        private const val CONTACT_FULL_SCAN_INTERVAL_MS = 2000L
+        private const val CONTACT_CHROME_AUDIT_INTERVAL_MS = 400L
     }
 }

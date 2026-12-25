@@ -10,7 +10,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -19,6 +18,7 @@ import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -68,7 +68,6 @@ internal class LiquidGlassCardDrawable(
 
     private val cardRect = RectF()
     private val tempRect = RectF()
-    private val clipPath = Path()
     private val hostLoc = IntArray(2)
     private val sourceLoc = IntArray(2)
     private val checkHostLoc = IntArray(2)
@@ -76,10 +75,18 @@ internal class LiquidGlassCardDrawable(
     private val visibleRect = Rect()
     private val shaderMatrix = Matrix()
 
+    private var hasVisualBackdrop = false
     private var lastDrawnRelX = Int.MIN_VALUE
     private var lastDrawnRelY = Int.MIN_VALUE
     private var lastInvalidatedRelX = Int.MIN_VALUE
     private var lastInvalidatedRelY = Int.MIN_VALUE
+
+    internal fun updateStyle(style: LiquidGlassCardStyle) {
+        if (lastStyle != style) {
+            lastStyle = style
+            invalidateSelf()
+        }
+    }
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         val sat = ColorMatrix().apply { setSaturation(1.38f) }
@@ -142,14 +149,11 @@ internal class LiquidGlassCardDrawable(
             drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, min(availSpread, 7.5f * density))
         }
 
-        // 2. Clipped glass interior.
-        clipPath.reset()
-        clipPath.addRoundRect(cardRect, radius, radius, Path.Direction.CW)
-        val saveCount = canvas.save()
-        canvas.clipPath(clipPath)
-
+        // 2. Rounded glass interior (all passes draw natively as round-rects; no expensive clipPath).
         if (style.glassEnabled) {
             drawBackdropWithOptionalLens(canvas, style, cardRect, radius, inL, inT)
+        } else {
+            hasVisualBackdrop = false
         }
 
         // Crystal-clear 2-stop translucent glass surface (exact FloatingChatFooter formula).
@@ -179,8 +183,6 @@ internal class LiquidGlassCardDrawable(
                 canvas.drawRoundRect(tempRect, dispRadius, dispRadius, dispersionPaint)
             }
         }
-
-        canvas.restoreToCount(saveCount)
 
         // 3. Outer 0.7dp structural rim + (when glassEnabled) 1.05dp crisp pure-white BloomStroke specular ring.
         val halfRim = rimPaint.strokeWidth * 0.5f
@@ -247,16 +249,29 @@ internal class LiquidGlassCardDrawable(
     ) {
         val hostView = hostViewRef.get() ?: return
         if (!hostView.isAttachedToWindow) return
-        LiquidGlassScrollTracker.track(hostView, this)
-        val sourceView = resolveBackdropSourceLazily(hostView) ?: return
-        if (!sourceView.isAttachedToWindow) return
+        val sourceView = resolveBackdropSourceLazily(hostView) ?: run {
+            hasVisualBackdrop = false
+            return
+        }
+        if (!sourceView.isAttachedToWindow) {
+            hasVisualBackdrop = false
+            return
+        }
 
         val blurredSnap = SharedBackdropBlurCache.getBlurredSnapshot(
             sourceView = sourceView,
             blurRadiusDp = style.blurRadiusDp,
             isDark = style.isDark,
             density = density
-        ) ?: return
+        )
+        if (blurredSnap == null) {
+            // Pure solid background without wallpaper image: skip backdrop sampling, AGSL shader,
+            // and scroll-invalidation tracking so Android keeps hardware RenderNode caching intact.
+            hasVisualBackdrop = false
+            return
+        }
+        hasVisualBackdrop = true
+        LiquidGlassScrollTracker.track(hostView, this)
 
         hostView.getLocationInWindow(hostLoc)
         sourceView.getLocationInWindow(sourceLoc)
@@ -308,7 +323,7 @@ internal class LiquidGlassCardDrawable(
     }
 
     internal fun invalidateIfMoved(hostView: View): Boolean {
-        if (!lastStyle.glassEnabled) return false
+        if (!lastStyle.glassEnabled || !hasVisualBackdrop) return false
         if (!hostView.isAttachedToWindow || !hostView.isShown) return false
         if (hostView.width <= 0 || hostView.height <= 0) return false
         if (!hostView.getGlobalVisibleRect(visibleRect)) return false
@@ -349,10 +364,10 @@ internal class LiquidGlassCardDrawable(
         radius: Float,
         maxSpreadPx: Float
     ) {
-        val bands = 10
+        val bands = 4
         val stepPx = maxSpreadPx / bands.toFloat()
-        shadowRingPaint.strokeWidth = stepPx * 1.35f
-        val peakAlpha = if (style.isDark) 0.24f else 0.082f
+        shadowRingPaint.strokeWidth = stepPx * 1.45f
+        val peakAlpha = if (style.isDark) 0.25f else 0.088f
 
         for (i in 0 until bands) {
             val t = (i + 0.5f) / bands.toFloat()
@@ -615,10 +630,6 @@ private object LiquidGlassScrollTracker {
             true
         }
 
-        private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
-            syncMovedViews()
-        }
-
         private val attachStateListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
@@ -640,7 +651,6 @@ private object LiquidGlassScrollTracker {
             val vto = root.viewTreeObserver
             if (!vto.isAlive) return
             vto.addOnPreDrawListener(preDrawListener)
-            vto.addOnScrollChangedListener(scrollChangedListener)
             root.addOnAttachStateChangeListener(attachStateListener)
             attached = true
         }
@@ -653,7 +663,6 @@ private object LiquidGlassScrollTracker {
                 val vto = root.viewTreeObserver
                 if (vto.isAlive) {
                     vto.removeOnPreDrawListener(preDrawListener)
-                    vto.removeOnScrollChangedListener(scrollChangedListener)
                 }
                 root.removeOnAttachStateChangeListener(attachStateListener)
             }
@@ -703,13 +712,23 @@ internal data class BlurredBackdropSnapshot(
  */
 internal object SharedBackdropBlurCache {
     private const val SAMPLE_SCALE = 0.25f
+    private const val WALLPAPER_PROBE_TTL_MS = 1800L
 
     private class CacheEntry(
         var key: Int,
         var snapshot: BlurredBackdropSnapshot?
     )
 
+    private class WallpaperProbeEntry(
+        var checkedAtMs: Long,
+        var childCount: Int,
+        var width: Int,
+        var height: Int,
+        var wallpaperRef: WeakReference<View>?
+    )
+
     private val cache = WeakHashMap<View, CacheEntry>()
+    private val wallpaperProbeCache = WeakHashMap<View, WallpaperProbeEntry>()
     private val tmpSourceLoc = IntArray(2)
     private val tmpWallLoc = IntArray(2)
 
@@ -723,7 +742,7 @@ internal object SharedBackdropBlurCache {
         val h = sourceView.height
         if (w <= 0 || h <= 0) return null
 
-        val wallpaperView = findWallpaperView(sourceView) ?: return null
+        val wallpaperView = resolveWallpaperViewCached(sourceView, w, h) ?: return null
         val contentToken = when {
             wallpaperView is ImageView && wallpaperView.drawable != null ->
                 System.identityHashCode(wallpaperView.drawable)
@@ -786,6 +805,44 @@ internal object SharedBackdropBlurCache {
 
     fun clear() {
         cache.clear()
+        wallpaperProbeCache.clear()
+    }
+
+    private fun resolveWallpaperViewCached(sourceView: View, w: Int, h: Int): View? {
+        val now = SystemClock.uptimeMillis()
+        val childCount = (sourceView as? ViewGroup)?.childCount ?: 0
+        val entry = wallpaperProbeCache[sourceView]
+        if (entry != null &&
+            entry.childCount == childCount &&
+            entry.width == w &&
+            entry.height == h &&
+            (now - entry.checkedAtMs) < WALLPAPER_PROBE_TTL_MS
+        ) {
+            val cached = entry.wallpaperRef?.get()
+            if (cached == null) {
+                return null
+            }
+            if (cached.isAttachedToWindow && cached.visibility == View.VISIBLE) {
+                return cached
+            }
+        }
+        val found = findWallpaperView(sourceView)
+        if (entry != null) {
+            entry.checkedAtMs = now
+            entry.childCount = childCount
+            entry.width = w
+            entry.height = h
+            entry.wallpaperRef = found?.let(::WeakReference)
+        } else {
+            wallpaperProbeCache[sourceView] = WallpaperProbeEntry(
+                checkedAtMs = now,
+                childCount = childCount,
+                width = w,
+                height = h,
+                wallpaperRef = found?.let(::WeakReference)
+            )
+        }
+        return found
     }
 
     /**

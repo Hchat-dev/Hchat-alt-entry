@@ -17,6 +17,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.NinePatchDrawable
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -61,6 +62,8 @@ import h.Hchat.ui.miuix.liquid.ChatBackdropBand
 import h.Hchat.ui.miuix.liquid.ChatEmbeddedComposeOwner
 import h.Hchat.ui.miuix.liquid.ChatFooterChromeCoordinator
 import h.Hchat.ui.miuix.liquid.ChatLiquidGlassParams
+import h.Hchat.ui.miuix.liquid.LiquidGlassCardDrawable
+import h.Hchat.ui.miuix.liquid.LiquidGlassCardStyle
 import h.Hchat.ui.miuix.liquid.chatLiquidGlassBackground
 import h.Hchat.ui.miuix.liquid.chatLiquidGlassDropShadow
 import h.Hchat.ui.miuix.liquid.rememberChatFallbackSurfaceBrush
@@ -167,6 +170,8 @@ internal class FloatingChatFooterController(
     private var lastSendBtnVis = -1
     private var lastVoiceRecVis = -1
     private var lastInputPillH = -1
+    private var lastAppPanelShown = false
+    private var lastNativeBgAuditMs = 0L
 
     private val savedBackgrounds = WeakHashMap<View, SavedBackground>()
     private val savedForegrounds = WeakHashMap<View, Drawable?>()
@@ -178,6 +183,12 @@ internal class FloatingChatFooterController(
     private val savedClipChildren = WeakHashMap<ViewGroup, Boolean>()
     private val savedClipToPadding = WeakHashMap<ViewGroup, Boolean>()
     private val appliedPanelFallbackBg = WeakHashMap<View, Boolean>()
+    private var styledAppPanelHostRef: WeakReference<ViewGroup>? = null
+    private var savedAppPanelHostBg: SavedBackground? = null
+    private var savedAppPanelHostPadding: SavedPadding? = null
+    private val savedAppPanelInnerBgs = WeakHashMap<View, SavedBackground>()
+    private val savedAppPanelDividers = WeakHashMap<View, Int>()
+    private var lastAppPanelInnerScanMs = 0L
     private var hiddenFooterDividerRef: WeakReference<View>? = null
     private var originalFooterDividerVisibility: Int? = null
     private var savedNavBarState: SavedNavBarState? = null
@@ -428,7 +439,12 @@ internal class FloatingChatFooterController(
         if (!active) return false
         if (host.parent !== footerGroup || host.visibility != View.VISIBLE) return false
         if (refs.scrollList?.isAttachedToWindow != true) return false
-        return footerGroup.width == lastFooterW &&
+        val bottomPanel = refs.chatFooterBottom
+        val appPanelShownNow = bottomPanel != null &&
+            isBottomPanelExpanded(bottomPanel) &&
+            isAppPlusPanelVisible(bottomPanel)
+        if (appPanelShownNow != lastAppPanelShown) return false
+        val geomUnchanged = footerGroup.width == lastFooterW &&
             footerGroup.height == lastFooterH &&
             footerGroup.left == lastFooterLeft &&
             footerGroup.top == lastFooterTop &&
@@ -446,8 +462,20 @@ internal class FloatingChatFooterController(
             (refs.plusButton?.visibility ?: -1) == lastPlusBtnVis &&
             (refs.sendButton?.visibility ?: -1) == lastSendBtnVis &&
             (refs.voiceRecordButton?.visibility ?: -1) == lastVoiceRecVis &&
-            (refs.inputEditPill?.height ?: 0) == lastInputPillH &&
-            !hasReappliedNativeInputBackground(refs)
+            (refs.inputEditPill?.height ?: 0) == lastInputPillH
+        if (!geomUnchanged) return false
+        val now = SystemClock.uptimeMillis()
+        if ((now - lastNativeBgAuditMs) >= NATIVE_BG_AUDIT_INTERVAL_MS) {
+            lastNativeBgAuditMs = now
+            if (hasReappliedNativeInputBackground(refs)) return false
+            if (appPanelShownNow && (now - lastAppPanelInnerScanMs) >= APP_PANEL_INNER_SCAN_INTERVAL_MS) {
+                lastAppPanelInnerScanMs = now
+                if (bottomPanel != null) {
+                    cleanAppPanelDescendants(bottomPanel, context.resources.displayMetrics.density, isDarkState)
+                }
+            }
+        }
+        return true
     }
 
     private fun recordFastPathSnapshot(
@@ -475,6 +503,9 @@ internal class FloatingChatFooterController(
         lastSendBtnVis = refs.sendButton?.visibility ?: -1
         lastVoiceRecVis = refs.voiceRecordButton?.visibility ?: -1
         lastInputPillH = refs.inputEditPill?.height ?: 0
+        val bp = refs.chatFooterBottom
+        lastAppPanelShown = bp != null && isBottomPanelExpanded(bp) && isAppPlusPanelVisible(bp)
+        lastNativeBgAuditMs = SystemClock.uptimeMillis()
         fastPathValid = true
     }
 
@@ -576,6 +607,8 @@ internal class FloatingChatFooterController(
             savedTextColors.isNotEmpty() ||
             savedMargins.isNotEmpty() || savedPaddings.isNotEmpty() || savedHeights.isNotEmpty() ||
             savedClipChildren.isNotEmpty() || savedClipToPadding.isNotEmpty() ||
+            styledAppPanelHostRef != null || savedAppPanelInnerBgs.isNotEmpty() ||
+            savedAppPanelDividers.isNotEmpty() ||
             hiddenFooterDividerRef != null
         ChatFooterChromeCoordinator.clearFooter(chatFooter)
         if (!hadMutations) return
@@ -585,6 +618,7 @@ internal class FloatingChatFooterController(
         if (host.visibility != View.GONE) {
             host.visibility = View.GONE
         }
+        restoreAppPanelGlass()
         restoreFooterDivider()
 
         savedBackgrounds.forEach { (view, saved) ->
@@ -737,28 +771,43 @@ internal class FloatingChatFooterController(
         clearInputRowNativeBackgrounds(refs)
 
         val bottomPanel = refs.chatFooterBottom
-        if (bottomPanel != null && isBottomPanelExpanded(bottomPanel)) {
-            val panelHasOwnBg = bottomPanel.background != null ||
-                (0 until bottomPanel.childCount).any { idx ->
-                    val child = bottomPanel.getChildAt(idx)
-                    child.visibility == View.VISIBLE && child.background != null
+        val appPanelVisible = bottomPanel != null &&
+            isBottomPanelExpanded(bottomPanel) &&
+            isAppPlusPanelVisible(bottomPanel)
+        if (appPanelVisible && bottomPanel != null) {
+            if (appliedPanelFallbackBg[bottomPanel] == true) {
+                savedBackgrounds[bottomPanel]?.let { saved ->
+                    bottomPanel.background = saved.drawable
+                    bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
                 }
-            if (!panelHasOwnBg) {
-                saveBackgroundIfNeeded(bottomPanel)
-                val bgColor = if (isDarkState) {
-                    AndroidColor.rgb(30, 30, 30)
-                } else {
-                    AndroidColor.rgb(247, 247, 247)
+                appliedPanelFallbackBg.remove(bottomPanel)
+            }
+            applyAppPanelGlass(bottomPanel, refs.chattingContent, config, density)
+        } else {
+            restoreAppPanelGlass()
+            if (bottomPanel != null && isBottomPanelExpanded(bottomPanel)) {
+                val panelHasOwnBg = bottomPanel.background != null ||
+                    (0 until bottomPanel.childCount).any { idx ->
+                        val child = bottomPanel.getChildAt(idx)
+                        child.visibility == View.VISIBLE && child.background != null
+                    }
+                if (!panelHasOwnBg) {
+                    saveBackgroundIfNeeded(bottomPanel)
+                    val bgColor = if (isDarkState) {
+                        AndroidColor.rgb(30, 30, 30)
+                    } else {
+                        AndroidColor.rgb(247, 247, 247)
+                    }
+                    bottomPanel.background = ColorDrawable(bgColor)
+                    appliedPanelFallbackBg[bottomPanel] = true
                 }
-                bottomPanel.background = ColorDrawable(bgColor)
-                appliedPanelFallbackBg[bottomPanel] = true
+            } else if (bottomPanel != null && appliedPanelFallbackBg[bottomPanel] == true) {
+                savedBackgrounds[bottomPanel]?.let { saved ->
+                    bottomPanel.background = saved.drawable
+                    bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+                }
+                appliedPanelFallbackBg.remove(bottomPanel)
             }
-        } else if (bottomPanel != null && appliedPanelFallbackBg[bottomPanel] == true) {
-            savedBackgrounds[bottomPanel]?.let { saved ->
-                bottomPanel.background = saved.drawable
-                bottomPanel.setPadding(saved.left, saved.top, saved.right, saved.bottom)
-            }
-            appliedPanelFallbackBg.remove(bottomPanel)
         }
 
         refs.inputRowBar?.let { row ->
@@ -1173,6 +1222,228 @@ internal class FloatingChatFooterController(
 
     private fun isBottomPanelExpanded(panel: View): Boolean =
         panel.visibility == View.VISIBLE && panel.height > 0
+
+    private fun isAppPlusPanelVisible(bottomPanel: ViewGroup): Boolean {
+        var foundAppPanel = false
+        var foundSmileyPanel = false
+        var matchedKeywords = 0
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 5 || v.visibility != View.VISIBLE || v.height <= 0) return
+            val cls = v.javaClass.name
+            if (cls.contains("AppPanel", ignoreCase = true)) {
+                foundAppPanel = true
+            } else if (cls.contains("Smiley", ignoreCase = true) ||
+                cls.contains("EmojiPanel", ignoreCase = true)
+            ) {
+                foundSmileyPanel = true
+            }
+            if (v is TextView) {
+                val t = v.text?.toString()?.trim().orEmpty()
+                if (t in APP_PANEL_KEYWORDS) {
+                    matchedKeywords++
+                }
+                return
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        for (i in 0 until bottomPanel.childCount) {
+            walk(bottomPanel.getChildAt(i), 1)
+        }
+        if (foundAppPanel) return true
+        if (foundSmileyPanel) return false
+        return matchedKeywords >= 3
+    }
+
+    private fun applyAppPanelGlass(
+        bottomPanel: ViewGroup,
+        backdropSource: ViewGroup?,
+        config: FloatingChatFooterConfig,
+        density: Float
+    ) {
+        val prevHost = styledAppPanelHostRef?.get()
+        if (prevHost != null && prevHost !== bottomPanel) {
+            restoreAppPanelGlass()
+        }
+        if (styledAppPanelHostRef?.get() !== bottomPanel) {
+            savedAppPanelHostBg = SavedBackground(
+                drawable = bottomPanel.background,
+                left = bottomPanel.paddingLeft,
+                top = bottomPanel.paddingTop,
+                right = bottomPanel.paddingRight,
+                bottom = bottomPanel.paddingBottom
+            )
+            savedAppPanelHostPadding = SavedPadding(
+                left = bottomPanel.paddingLeft,
+                top = bottomPanel.paddingTop,
+                right = bottomPanel.paddingRight,
+                bottom = bottomPanel.paddingBottom
+            )
+            styledAppPanelHostRef = WeakReference(bottomPanel)
+        }
+        setClipDisabled(bottomPanel)
+
+        val sideDp = config.sideMargin.coerceAtLeast(4)
+        val topInsetDp = 4
+        val bottomInsetDp = config.bottomMargin.coerceAtLeast(8)
+        val panelStyle = LiquidGlassCardStyle(
+            glassEnabled = config.glassEnabled,
+            cornerRadiusDp = config.cornerRadius,
+            blurRadiusDp = config.blurRadius,
+            bgAlpha = config.glassAlpha,
+            refractionDp = config.refraction,
+            dispersion = config.dispersion,
+            isDark = isDarkState,
+            insetLeftDp = sideDp,
+            insetTopDp = topInsetDp,
+            insetRightDp = sideDp,
+            insetBottomDp = bottomInsetDp
+        )
+
+        val existingBg = bottomPanel.background
+        if (existingBg is LiquidGlassCardDrawable) {
+            existingBg.updateStyle(panelStyle)
+        } else {
+            bottomPanel.background = LiquidGlassCardDrawable(
+                hostViewRef = WeakReference(bottomPanel),
+                initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+                initialStyle = panelStyle,
+                density = density
+            )
+        }
+
+        val savedPad = savedAppPanelHostPadding ?: SavedPadding(0, 0, 0, 0)
+        val sidePx = (sideDp * density).roundToInt()
+        val topPx = ((topInsetDp + 4) * density).roundToInt()
+        val bottomPx = ((bottomInsetDp + 4) * density).roundToInt()
+        val desiredL = savedPad.left + sidePx
+        val desiredT = savedPad.top + topPx
+        val desiredR = savedPad.right + sidePx
+        val desiredB = savedPad.bottom + bottomPx
+        if (bottomPanel.paddingLeft != desiredL || bottomPanel.paddingTop != desiredT ||
+            bottomPanel.paddingRight != desiredR || bottomPanel.paddingBottom != desiredB
+        ) {
+            bottomPanel.setPadding(desiredL, desiredT, desiredR, desiredB)
+        }
+
+        cleanAppPanelDescendants(bottomPanel, density, isDarkState)
+        lastAppPanelInnerScanMs = SystemClock.uptimeMillis()
+    }
+
+    private fun cleanAppPanelDescendants(bottomPanel: ViewGroup, density: Float, isDark: Boolean) {
+        val panelW = bottomPanel.width
+        val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
+        val tileMinPx = (40f * density).roundToInt()
+        val tileMaxPx = (80f * density).roundToInt()
+        val tileCornerPx = 14f * density
+
+        fun walk(v: View, depth: Int) {
+            if (depth > 8 || v.visibility != View.VISIBLE) return
+            if (v !is ViewGroup && v !is TextView && v !is ImageView) {
+                val isLine = v.height in 1..maxDividerPx && (panelW <= 0 || v.width >= panelW * 0.4f)
+                if (isLine) {
+                    if (!savedAppPanelDividers.containsKey(v)) savedAppPanelDividers[v] = v.visibility
+                    v.visibility = View.INVISIBLE
+                    return
+                }
+            }
+            val bg = v.background
+            if (bg != null && bg !is LiquidGlassCardDrawable && !isTransparentDrawable(bg)) {
+                val isSquareTile = v.width in tileMinPx..tileMaxPx &&
+                    v.height in tileMinPx..tileMaxPx &&
+                    kotlin.math.abs(v.width - v.height) <= (12f * density).roundToInt()
+                if (isSquareTile) {
+                    if (v.getTag(APP_PANEL_TILE_BG_TAG_ID) != isDark) {
+                        saveAppPanelInnerBgIfNeeded(v)
+                        val pl = v.paddingLeft
+                        val pt = v.paddingTop
+                        val pr = v.paddingRight
+                        val pb = v.paddingBottom
+                        v.background = createAppPanelTileDrawable(isDark, tileCornerPx, density)
+                        v.setPadding(pl, pt, pr, pb)
+                        v.setTag(APP_PANEL_TILE_BG_TAG_ID, isDark)
+                    }
+                } else if (v is ViewGroup && (panelW <= 0 || v.width == 0 || v.width >= panelW * 0.45f)) {
+                    saveAppPanelInnerBgIfNeeded(v)
+                    val pl = v.paddingLeft
+                    val pt = v.paddingTop
+                    val pr = v.paddingRight
+                    val pb = v.paddingBottom
+                    v.background = null
+                    v.setPadding(pl, pt, pr, pb)
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+
+        for (i in 0 until bottomPanel.childCount) {
+            walk(bottomPanel.getChildAt(i), 1)
+        }
+    }
+
+    private fun saveAppPanelInnerBgIfNeeded(view: View) {
+        if (!savedAppPanelInnerBgs.containsKey(view)) {
+            savedAppPanelInnerBgs[view] = SavedBackground(
+                drawable = view.background,
+                left = view.paddingLeft,
+                top = view.paddingTop,
+                right = view.paddingRight,
+                bottom = view.paddingBottom
+            )
+        }
+    }
+
+    private fun createAppPanelTileDrawable(isDark: Boolean, cornerPx: Float, density: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerPx
+            if (isDark) {
+                setColor(AndroidColor.argb(66, 255, 255, 255))
+                setStroke((0.75f * density).roundToInt().coerceAtLeast(1), AndroidColor.argb(46, 255, 255, 255))
+            } else {
+                setColor(AndroidColor.argb(148, 255, 255, 255))
+                setStroke((0.75f * density).roundToInt().coerceAtLeast(1), AndroidColor.argb(210, 255, 255, 255))
+            }
+        }
+    }
+
+    private fun restoreAppPanelGlass() {
+        val hostPanel = styledAppPanelHostRef?.get()
+        val savedBg = savedAppPanelHostBg
+        val savedPad = savedAppPanelHostPadding
+        if (hostPanel != null) {
+            if (savedBg != null) {
+                hostPanel.background = savedBg.drawable
+            }
+            if (savedPad != null) {
+                hostPanel.setPadding(savedPad.left, savedPad.top, savedPad.right, savedPad.bottom)
+            }
+        }
+        styledAppPanelHostRef = null
+        savedAppPanelHostBg = null
+        savedAppPanelHostPadding = null
+
+        savedAppPanelInnerBgs.forEach { (view, saved) ->
+            view.setTag(APP_PANEL_TILE_BG_TAG_ID, null)
+            view.background = saved.drawable
+            view.setPadding(saved.left, saved.top, saved.right, saved.bottom)
+        }
+        savedAppPanelInnerBgs.clear()
+
+        savedAppPanelDividers.forEach { (view, vis) ->
+            view.visibility = vis
+        }
+        savedAppPanelDividers.clear()
+    }
 
     private fun isVisibleOnScreen(view: View): Boolean =
         view.isShown && view.visibility == View.VISIBLE && view.width > 0 && view.height > 0
@@ -1893,6 +2164,23 @@ internal class FloatingChatFooterController(
 
     companion object {
         const val FOOTER_GLASS_HOST_TAG = "Hchat_FloatingChatFooterGlassHost"
+        private const val NATIVE_BG_AUDIT_INTERVAL_MS = 250L
+        private const val APP_PANEL_INNER_SCAN_INTERVAL_MS = 450L
+        private const val APP_PANEL_TILE_BG_TAG_ID = 0x48435421
+        private val APP_PANEL_KEYWORDS = setOf(
+            "相册",
+            "拍摄",
+            "语音通话",
+            "视频通话",
+            "位置",
+            "红包",
+            "礼物",
+            "转账",
+            "收藏",
+            "文件",
+            "名片",
+            "语音输入"
+        )
     }
 }
 

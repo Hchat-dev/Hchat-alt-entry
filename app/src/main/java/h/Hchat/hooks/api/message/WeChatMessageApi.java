@@ -228,6 +228,9 @@ public final class WeChatMessageApi {
             log("发送XML失败: talker/xml 为空");
             return false;
         }
+        if (dexFinder != null) {
+            dexFinder.resolveSendXmlApi();
+        }
         if (!looksLikeXml(normalized)) {
             log("发送XML失败: 内容不是XML");
             return false;
@@ -310,7 +313,11 @@ public final class WeChatMessageApi {
             log("发送引用失败: 构造引用XML失败 msgId=" + source.msgId);
             return false;
         }
-        return sendXml(talker, xml);
+        if (sendXml(talker, xml)) return true;
+        // 8.0.81 的部分构建中 AppMsgLogic 入口即使定位成功也可能直接返回失败；
+        // 引用消息没有附件，可退回微信通用 sendmsg 链路发送原始 AppMsg XML。
+        log("引用XML发送失败，尝试原始AppMsg发送");
+        return sendRaw(talker, xml, MESSAGE_TYPE_APP_XML);
     }
 
     public boolean revoke(long msgId) {

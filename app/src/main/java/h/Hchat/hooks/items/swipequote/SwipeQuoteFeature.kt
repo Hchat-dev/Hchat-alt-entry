@@ -739,6 +739,7 @@ private class SwipeQuoteAdapter(
     private fun repeatQuoteMessage(talker: String, message: WeChatMessage): Boolean {
         if (talker.isBlank()) return false
         val sender = WeChatApis.message()?.sender() ?: return false
+        runCatching { context.dexFinder().resolveSendXmlApi() }
         val title = message.getQuoteMsg()?.title?.takeIf { it.isNotBlank() }
             ?: WeChatMessage.xmlTag(message.bodyContent(), "title").takeIf { it.isNotBlank() }
             ?: message.bodyContent()

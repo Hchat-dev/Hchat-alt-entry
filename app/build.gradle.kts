@@ -98,6 +98,7 @@ kotlin {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
     implementation("io.github.billywei01:fastkv:3.0.1")
     implementation(files("libs/dexkit-2.2.0-76551eb-idle.aar"))
     implementation("com.google.flatbuffers:flatbuffers-java:23.5.26")
@@ -116,6 +117,7 @@ dependencies {
     implementation(compose.runtime)
     implementation(compose.foundation)
     implementation(compose.ui)
+    implementation("androidx.activity:activity:1.7.0")
     implementation("androidx.compose.material3:material3:1.5.0-alpha26")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.0")

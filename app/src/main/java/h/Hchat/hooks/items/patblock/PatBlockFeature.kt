@@ -1,7 +1,6 @@
 package h.Hchat.hooks.items.patblock
 
 import android.content.Context
-import h.Hchat.hooks.core.MethodHook
 import android.view.View
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
@@ -77,13 +76,9 @@ private class PatBlockHooker(
         if (installed) return true
         val method = locateAvatarDoubleClickMethod(bridge) ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (PatBlockFeature.isEnabled(context)) {
-                        param.result = true
-                    }
-                }
-            })
+            HookRegistry.get().intercept(method, PatBlockFeature.ID) { chain ->
+                if (PatBlockFeature.isEnabled(context)) true else chain.proceed()
+            }
             installed = true
             true
         }.getOrElse {

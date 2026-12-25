@@ -13,6 +13,7 @@ import h.Hchat.utils.KavaReflector;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -259,26 +260,25 @@ public final class WeChatDatabaseListenerApi {
                 continue;
             }
             try {
-                HookRegistry.get().hook(method, new MethodHook(XposedInterface.PRIORITY_LOWEST) {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (query) {
-                            if (enterQuery()) transformQuery(param.args);
-                        } else {
+                if (query) {
+                    HookRegistry.get().intercept(method, "database.query", XposedInterface.PRIORITY_LOWEST,
+                            this::interceptQuery);
+                } else {
+                    HookRegistry.get().hook(method, new MethodHook(XposedInterface.PRIORITY_LOWEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
                             enterMutation();
                             normalizeLegacyMsgSource(operation, param.thisObject, param.args);
                         }
-                    }
 
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (query) {
-                            leaveQuery();
-                        } else if (leaveMutation()) {
-                            dispatchIfSuccessful(operation, method, param.args, param.getResult());
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (leaveMutation()) {
+                                dispatchIfSuccessful(operation, method, param.args, param.getResult());
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 hookedMethods.add(method);
                 if (allowObfuscatedWrapperMethod && operation != null) {
                     hookedWrapperMutationMethods.add(method);
@@ -319,18 +319,28 @@ public final class WeChatDatabaseListenerApi {
         }
     }
 
-    private void transformQuery(Object[] args) {
-        if (args == null || queryInterceptors.isEmpty()) return;
+    private Object interceptQuery(XposedInterface.Chain chain) throws Throwable {
+        if (queryInterceptors.isEmpty()) return chain.proceed();
+        boolean outermost = enterQuery();
+        try {
+            Object[] changed = outermost ? transformQuery(chain.getArgs()) : null;
+            return changed == null ? chain.proceed() : chain.proceed(changed);
+        } finally {
+            leaveQuery();
+        }
+    }
+
+    private Object[] transformQuery(List<Object> args) {
         int sqlIndex = -1;
-        for (int i = 0; i < args.length; i++) {
-            if (args[i] instanceof String) {
-                sqlIndex = i;
+        for (int index = 0; index < args.size(); index++) {
+            if (args.get(index) instanceof String) {
+                sqlIndex = index;
                 break;
             }
         }
-        if (sqlIndex < 0) return;
-        String sql = (String) args[sqlIndex];
-        if (TextUtils.isEmpty(sql)) return;
+        if (sqlIndex < 0) return null;
+        String sql = (String) args.get(sqlIndex);
+        if (TextUtils.isEmpty(sql)) return null;
         String rewritten = sql;
         for (QueryInterceptor interceptor : queryInterceptors) {
             try {
@@ -340,7 +350,10 @@ public final class WeChatDatabaseListenerApi {
                 log("数据库查询拦截器异常: " + error.getMessage());
             }
         }
-        if (!rewritten.equals(sql)) args[sqlIndex] = rewritten;
+        if (rewritten.equals(sql)) return null;
+        Object[] changed = args.toArray();
+        changed[sqlIndex] = rewritten;
+        return changed;
     }
 
     private void enterMutation() {

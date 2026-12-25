@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.miniprogramsplashad
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
@@ -190,11 +189,7 @@ private fun isSplashAdCheckMethod(method: Method): Boolean {
 }
 
 private fun hookSplashAdCheckMethod(method: Method, context: Context) {
-    HookRegistry.get().hook(method, object : MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            if (SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context)) {
-                param.result = false
-            }
-        }
-    })
+    HookRegistry.get().intercept(method, SkipGlobalMiniProgramSplashAdsFeature.ID) { chain ->
+        if (SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context)) false else chain.proceed()
+    }
 }

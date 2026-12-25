@@ -8,9 +8,22 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
-private class Handle : XposedInterface.HookHandle {
+private class Handle(
+    private val method: Executable,
+    private val slot: String?,
+    val callback: XposedInterface.Hooker
+) : XposedInterface.HookHandle {
     var active = true
     var fail = false
+    var replaced = false
+    override fun getId() = slot
+    override fun getExecutable() = method
+    override fun replaceHook(hooker: XposedInterface.Hooker): Handle {
+        check(active && !fail)
+        replaced = true
+        active = false
+        return Handle(method, slot, hooker)
+    }
     override fun unhook() {
         if (fail) error("simulated framework failure")
         active = false
@@ -30,17 +43,19 @@ private class Framework : XposedInterface {
 
     override fun hook(method: Executable) = object : XposedInterface.HookBuilder {
         private var mode: XposedInterface.ExceptionMode? = null
+        private var id: String? = null
+        override fun setId(value: String) = apply { id = value }
         override fun setPriority(value: Int) = apply { priority = value }
         override fun setExceptionMode(value: XposedInterface.ExceptionMode) = apply { mode = value }
         override fun intercept(hooker: XposedInterface.Hooker): Handle {
-            check(mode == XposedInterface.ExceptionMode.PASSTHROUGH)
+            check(mode == if (id == null) XposedInterface.ExceptionMode.PASSTHROUGH else XposedInterface.ExceptionMode.PROTECTIVE)
             if (hooker is MethodHook) check(priority == hooker.priority)
             lastHooker = hooker
             failAfter?.let { remaining ->
                 if (remaining == 0) error("simulated installation failure")
                 failAfter = remaining - 1
             }
-            return Handle().also { lastHandle = it }
+            return Handle(method, id, hooker).also { lastHandle = it }
         }
     }
 }
@@ -52,8 +67,8 @@ private class Call(private val next: (Int) -> Any?) : XposedInterface.Chain {
     override fun getExecutable() = target
     override fun getThisObject() = "abcd"
     override fun getArgs() = listOf<Any>(1)
-    override fun proceed(): Any? = proceed(*args.toTypedArray())
-    override fun proceed(vararg args: Any?): Any? {
+    override fun proceed(): Any? = proceed(args.toTypedArray())
+    override fun proceed(args: Array<out Any?>): Any? {
         check(++calls == 1)
         return next(args.single() as Int)
     }
@@ -166,11 +181,71 @@ private fun verifyHotReload(registry: HookRegistry, framework: Framework, blocke
     handle.unhook()
 }
 
+private fun verifyNamed(registry: HookRegistry, fail: Boolean) {
+    registry.enableHotReload()
+    val original = registry.intercept(target, "first") { it.proceed() } as Handle
+    val replaced = registry.intercept(target, "first") { 2 } as Handle
+    check(!original.active && original.replaced && registry.size() == 1)
+    original.unhook()
+    check(replaced.active && replaced.callback.intercept(Call { error("unexpected proceed") }) == 2)
+    replaced.fail = true
+    check(runCatching { registry.intercept(target, "first") { 3 } }.isFailure)
+    check(replaced.active && registry.size() == 1)
+    replaced.fail = false
+    val sibling = registry.intercept(target, "second") { it.proceed() } as Handle
+    val other = registry.intercept(String::class.java.getMethod("length"), "first") { it.proceed() } as Handle
+    check(registry.size() == 3 && sibling.id != replaced.id && other.id == replaced.id)
+    val low = registry.intercept(target, "first", XposedInterface.PRIORITY_LOWEST) { it.proceed() } as Handle
+    check(low.id != replaced.id && replaced.active && registry.size() == 4)
+    registry.unhook(low)
+    check(!low.active && replaced.active && registry.size() == 3)
+    registry.unhookAll()
+    check(!other.active && !sibling.active && !replaced.active)
+    val retained = Handle(target, original.id, original.callback)
+    val obsolete = Handle(target, sibling.id, sibling.callback)
+    val legacy = Handle(target, null, original.callback)
+    var restored: Handle? = null
+    obsolete.fail = fail
+    val result = runCatching {
+        registry.restoreHooks(listOf(retained, obsolete, legacy), {}) {
+            check(!legacy.active && retained.active)
+            restored = registry.intercept(target, "first") { it.proceed() } as Handle
+            true
+        }
+    }
+    check(retained.replaced && !obsolete.replaced)
+    if (fail) {
+        check(result.isFailure && !registry.allowsHotReload())
+        check(registry.size() == 0 && restored?.active == false)
+    } else {
+        check(result.getOrThrow() && restored?.active == true && !obsolete.active)
+        check(registry.size() == 1 && registry.retireForHotReload { true } == null)
+        check(restored.callback.intercept(Call { it }) == 1)
+        check(runCatching { registry.intercept(target, "first") { 3 } }.exceptionOrNull() is CancellationException)
+    }
+    println("PASS: named hooks, atomic handoff, independent slots, cleanup failure=$fail")
+}
+
 fun main(args: Array<String>) {
     val registry = HookRegistry.get()
     val framework = Framework()
     registry.bind(framework)
     HLog.bind(framework)
+    if (args.singleOrNull() == "preflight") {
+        val named = Handle(target, "hchat.chain.v1.50.test") { it.proceed() }
+        val legacy = Handle(target, null) { it.proceed() }
+        val failure = IllegalStateException("storage unavailable")
+        val result = runCatching {
+            registry.restoreHooks(listOf(named, legacy), { throw failure }) { error("unexpected restore") }
+        }
+        check(result.exceptionOrNull() === failure && !named.active && !legacy.active)
+        println("PASS: setup failure releases old hooks")
+        return
+    }
+    if (args.singleOrNull() in listOf("named", "failed")) {
+        verifyNamed(registry, args.single() == "failed")
+        return
+    }
     if (args.singleOrNull() == "blocked") {
         verifyHotReload(registry, framework, blocked = true)
         println("PASS: API 102 worker veto keeps active hooks")

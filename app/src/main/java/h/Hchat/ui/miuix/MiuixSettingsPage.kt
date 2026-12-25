@@ -3958,7 +3958,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         RoundAvatarFeature.ID -> listOf("圆角头像", "圆形头像", "头像圆角", "头像弧度", "朋友圈头像", "公众号头像", "通知头像")
         SettingsFeature.ID -> listOf(
-            "主进程热重载", "调试模式", "API 102",
+            "主进程热重载", "热重载管理", "远程设置", "调试模式", "API 102",
             "设置入口",
             "微信设置入口",
             "加号菜单入口",
@@ -9748,6 +9748,18 @@ internal fun SettingsEntryMiuixPage(
                             reloadRequested = checked
                         } else {
                             Toast.makeText(context, "保存热重载设置失败", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    InsetDivider()
+                    ActionRow("热重载管理", "打开模块端，查看微信进程版本、设置权限或手动重载") {
+                        runCatching {
+                            context.startActivity(Intent().apply {
+                                setClassName(BuildConfig.APPLICATION_ID, "h.Hchat.reload.ReloadActivity")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        }.onFailure {
+                            h.Hchat.utils.HLog.e("[Hchat:Reload] 打开模块管理页失败", it)
+                            Toast.makeText(context, "无法打开管理页，请确认已安装新版 Hchat", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }

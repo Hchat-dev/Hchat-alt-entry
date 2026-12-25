@@ -44,6 +44,8 @@ const tests = [
         reloadFeature('fakelocation', 'FakeLocationFeature', 'fake_location', 'installCached'),
         reloadFeature('patblock', 'PatBlockFeature', 'disable_pat', 'installCached'),
         reloadFeature('typingreport', 'TypingReportBlockFeature', 'block_typing_report', 'installCached'),
+        reloadFeature('callmedialimit', 'CallMediaLimitFeature', 'call_media_limit', 'installCached'),
+        reloadFeature('fakescancamera', 'FakeScanCameraFeature', 'fake_scan_camera', 'installCached'),
         'scripts/tests/hook_registry/HookRegistryRegression.kt'
     ]],
     ['delays', 'h.Hchat.hooks.items.script.DelayRegressionKt', [
@@ -76,6 +78,9 @@ for (const [name, main, sources] of tests) {
     run(['-cp', jar + path.delimiter + classpath, main]);
     if (name === 'hooks') {
         run(['-cp', jar + path.delimiter + classpath, main, 'blocked']);
+        run(['-cp', jar + path.delimiter + classpath, main, 'named']);
+        run(['-cp', jar + path.delimiter + classpath, main, 'preflight']);
+        run(['-cp', jar + path.delimiter + classpath, main, 'failed']);
         run(['-cp', jar + path.delimiter + classpath, 'MainHotReloadRegressionKt', output]);
     }
 }

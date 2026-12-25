@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.statuslimit
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
@@ -55,12 +54,11 @@ class StatusTextLimitFeature : BaseFeature() {
                     return false
                 }
                 constructors.forEach { constructor ->
-                    HookRegistry.get().hook(constructor, object : MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled(context)) return
-                            expandLimit(param.thisObject)
-                        }
-                    })
+                    HookRegistry.get().intercept(constructor, ID) { chain ->
+                        val result = chain.proceed()
+                        if (isEnabled(context)) expandLimit(chain.thisObject)
+                        result
+                    }
                 }
                 installed = true
                 return true

@@ -97,7 +97,9 @@ abstract class BaseFeature : Feature {
     }
 
     protected fun <T : Any> trackSubscription(subscription: T?): T? {
-        if (subscription != null) {
+        if (subscription is EventBus.Subscription) {
+            subscriptions.add(subscription)
+        } else if (subscription != null) {
             trackedSubscriptions.add(subscription)
         }
         return subscription

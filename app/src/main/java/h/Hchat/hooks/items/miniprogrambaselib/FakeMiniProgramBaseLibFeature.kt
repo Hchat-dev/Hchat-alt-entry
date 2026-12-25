@@ -257,15 +257,13 @@ private fun isPrivateOpenUrlMethod(method: Method): Boolean {
 }
 
 private fun hookPrivateOpenUrlMethod(method: Method, context: Context) {
-    HookRegistry.get().hook(method, object : MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            if (!FakeMiniProgramBaseLibFeature.isEnabled(context)) return
-            val request = param.args.getOrNull(1) as? JSONObject ?: return
-            val url = request.optString("url")
-            if (!isWeChatUpdateUrl(url)) return
-            request.put("url", "")
+    HookRegistry.get().intercept(method, FakeMiniProgramBaseLibFeature.ID) { chain ->
+        if (FakeMiniProgramBaseLibFeature.isEnabled(context)) {
+            val request = chain.getArg(1) as? JSONObject
+            if (request != null && isWeChatUpdateUrl(request.optString("url"))) request.put("url", "")
         }
-    })
+        chain.proceed()
+    }
 }
 
 private fun isWeChatUpdateUrl(url: String): Boolean {

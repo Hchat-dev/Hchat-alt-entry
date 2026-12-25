@@ -186,13 +186,15 @@ sh ./gradlew :app:assembleRelease --no-daemon --no-watch-fs -x lintVitalAnalyzeR
 
 当前 Gradle 接入方式：
 
-- `settings.gradle.kts` 保留 Google、Maven Central 和 JitPack。通过 `compileOnly("io.github.libxposed:api:102.0.0")` 编译，运行时由框架提供 API，不把框架类打入 APK。
+- `settings.gradle.kts` 保留 Google、Maven Central 和 JitPack。宿主入口通过 `compileOnly("io.github.libxposed:api:102.0.0")` 编译，运行时由框架提供 API。模块应用通过 `implementation("io.github.libxposed:service:102.0.0")` 接入框架服务。
 - `app/src/main/resources/META-INF/xposed/` 中的 `module.prop` 将最低和目标 API 均设为 102；`java_init.list` 声明入口 `h.Hchat.ModuleEntry`，`scope.list` 默认仅包含 `com.tencent.mm`。不要恢复旧版入口或清除这些资源。
 - `ModuleEntry` 继承 `XposedModule`。`onModuleLoaded` 保存进程名并绑定日志和 Hook 注册表；`onPackageReady` 在应用类加载器就绪后检查首包、包名和进程，再安装早期 Hook。功能通过 `FeatureContext.packageReadyParam()` 获取包信息。
 - `autoHotReload=true` 允许框架在覆盖安装时发起请求。只有已完成 `Application.onCreate` 入口初始化的调试主进程和轻量 `:appbrand*` 进程可接受。完整主进程持有 native、外部回调及长期后台任务，不能用 `destroyAll()` 代替完整释放。
 - 「实用 → 界面 → 入口设置」可以预约下一次主进程启动进入调试模式。开关默认关闭，使用微信私有目录 `<dataDir>/.hchat-main-reload-once`，不参与配置导出。只有首包主进程能在 `onPackageReady` 删除并消费标记，后续热重载不再读取标记。仅协议已同意且未开启平板模式、屏蔽热更新时可进入；条件不符时回到完整启动流程。
-- `MainHotReload` 按全局和功能开关同步安装去除朋友圈广告、解除状态词长度限制、跳过小程序视频广告；只用已有缓存恢复全局小程序开屏广告、虚拟定位、禁止拍一拍、拦截正在输入上报。缓存不匹配只跳过相应功能。调试模式不启动完整功能管理器、设置页、脚本、DexKit 扫描或异常记录器。小程序进程的开屏广告先尝试缓存，失败再调度重试并阻止该代重载。
-- `onHotReloading` 在 `HookRegistry` 注册锁下检查在途回调、阻断原因和宿主类加载器；FastKV 独立线程池退出空闲工作线程后才关闭存储。仅交接宿主 `Application`，不传递模块对象。退役后旧调用快照直接放行，禁止旧代再安装 Hook。框架不会重放包生命周期，`onHotReloaded` 重新绑定入口，解除全部旧句柄后用宿主类加载器恢复相应功能，不重跑 Tinker attach。解除失败时停止接管并报错。
+- `ReloadApplication` 只在模块应用中注册服务监听。可从「入口设置 → 热重载管理」或框架模块设置进入 `ReloadActivity`，查看微信进程状态并按进程手动请求重载。远程组 `hchat.reload` 的 `allow_main_trial` 和 `allow_app_brand` 由模块端写入，微信端只读，默认允许。主进程在消费预约时检查权限，两类进程在接受重载前再检查。无远程能力时按本地规则运行，读配置异常时拒绝本次请求。远程配置不替代 FastKV 功能开关。
+- `MainHotReload` 按全局和功能开关同步安装去除朋友圈广告、解除状态词长度限制、跳过小程序视频广告；只用已有缓存恢复全局小程序开屏广告、虚拟定位、禁止拍一拍、拦截正在输入上报、移除通话媒体限制、模拟相机扫码。缓存不匹配只跳过相应功能。调试模式不启动完整功能管理器、设置页、脚本、DexKit 扫描或异常记录器。小程序进程的开屏广告先尝试缓存，失败再调度重试并阻止该代重载。
+- `onHotReloading` 在 `HookRegistry` 注册锁下检查在途回调、阻断原因和宿主类加载器；FastKV 独立线程池退出空闲工作线程后才关闭存储。仅交接宿主 `Application`，不传递模块对象。退役后旧调用快照直接放行，禁止旧代再安装 Hook。仅非目标首包和不支持的 32 位进程调用 `detach()`，已安装早期 Hook 的进程保留生命周期回调以明确拒绝不安全的重载。
+- 框架不会重放包生命周期。`onHotReloaded` 重新绑定入口，不重跑 Tinker attach；先清理无可复用 ID 的句柄，按目标方法和带优先级的稳定 ID 匹配，逐个调用 `replaceHook` 原子替换，最后解除未复用的旧句柄。原子性只覆盖单个 Hook。准备失败时清理旧句柄；旧句柄清理失败时停止接管、撤销新安装并阻止继续重载。
 - 可热重载路径新增线程、native 或外部回调前，必须先调用 `HookRegistry.get().preventHotReload(reason)`，除非已提供可验证的退出机制。此标记在本代不可逆，不能只按覆盖安装时的开关状态推断旧资源是否存在。回归入口：`node scripts/run_script_lifecycle_tests.cjs <Kotlin 编译器依赖目录>`。
 - `me.yun.silk.SilkCodec`、`me.yun.silk.AacCodec` 放在 `app/src/main/java/me/yun/silk/`
 - 本分支只支持 `arm64-v8a` 和 64 位微信进程，不再支持 ARM32 / 32 位微信。Native 库只维护 `arm64-v8a`；`libsilk_codec.so`、`libhchat_crash.so` 放在 `app/src/main/jniLibs/arm64-v8a/`，Gradle 依赖中的 native 库也只打包这一 ABI。
@@ -1390,7 +1392,7 @@ APKSIGNER=$(find "$SDK/build-tools" -path '*/apksigner' -type f 2>/dev/null | so
 - 通过 `subscribe` 注册的 EventBus 订阅
 - 传给 `trackSubscription` 的 API 订阅
 
-原始 Xposed Hook 应使用 `HookRegistry.get().hook(...)`，单独解除时使用 `HookRegistry.get().unhook(handle)`，同时释放 Xposed 注册和模块注册表中的强引用。脚本手动解除、关闭及加载失败清理均走该入口，避免反复重载保留旧回调及解释器。
+原始 Xposed Hook 应通过 `HookRegistry` 注册，单独解除时使用 `HookRegistry.get().unhook(handle)`，同时释放 Xposed 注册和模块注册表中的强引用。脚本手动解除、关闭及加载失败清理均走该入口，避免反复重载保留旧回调及解释器。
 
 普通功能的延迟任务、去重和限频统一使用 `WeChatApis.runtime().tasks()`，不要在功能内自建 timer。脚本 `delay()` 因需要按每次加载实例取消，使用独立的生命周期管理：主进程仍在主线程回调，小程序进程使用共享的两线程调度器，关闭、重载及加载失败取消该实例尚未执行的任务。每实例最多等待 128 项、每进程最多等待 512 项，超限跳过并限频记录；已开始执行的用户脚本不能被强制终止，旧实例不能继续追加延迟任务。
 
@@ -1935,7 +1937,9 @@ WeChatApis.runtime().tasks().runThrottled("example_rate:$talker", 3000) {
 }
 ```
 
-安装 API 102 Hook：`HookRegistry` 通过 `HookBuilder.intercept` 注册 `MethodHook`，返回框架的 `HookHandle`。回调修改 `param.args` 后由适配层调用一次 `chain.proceed`；在前置回调中设置结果或异常则跳过后续调用链。
+高频或需要热重载交接的内置 Hook 使用 `HookRegistry.get().intercept(method, id) { chain -> … }`。ID 在同一目标、同一优先级内必须稳定且区分功能；重复注册只保留最新回调。这条路径使用框架的 `PROTECTIVE` 异常模式。只读时直接调用 `chain.proceed()`，需要改参时再复制参数；下游抛错不能重试。
+
+需要独立注册多个回调的脚本及其他 before/after 路径仍通过 `HookRegistry` 注册 `MethodHook`，返回框架的 `HookHandle`。回调修改 `param.args` 后由适配层调用一次 `chain.proceed`；在前置回调中设置结果或异常则跳过后续调用链。
 
 ```kotlin
 HookRegistry.get().hook(method, object : MethodHook() {

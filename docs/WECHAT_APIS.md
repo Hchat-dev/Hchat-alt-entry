@@ -296,7 +296,7 @@ AddMsg 字段横向核验：8.0.49/66/68/72/74/76/77/78 的 from/to/type/content
 
 `WeChatApis.message().events()`
 
-订阅 AddMsg 层消息事件和红包事件。
+订阅 AddMsg 层消息事件和红包事件。API 102 下通过原生调用链在下游执行前按参数顺序派发非空 AddMsg，保留同一次调用中的多条消息，不对普通消息做时间窗口去重。拍一拍仍单独处理。
 
 ```java
 WeChatApis.message().events().subscribeMessage(event -> {
@@ -558,7 +558,7 @@ WeChatApis.runtime().databaseChanges().subscribe(change -> {
 });
 ```
 
-模块内部需要在 SQLite 执行前改写原始查询时使用 `subscribeQuery(...)`，回调必须返回原 SQL 或改写后的 SQL。公共入口同时覆盖 SqliteDB wrapper、`com.tencent.wcdb.compat.SQLiteDatabase`、`com.tencent.wcdb.database.SQLiteDatabase` 和系统 SQLite 的 `rawQuery/rawQueryWithFactory`，并通过线程内嵌套深度只处理最外层查询，避免同一条 SQL 在 wrapper 委托链中重复改写。该低层入口不向脚本插件开放。
+模块内部需要在 SQLite 执行前改写原始查询时使用 `subscribeQuery(...)`，回调必须返回原 SQL 或改写后的 SQL。公共入口同时覆盖 SqliteDB wrapper、`com.tencent.wcdb.compat.SQLiteDatabase`、`com.tencent.wcdb.database.SQLiteDatabase` 和系统 SQLite 的 `rawQuery/rawQueryWithFactory`，并通过线程内嵌套深度只处理最外层查询，避免同一条 SQL 在 wrapper 委托链中重复改写。API 102 查询路径在 SQL 实际改变时才复制参数，下游异常原样传递，并在退出时恢复查询深度。写入监听逻辑不变。该低层入口不向脚本插件开放。
 
 `WeChatApis.runtime().conversationChanges()`
 

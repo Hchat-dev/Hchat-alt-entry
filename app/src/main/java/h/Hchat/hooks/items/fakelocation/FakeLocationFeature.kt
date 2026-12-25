@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.fakelocation
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
@@ -162,15 +161,11 @@ private object FakeLocationProcessHooker {
         callbacks.forEach { callback ->
             if (!hookedCallbacks.add(callback)) return@forEach
             runCatching {
-                HookRegistry.get().hook(callback, object : MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            hookLocationGetters(context, param.args?.firstOrNull(), logger)
-                        }.onFailure {
-                            logger("虚拟定位运行时 Hook 失败", it)
-                        }
-                    }
-                })
+                HookRegistry.get().intercept(callback, FakeLocationFeature.ID) { chain ->
+                    runCatching { hookLocationGetters(context, chain.getArg(0), logger) }
+                        .onFailure { logger("虚拟定位运行时 Hook 失败", it) }
+                    chain.proceed()
+                }
             }.onFailure {
                 hookedCallbacks.remove(callback)
                 logger("虚拟定位回调 Hook 安装失败: ${callback.toGenericString()}", it)
@@ -201,12 +196,9 @@ private object FakeLocationProcessHooker {
     private fun hookGetter(context: Context, method: Method, value: () -> Double) {
         if (!hookedGetters.add(method)) return
         runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!FakeLocationFeature.isEnabled(context)) return
-                    param.result = value()
-                }
-            })
+            HookRegistry.get().intercept(method, "fake_location.getter") { chain ->
+                if (FakeLocationFeature.isEnabled(context)) value() else chain.proceed()
+            }
         }.onFailure {
             hookedGetters.remove(method)
             throw it

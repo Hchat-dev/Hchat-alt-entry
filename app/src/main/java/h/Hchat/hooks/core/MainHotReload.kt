@@ -1,7 +1,9 @@
 package h.Hchat.hooks.core
 
 import android.content.Context
+import h.Hchat.hooks.items.callmedialimit.CallMediaLimitFeature
 import h.Hchat.hooks.items.fakelocation.FakeLocationFeature
+import h.Hchat.hooks.items.fakescancamera.FakeScanCameraFeature
 import h.Hchat.hooks.items.hotupdate.DisableHotUpdateFeature
 import h.Hchat.hooks.items.miniprogramsplashad.SkipGlobalMiniProgramSplashAdsFeature
 import h.Hchat.hooks.items.miniprogramvideoad.SkipMiniProgramVideoAdsFeature
@@ -81,6 +83,12 @@ object MainHotReload {
         }
         feature(TypingReportBlockFeature.ID, { TypingReportBlockFeature.isEnabled(context) }) {
             TypingReportBlockFeature.installCached(context, loader)
+        }
+        feature(CallMediaLimitFeature.ID, { CallMediaLimitFeature.isEnabled(context) }) {
+            CallMediaLimitFeature.installCached(context, loader)
+        }
+        feature(FakeScanCameraFeature.ID, { FakeScanCameraFeature.isEnabled(context) }) {
+            FakeScanCameraFeature.installCached(context, loader)
         }
 
         HLog.i("$TAG 主进程调试模式已启动，再次重启恢复完整功能。已安装: $installed")

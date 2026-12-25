@@ -1,7 +1,6 @@
 package h.Hchat.hooks.items.typingreport
 
 import android.content.Context
-import h.Hchat.hooks.core.MethodHook
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
 import h.Hchat.hooks.core.BaseFeature
@@ -76,13 +75,9 @@ private class TypingReportBlockHooker(
         if (installed) return true
         val method = locateSendTypingMethod(bridge) ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (TypingReportBlockFeature.isEnabled(context)) {
-                        param.result = null
-                    }
-                }
-            })
+            HookRegistry.get().intercept(method, TypingReportBlockFeature.ID) { chain ->
+                if (TypingReportBlockFeature.isEnabled(context)) null else chain.proceed()
+            }
             installed = true
             true
         }.getOrElse {

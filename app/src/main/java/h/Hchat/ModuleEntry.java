@@ -30,6 +30,7 @@ import h.Hchat.hooks.items.tablet.WeChatTabletFeature;
 import h.Hchat.loader.utils.NativeLibraryLoader;
 import h.Hchat.preferences.ConfigStore;
 import h.Hchat.preferences.HchatStorage;
+import h.Hchat.preferences.ReloadPolicy;
 import h.Hchat.preferences.TermsGate;
 import h.Hchat.dexkit.DexBridgeHolder;
 import h.Hchat.event.EventBus;
@@ -94,11 +95,28 @@ public class ModuleEntry extends XposedModule {
         return true;
     }
 
+    private boolean allowsRemoteReload(boolean main) {
+        try {
+            if ((getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) return true;
+            return getRemotePreferences(ReloadPolicy.GROUP).getBoolean(
+                    main ? ReloadPolicy.MAIN : ReloadPolicy.APP_BRAND, true);
+        } catch (UnsupportedOperationException ignored) {
+            return true;
+        } catch (RuntimeException error) {
+            HLog.e(TAG + " 读取框架热重载配置失败", error);
+            return false;
+        }
+    }
+
     @Override
     public boolean onHotReloading(HotReloadingParam param) {
         Application app = reloadApplication;
         if (app == null) {
             HLog.i(TAG + " 当前进程未进入可热重载状态，请重启进程: " + processName);
+            return false;
+        }
+        if (!allowsRemoteReload(app.getPackageName().equals(processName))) {
+            HLog.i(TAG + " 框架配置未允许本次热重载: " + processName);
             return false;
         }
         try {
@@ -122,32 +140,11 @@ public class ModuleEntry extends XposedModule {
 
     @Override
     public void onHotReloaded(HotReloadedParam param) {
-        bindModule(param);
-        Throwable unhookFailure = null;
-        for (XposedInterface.HookHandle handle : param.getOldHookHandles()) {
-            try {
-                handle.unhook();
-            } catch (Throwable error) {
-                unhookFailure = error;
-                HLog.e(TAG + " 热重载解除旧 Hook 失败: " + processName, error);
-            }
-        }
-        if (unhookFailure != null) {
-            throw new IllegalStateException("旧 Hook 未完全释放，请重启进程: " + processName, unhookFailure);
-        }
-        if (!(param.getSavedInstanceState() instanceof Application app)
-                || !isWeChatPackage(app.getPackageName())
-                || !(app.getPackageName().equals(processName) || isAppBrandProcess(app.getPackageName()))
-                || !Process.is64Bit() || app.getClassLoader() == null) {
-            throw new IllegalStateException("热重载缺少有效的宿主，请重启进程: " + processName);
-        }
-        if (!prepareHotReload()) throw new IllegalStateException("热重载存储初始化失败: " + processName);
-        boolean main = app.getPackageName().equals(processName);
-        if (main && !MainHotReload.canStart(app)) {
-            throw new IllegalStateException("主进程调试条件已变化，请重启微信");
-        }
-        boolean restored = initializeReloadableProcess(app, app.getClassLoader(), main);
-        String label = main ? "主进程" : "小程序";
+        boolean restored = HookRegistry.get().restoreHooks(param.getOldHookHandles(), () -> {
+            bindModule(param);
+            if (!prepareHotReload()) throw new IllegalStateException("热重载存储初始化失败: " + processName);
+        }, () -> restoreProcess(param));
+        String label = reloadApplication.getPackageName().equals(processName) ? "主进程" : "小程序";
         if (restored) {
             HLog.i(TAG + " " + label + "热重载完成: " + processName + "，Hook 数量: " + HookRegistry.get().size());
         } else {
@@ -155,18 +152,38 @@ public class ModuleEntry extends XposedModule {
         }
     }
 
+    private boolean restoreProcess(HotReloadedParam param) {
+        if (!(param.getSavedInstanceState() instanceof Application app)
+                || !isWeChatPackage(app.getPackageName())
+                || !(app.getPackageName().equals(processName) || isAppBrandProcess(app.getPackageName()))
+                || !Process.is64Bit() || app.getClassLoader() == null) {
+            throw new IllegalStateException("热重载缺少有效的宿主，请重启进程: " + processName);
+        }
+        boolean main = app.getPackageName().equals(processName);
+        if (main && !MainHotReload.canStart(app)) {
+            throw new IllegalStateException("主进程调试条件已变化，请重启微信");
+        }
+        return initializeReloadableProcess(app, app.getClassLoader(), main);
+    }
+
     @Override
     public void onPackageReady(PackageReadyParam ready) {
         // 1. 包名过滤
-        if (!ready.isFirstPackage() || !isWeChatPackage(ready.getPackageName())) return;
+        if (!ready.isFirstPackage()) return;
+        if (!isWeChatPackage(ready.getPackageName())) {
+            detach();
+            return;
+        }
         if (!Process.is64Bit()) {
             HLog.e(TAG + " 当前版本仅支持 ARM64 微信进程，跳过32位进程: " + processName);
+            detach();
             return;
         }
 
         boolean appBrand = isAppBrandProcess(ready.getPackageName());
         boolean mainTrial = ready.getPackageName().equals(processName)
-                && MainHotReload.consume(ready.getApplicationInfo().dataDir) && prepareHotReload();
+                && MainHotReload.consume(ready.getApplicationInfo().dataDir)
+                && allowsRemoteReload(true) && prepareHotReload();
         if (appBrand) prepareHotReload();
 
         // 热更新加载发生在 Tinker attach 阶段，必须早于普通功能初始化安装。

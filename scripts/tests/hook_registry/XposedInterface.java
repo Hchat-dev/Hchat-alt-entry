@@ -6,14 +6,15 @@ import java.util.List;
 public interface XposedInterface {
     int PRIORITY_DEFAULT = 50;
     int PRIORITY_HIGHEST = Integer.MAX_VALUE;
-    enum ExceptionMode { PASSTHROUGH }
+    int PRIORITY_LOWEST = Integer.MIN_VALUE;
+    enum ExceptionMode { PASSTHROUGH, PROTECTIVE }
 
     interface Chain {
         Executable getExecutable();
         Object getThisObject();
         List<Object> getArgs();
         Object proceed() throws Throwable;
-        Object proceed(Object... args) throws Throwable;
+        Object proceed(Object[] args) throws Throwable;
     }
 
     interface Hooker {
@@ -21,10 +22,14 @@ public interface XposedInterface {
     }
 
     interface HookHandle {
+        String getId();
+        Executable getExecutable();
+        HookHandle replaceHook(Hooker hooker);
         void unhook();
     }
 
     interface HookBuilder {
+        HookBuilder setId(String id);
         HookBuilder setPriority(int priority);
         HookBuilder setExceptionMode(ExceptionMode mode);
         HookHandle intercept(Hooker hooker);

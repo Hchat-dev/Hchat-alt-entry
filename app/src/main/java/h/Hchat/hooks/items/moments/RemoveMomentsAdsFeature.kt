@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.moments
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
@@ -56,12 +55,9 @@ class RemoveMomentsAdsFeature : BaseFeature() {
                     return false
                 }
                 return runCatching {
-                    HookRegistry.get().hook(constructor, object : MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled(context)) return
-                            param.result = null
-                        }
-                    })
+                    HookRegistry.get().intercept(constructor, ID) { chain ->
+                        if (isEnabled(context)) null else chain.proceed()
+                    }
                     installedLoaders.add(key)
                 }.getOrElse {
                     HLog.e("$TAG Hook 朋友圈广告信息失败: ${it.message}", it)

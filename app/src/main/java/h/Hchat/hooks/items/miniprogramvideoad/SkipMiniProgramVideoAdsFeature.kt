@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.miniprogramvideoad
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
@@ -68,17 +67,16 @@ class SkipMiniProgramVideoAdsFeature : BaseFeature() {
                     return false
                 }
                 return runCatching {
-                    HookRegistry.get().hook(subscribeHandler, object : MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (param.args.getOrNull(0) != EVENT_VIDEO_TIME_UPDATE) return
-                            if (!isEnabled(context)) return
-                            val payload = param.args.getOrNull(1) as? String ?: return
-                            val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                            json.put("position", 60)
-                            json.put("duration", 1)
-                            param.args[1] = json.toString()
+                    HookRegistry.get().intercept(subscribeHandler, ID) { chain ->
+                        if (chain.getArg(0) != EVENT_VIDEO_TIME_UPDATE || !isEnabled(context)) {
+                            return@intercept chain.proceed()
                         }
-                    })
+                        val payload = chain.getArg(1) as? String ?: return@intercept chain.proceed()
+                        val json = runCatching { JSONObject(payload) }.getOrNull() ?: return@intercept chain.proceed()
+                        json.put("position", 60)
+                        json.put("duration", 1)
+                        chain.proceed(arrayOf(chain.getArg(0), json.toString(), chain.getArg(2), chain.getArg(3)))
+                    }
                     installedLoaders.add(loaderKey)
                     true
                 }.getOrElse {

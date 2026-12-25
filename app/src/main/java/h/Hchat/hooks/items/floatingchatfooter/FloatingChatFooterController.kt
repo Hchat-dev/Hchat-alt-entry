@@ -489,7 +489,14 @@ internal class FloatingChatFooterController(
             if (hasReappliedNativeInputBackground(refs)) return false
             if (appPanelShownNow && (now - lastAppPanelInnerScanMs) >= APP_PANEL_INNER_SCAN_INTERVAL_MS) {
                 lastAppPanelInnerScanMs = now
-                cleanAppPanelDescendants(bottomPanel, context.resources.displayMetrics.density, isDarkState, -1)
+                cleanAppPanelDescendants(
+                    bottomPanel = bottomPanel,
+                    backdropSource = refs.chattingContent,
+                    config = config,
+                    density = context.resources.displayMetrics.density,
+                    isDark = isDarkState,
+                    cardBottomLocalPx = -1
+                )
             }
         }
         return true
@@ -1409,7 +1416,14 @@ internal class FloatingChatFooterController(
         }
 
         val cardBottomLocalPx = bottomPanel.height - (insetBottomDp * density).roundToInt()
-        cleanAppPanelDescendants(bottomPanel, density, isDarkState, cardBottomLocalPx)
+        cleanAppPanelDescendants(
+            bottomPanel = bottomPanel,
+            backdropSource = refs.chattingContent,
+            config = config,
+            density = density,
+            isDark = isDarkState,
+            cardBottomLocalPx = cardBottomLocalPx
+        )
         lastAppPanelInnerScanMs = SystemClock.uptimeMillis()
     }
 
@@ -1434,6 +1448,8 @@ internal class FloatingChatFooterController(
 
     private fun cleanAppPanelDescendants(
         bottomPanel: ViewGroup,
+        backdropSource: ViewGroup?,
+        config: FloatingChatFooterConfig,
         density: Float,
         isDark: Boolean,
         cardBottomLocalPx: Int
@@ -1441,14 +1457,30 @@ internal class FloatingChatFooterController(
         val panelW = bottomPanel.width
         val maxDividerPx = (2.5f * density).roundToInt().coerceAtLeast(2)
         val tileMinPx = (40f * density).roundToInt()
-        val tileMaxPx = (80f * density).roundToInt()
-        val tileCornerPx = 14f * density
+        val tileMaxPx = (82f * density).roundToInt()
         val minDotBottomGapPx = (10f * density).roundToInt()
         var panelTopInWin = 0
         if (cardBottomLocalPx > 0) {
             bottomPanel.getLocationInWindow(tmpLoc)
             panelTopInWin = tmpLoc[1]
         }
+
+        val tileCornerDp = (config.appPanelCornerRadius * 0.72f).roundToInt().coerceIn(8, 24)
+        val tileStyle = LiquidGlassCardStyle(
+            glassEnabled = config.appPanelLiquidGlass,
+            cornerRadiusDp = tileCornerDp,
+            blurRadiusDp = config.appPanelBlurRadius,
+            bgAlpha = config.appPanelBgAlpha,
+            refractionDp = 0,
+            dispersion = false,
+            isDark = isDark,
+            insetLeftDp = 4,
+            insetTopDp = 4,
+            insetRightDp = 4,
+            insetBottomDp = 4,
+            shadowEnabled = true,
+            uniformWhiteBorder = true
+        )
 
         fun keepDotInsideCard(dotView: View) {
             if (cardBottomLocalPx <= 0 || dotView.height <= 0) return
@@ -1467,13 +1499,40 @@ internal class FloatingChatFooterController(
             }
         }
 
+        fun applyLiquidTile(tileView: View) {
+            val curBg = tileView.background
+            if (curBg is LiquidGlassCardDrawable) {
+                curBg.updateStyle(tileStyle)
+                return
+            }
+            saveAppPanelInnerBgIfNeeded(tileView)
+            val pl = tileView.paddingLeft
+            val pt = tileView.paddingTop
+            val pr = tileView.paddingRight
+            val pb = tileView.paddingBottom
+            if (tileView.elevation != 0f) tileView.elevation = 0f
+            tileView.background = LiquidGlassCardDrawable(
+                hostViewRef = WeakReference(tileView),
+                initialBackdropSourceRef = backdropSource?.let(::WeakReference),
+                initialStyle = tileStyle,
+                density = density
+            )
+            tileView.setPadding(pl, pt, pr, pb)
+            tileView.setTag(APP_PANEL_TILE_BG_TAG_ID, true)
+            (tileView.parent as? ViewGroup)?.let { p ->
+                setClipDisabled(p)
+                (p.parent as? ViewGroup)?.let(::setClipDisabled)
+            }
+        }
+
         fun walk(v: View, depth: Int) {
-            if (depth > 8 || v.visibility != View.VISIBLE) return
+            if (depth > 12 || v.visibility != View.VISIBLE) return
             val clsName = v.javaClass.name
             if (clsName.contains("DotView", ignoreCase = true) ||
                 clsName.contains("PageIndicator", ignoreCase = true)
             ) {
                 keepDotInsideCard(v)
+                return
             }
             if (v !is ViewGroup && v !is TextView && v !is ImageView) {
                 val isLine = v.height in 1..maxDividerPx && (panelW <= 0 || v.width >= panelW * 0.4f)
@@ -1484,22 +1543,37 @@ internal class FloatingChatFooterController(
                 }
             }
             val bg = v.background
-            if (bg != null && bg !is LiquidGlassCardDrawable && !isTransparentDrawable(bg)) {
-                val isSquareTile = v.width in tileMinPx..tileMaxPx &&
-                    v.height in tileMinPx..tileMaxPx &&
-                    kotlin.math.abs(v.width - v.height) <= (12f * density).roundToInt()
-                if (isSquareTile) {
-                    if (v.getTag(APP_PANEL_TILE_BG_TAG_ID) != isDark) {
-                        saveAppPanelInnerBgIfNeeded(v)
-                        val pl = v.paddingLeft
-                        val pt = v.paddingTop
-                        val pr = v.paddingRight
-                        val pb = v.paddingBottom
-                        v.background = createAppPanelTileDrawable(isDark, tileCornerPx, density)
-                        v.setPadding(pl, pt, pr, pb)
-                        v.setTag(APP_PANEL_TILE_BG_TAG_ID, isDark)
+            val isSquareTile = v !is TextView &&
+                v.width in tileMinPx..tileMaxPx &&
+                v.height in tileMinPx..tileMaxPx &&
+                kotlin.math.abs(v.width - v.height) <= (12f * density).roundToInt()
+
+            if (isSquareTile && bg != null && !isTransparentDrawable(bg)) {
+                applyLiquidTile(v)
+                // If this tile is a ViewGroup wrapping an inner white background view of the same size,
+                // strip the inner solid background while preserving the foreground icon ImageView drawable.
+                if (v is ViewGroup) {
+                    for (i in 0 until v.childCount) {
+                        val child = v.getChildAt(i)
+                        val cbg = child.background
+                        if (cbg != null && cbg !is LiquidGlassCardDrawable && !isTransparentDrawable(cbg) &&
+                            child.width >= v.width * 0.75f && child.height >= v.height * 0.75f
+                        ) {
+                            saveAppPanelInnerBgIfNeeded(child)
+                            val cpl = child.paddingLeft
+                            val cpt = child.paddingTop
+                            val cpr = child.paddingRight
+                            val cpb = child.paddingBottom
+                            child.background = null
+                            child.setPadding(cpl, cpt, cpr, cpb)
+                        }
                     }
-                } else if (v is ViewGroup && (panelW <= 0 || v.width == 0 || v.width >= panelW * 0.45f)) {
+                }
+                return
+            }
+
+            if (bg != null && bg !is LiquidGlassCardDrawable && !isTransparentDrawable(bg)) {
+                if (v is ViewGroup && (panelW <= 0 || v.width == 0 || v.width >= panelW * 0.45f)) {
                     saveAppPanelInnerBgIfNeeded(v)
                     val pl = v.paddingLeft
                     val pt = v.paddingTop
@@ -1530,20 +1604,6 @@ internal class FloatingChatFooterController(
                 right = view.paddingRight,
                 bottom = view.paddingBottom
             )
-        }
-    }
-
-    private fun createAppPanelTileDrawable(isDark: Boolean, cornerPx: Float, density: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerPx
-            if (isDark) {
-                setColor(AndroidColor.argb(66, 255, 255, 255))
-                setStroke((0.75f * density).roundToInt().coerceAtLeast(1), AndroidColor.argb(46, 255, 255, 255))
-            } else {
-                setColor(AndroidColor.argb(148, 255, 255, 255))
-                setStroke((0.75f * density).roundToInt().coerceAtLeast(1), AndroidColor.argb(210, 255, 255, 255))
-            }
         }
     }
 

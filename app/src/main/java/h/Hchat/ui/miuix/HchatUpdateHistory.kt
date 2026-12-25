@@ -10,6 +10,22 @@ internal data class HchatUpdateHistoryEntry(
  */
 internal val HCHAT_UPDATE_HISTORY: List<HchatUpdateHistoryEntry> = listOf(
     HchatUpdateHistoryEntry(
+        "6.88",
+        listOf(
+            "修复复读带引用消息时丢失引用内容的问题",
+            "修复僵尸粉检测一直显示“检测接口定位中”的问题",
+            "优化微信 8.0.81 引用消息及 XML 消息发送兼容性"
+        )
+    ),
+    HchatUpdateHistoryEntry(
+        "6.87",
+        listOf(
+            "新增高级置顶功能",
+            "消息气泡液态玻璃支持红包、转账及语音转文字",
+            "修复自动回复、好友请求自动通过可能收不到新消息的问题"
+        )
+    ),
+    HchatUpdateHistoryEntry(
         "6.86",
         listOf(
             "新增液态玻璃美化界面功能",

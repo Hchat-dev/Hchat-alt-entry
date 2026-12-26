@@ -10,6 +10,15 @@ internal data class HchatUpdateHistoryEntry(
  */
 internal val HCHAT_UPDATE_HISTORY: List<HchatUpdateHistoryEntry> = listOf(
     HchatUpdateHistoryEntry(
+        "6.89",
+        listOf(
+            "新增 LSPosed 静态作用域支持，模块作用域仅显示并作用于微信",
+            "优化液态玻璃美化：统一圆角白边与柔和阴影，新增加号面板液态玻璃及图标圆角效果",
+            "同步首页列表栏液态玻璃优化，修复切页、滚动及进出聊天后效果丢失或资料卡跳动",
+            "修复半屏聊天时美化视图卸载可能导致的闪退问题"
+        )
+    ),
+    HchatUpdateHistoryEntry(
         "6.88",
         listOf(
             "修复复读带引用消息时丢失引用内容的问题",

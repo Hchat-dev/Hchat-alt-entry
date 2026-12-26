@@ -3,18 +3,22 @@ package h.Hchat.hooks.items.fakevoiceduration
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
+import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
 
-class FakeVoiceDurationFeature : BaseFeature() {
+class FakeVoiceDurationFeature : LiveHookFeature(
+    FakeVoiceDurationSettings.PREFS_NAME,
+    FakeVoiceDurationSettings.KEY_ENABLE
+) {
     private var runtime: FakeVoiceDurationRuntime? = null
 
     override fun featureId(): String = ID
@@ -23,19 +27,31 @@ class FakeVoiceDurationFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(FakeVoiceDurationSettingsProvider())
-    }
-
-    override fun onFeatureInstall(context: FeatureContext) {
-        runtime = FakeVoiceDurationRuntime(context, ::logFeatureError)
-        scheduleInstall()
         subscribe(Events.DexReady::class.java) {
-            scheduleInstall()
+            if (isEnabled(context.hostContext())) scheduleInstall(context)
         }
     }
 
-    private fun scheduleInstall() {
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext): Boolean {
+        val current = FakeVoiceDurationRuntime(context.hostContext(), context.hostClassLoader(), ::logFeatureError)
+        runtime = current
+        if (!current.install()) {
+            scheduleInstall(context)
+        }
+        return true
+    }
+
+    override fun onHooksDisabled(context: FeatureContext) {
+        DexInstallScheduler.cancel(ID)
+        runtime = null
+    }
+
+    private fun scheduleInstall(context: FeatureContext) {
         DexInstallScheduler.schedule(ID, name(), stage = DexInstallScheduler.Stage.BRIDGE) {
-            runtime?.install() == true
+            if (!isEnabled(context.hostContext())) return@schedule true
+            runtime?.install(context.dexKitBridge()) == true
         }
     }
 
@@ -57,6 +73,10 @@ class FakeVoiceDurationFeature : BaseFeature() {
         }
 
         @JvmStatic
+        fun installCached(context: Context, loader: ClassLoader): Boolean =
+            FakeVoiceDurationRuntime(context, loader) { msg, err -> HLog.e("[Hchat:$ID] $msg", err) }.install()
+
+        @JvmStatic
         fun durationMillis(context: Context?): Int {
             if (context == null) return FakeVoiceDurationSettings.DEFAULT_DURATION_SECONDS * 1000
             val sp = HchatStorage.preferences(context, FakeVoiceDurationSettings.PREFS_NAME)
@@ -73,24 +93,25 @@ class FakeVoiceDurationFeature : BaseFeature() {
 }
 
 private class FakeVoiceDurationRuntime(
-    private val context: FeatureContext,
+    private val hostContext: Context,
+    private val hostClassLoader: ClassLoader,
     private val logger: (String, Throwable?) -> Unit
 ) {
     private val methodPrefs = DexMethodCache.prefs(
-        context.hostContext(),
+        hostContext,
         "Hchat_fake_voice_duration_recorder_method_cache"
     )
     @Volatile private var installed = false
 
     @Synchronized
-    fun install(): Boolean {
+    fun install(bridge: DexKitBridge? = null): Boolean {
         if (installed) return true
         return runCatching {
-            val method = locateRecorderDurationMethod() ?: return false
+            val method = locateRecorderDurationMethod(bridge) ?: return false
             HookRegistry.get().intercept(method, "fake_voice_duration.recorder_duration") { chain ->
                 val replacement = runCatching {
-                    if (FakeVoiceDurationFeature.isEnabled(context.hostContext())) {
-                        FakeVoiceDurationFeature.durationMillis(context.hostContext()).toLong()
+                    if (FakeVoiceDurationFeature.isEnabled(hostContext)) {
+                        FakeVoiceDurationFeature.durationMillis(hostContext).toLong()
                     } else null
                 }.onFailure { HLog.e("伪造语音时长前置回调失败", it) }.getOrNull()
                 replacement ?: chain.proceed()
@@ -103,17 +124,18 @@ private class FakeVoiceDurationRuntime(
         }
     }
 
-    private fun locateRecorderDurationMethod(): Method? {
+    private fun locateRecorderDurationMethod(bridge: DexKitBridge?): Method? {
         val runtimeKey = methodCacheKey()
         DexMethodCache.load(
             methodPrefs,
             runtimeKey,
-            context.hostClassLoader(),
+            hostClassLoader,
             CACHE_RECORDER_DURATION
         )?.takeIf { isRecorderDurationMethod(it) }?.let { return it }
+        if (bridge == null) return null
 
         val candidates = runCatching {
-            context.dexKitBridge().findMethod(
+            bridge.findMethod(
                 FindMethod().apply {
                     matcher(
                         MethodMatcher().apply {
@@ -122,7 +144,7 @@ private class FakeVoiceDurationRuntime(
                     )
                 }
             ).mapNotNull { data ->
-                runCatching { data.getMethodInstance(context.hostClassLoader()).declaringClass }.getOrNull()
+                runCatching { data.getMethodInstance(hostClassLoader).declaringClass }.getOrNull()
             }.distinctBy { it.name }
                 .flatMap { KavaReflector.declaredMethods(it) }
                 .filter { isRecorderDurationMethod(it) }
@@ -151,7 +173,7 @@ private class FakeVoiceDurationRuntime(
     }
 
     private fun methodCacheKey(): String {
-        return DexMethodCache.runtimeKey(context.hostContext(), context.hostClassLoader())
+        return DexMethodCache.runtimeKey(hostContext, hostClassLoader)
     }
 
     companion object {

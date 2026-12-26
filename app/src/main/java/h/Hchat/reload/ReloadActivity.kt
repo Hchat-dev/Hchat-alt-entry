@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import h.Hchat.BuildConfig
 import h.Hchat.preferences.ReloadPolicy
 import h.Hchat.ui.miuix.ActionRow
 import h.Hchat.ui.miuix.HchatMiuixTheme
@@ -48,6 +49,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.coroutines.resume
 
+private const val WECHAT_PACKAGE = "com.tencent.mm"
+
 class ReloadActivity : ComponentActivity() {
     private var refresh by mutableStateOf(0)
 
@@ -62,7 +65,7 @@ class ReloadActivity : ComponentActivity() {
                         Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)
                             .systemBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 18.dp)
                     ) {
-                        Text("热重载管理", Modifier.padding(horizontal = 24.dp), fontSize = 26.sp)
+                        Text("API 102 控制台", Modifier.padding(horizontal = 24.dp), fontSize = 26.sp)
                         if (connected.isEmpty()) {
                             SmallTitle("正在等待框架连接，请确认 Hchat 已启用且框架支持 API 102。")
                         }
@@ -81,27 +84,65 @@ class ReloadActivity : ComponentActivity() {
 
 private data class Snapshot(
     val name: String,
+    val capabilities: String,
     val remote: Boolean,
+    val remoteFilesCount: Int,
+    val scope: List<String>,
     val main: Boolean,
     val appBrand: Boolean,
+    val sampling: Boolean,
     val targets: List<HookedTarget>
 )
 
 private fun XposedService.snapshot(): Snapshot {
     check(apiVersion >= XposedService.API_102) { "框架服务版本低于 102" }
-    val preferences = if (frameworkProperties and XposedService.PROP_CAP_REMOTE != 0L) {
-        getRemotePreferences(ReloadPolicy.GROUP)
-    } else null
+    val props = frameworkProperties
+    val hasRemote = (props and XposedService.PROP_CAP_REMOTE) != 0L
+    val hasSystem = (props and XposedService.PROP_CAP_SYSTEM) != 0L
+    val hasProtection = (props and XposedService.PROP_RT_API_PROTECTION) != 0L
+    val caps = buildList {
+        if (hasRemote) add("远程配置/文件")
+        if (hasProtection) add("API保护")
+        if (hasSystem) add("SystemServer")
+    }.ifEmpty { listOf("基础能力") }.joinToString(" · ")
+    val preferences = if (hasRemote) runCatching { getRemotePreferences(ReloadPolicy.GROUP) }.getOrNull() else null
+    val remoteFilesCount = if (hasRemote) runCatching { listRemoteFiles().size }.getOrDefault(0) else 0
+    val currentScope = runCatching { scope.sorted() }.getOrDefault(emptyList())
     return Snapshot(
-        "$frameworkName $frameworkVersion · API $apiVersion", preferences != null,
-        preferences?.getBoolean(ReloadPolicy.MAIN, true) ?: true,
-        preferences?.getBoolean(ReloadPolicy.APP_BRAND, true) ?: true,
-        runningTargets.filter { target ->
+        name = "$frameworkName $frameworkVersion ($frameworkVersionCode) · API $apiVersion",
+        capabilities = caps,
+        remote = preferences != null,
+        remoteFilesCount = remoteFilesCount,
+        scope = currentScope,
+        main = preferences?.getBoolean(ReloadPolicy.MAIN, true) ?: true,
+        appBrand = preferences?.getBoolean(ReloadPolicy.APP_BRAND, true) ?: true,
+        sampling = preferences?.getBoolean(ReloadPolicy.SAMPLING, false) ?: false,
+        targets = runningTargets.filter { target ->
             val process = target.processName
-            process.startsWith("com.tencent.mm") && (':' !in process || process.substringAfter(':').startsWith("appbrand"))
-        }
-            .sortedBy { it.processName }
+            process.startsWith(WECHAT_PACKAGE) && (':' !in process || process.substringAfter(':').startsWith("appbrand"))
+        }.sortedBy { it.processName }
     )
+}
+
+private suspend fun XposedService.requestWeChatScope(): String {
+    val result = withTimeoutOrNull(30_000) {
+        suspendCancellableCoroutine<String> { continuation ->
+            requestScope(listOf(WECHAT_PACKAGE), object : XposedService.OnScopeEventListener {
+                override fun onScopeRequestApproved(approved: List<String>) {
+                    if (continuation.isActive) {
+                        continuation.resume("作用域已批准：${approved.joinToString(", ")}")
+                    }
+                }
+
+                override fun onScopeRequestFailed(message: String) {
+                    if (continuation.isActive) {
+                        continuation.resume("作用域申请未通过：$message")
+                    }
+                }
+            })
+        }
+    }
+    return result ?: "等待作用域审批超时，请手动在框架管理器中勾选微信"
 }
 
 private suspend fun XposedService.reload(target: HookedTarget): String {
@@ -115,7 +156,9 @@ private suspend fun XposedService.reload(target: HookedTarget): String {
     val extras = Bundle().apply { putParcelable(ReloadFeedback.REPLY, reply) }
     val result = withTimeoutOrNull(15_000) {
         suspendCancellableCoroutine<HotReloadResult> { continuation ->
-            hotReloadModule(target, extras) { _, result -> continuation.resume(result) }
+            hotReloadModule(target, extras) { _, result ->
+                if (continuation.isActive) continuation.resume(result)
+            }
         }
     } ?: return "等待结果超时，请刷新进程列表"
     val detail = if (result.status() == HotReloadResult.Status.SUCCEEDED || result.status() == HotReloadResult.Status.FAILED) {
@@ -158,25 +201,32 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
         check(service.getRemotePreferences(ReloadPolicy.GROUP).edit().putBoolean(key, enabled).commit()) {
             "保存远程设置失败，请重新连接框架"
         }
-        "设置已保存"
+        "远程设置已同步"
     }
     LaunchedEffect(refresh) { run { "" } }
     SmallTitle(current?.name ?: "框架服务")
     SettingsCard {
-        ActionRow("刷新进程列表", if (busy) "正在处理…" else status.ifEmpty { "仅显示微信主进程及小程序进程" }) {
+        ActionRow("刷新框架与进程状态", if (busy) "正在处理…" else status.ifEmpty { "当前模块版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" }) {
             run { "" }
         }
         val snapshot = current ?: return@SettingsCard
         InsetDivider()
+        InfoRow("框架特性", "${snapshot.capabilities}${if (snapshot.remote) " · 远程文件 ${snapshot.remoteFilesCount}" else ""}")
+        InsetDivider()
+        val hasWeChatScope = snapshot.scope.any { it == WECHAT_PACKAGE || it.startsWith("$WECHAT_PACKAGE.") }
+        if (hasWeChatScope) {
+            InfoRow("模块作用域", snapshot.scope.joinToString(", "))
+        } else {
+            ActionRow("申请启用微信作用域", "当前未勾选 $WECHAT_PACKAGE，点击向框架发起作用域授权") {
+                run { service.requestWeChatScope() }
+            }
+        }
+        InsetDivider()
         if (snapshot.remote) {
-            SwitchRow(snapshot.main, "允许主进程调试", "仍需在微信内预约下一次启动，完整模式需重启", !busy) {
-                save(ReloadPolicy.MAIN, it)
+            SwitchRow(snapshot.sampling, "全局开启 Hook 性能采样", "每 64 次抽样一次，默认关闭", !busy) {
+                save(ReloadPolicy.SAMPLING, it)
             }
-            InsetDivider()
-            SwitchRow(snapshot.appBrand, "允许小程序热重载", "只允许已初始化且可安全退出的进程", !busy) {
-                save(ReloadPolicy.APP_BRAND, it)
-            }
-        } else InfoRow("远程设置", "当前框架不支持，沿用本地规则")
+        } else InfoRow("远程设置", "当前框架不支持 PROP_CAP_REMOTE")
     }
     val snapshot = current ?: return
     if (lastReport.isNotEmpty()) {
@@ -185,14 +235,28 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
             Text(lastReport, Modifier.padding(16.dp), color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp)
         }
     }
+    val reloadable = snapshot.targets.filter { target ->
+        target.state == HookedTarget.State.STALE || target.state == HookedTarget.State.FAILED
+    }
     SmallTitle("已加载 Hchat 的进程 · ${snapshot.targets.size}")
     SettingsCard {
+        if (reloadable.isNotEmpty() && !busy) {
+            ActionRow("一键重载全部待更新进程 (${reloadable.size})", "按顺序触发 API 102 热重载并汇总恢复报告") {
+                run {
+                    val reports = reloadable.map { target ->
+                        val title = "${if (target.processName == WECHAT_PACKAGE) "微信主进程" else target.processName} · PID ${target.pid}"
+                        "$title\n${service.reload(target)}"
+                    }
+                    withContext(Dispatchers.Main) { lastReport = reports.joinToString("\n\n") }
+                    "已完成 ${reloadable.size} 个进程的重载请求"
+                }
+            }
+            InsetDivider()
+        }
         if (snapshot.targets.isEmpty()) InfoRow("暂无进程", "启动微信后刷新")
         snapshot.targets.forEachIndexed { index, target ->
             if (index > 0) InsetDivider()
-            val main = ':' !in target.processName
-            val allowed = if (main) snapshot.main else snapshot.appBrand
-            val name = if (target.processName == "com.tencent.mm") "微信主进程" else target.processName
+            val name = if (target.processName == WECHAT_PACKAGE) "微信主进程" else target.processName
             val title = "$name · PID ${target.pid}"
             val state = when (target.state) {
                 HookedTarget.State.UP_TO_DATE -> "已是最新"
@@ -200,8 +264,8 @@ private fun FrameworkPanel(service: XposedService, refresh: Int) {
                 HookedTarget.State.STALE -> "仍在使用旧版本"
                 HookedTarget.State.FAILED -> "上次重载未完成"
             }
-            val label = "版本 ${target.loadedVersionCode} · $state"
-            if (allowed && !busy && (target.state == HookedTarget.State.STALE || target.state == HookedTarget.State.FAILED)) {
+            val label = "版本 ${target.loadedVersionCode} / ${BuildConfig.VERSION_CODE} · $state"
+            if (!busy && (target.state == HookedTarget.State.STALE || target.state == HookedTarget.State.FAILED)) {
                 ActionRow(title, "$label · 点击请求重载") {
                     run {
                         val result = service.reload(target)

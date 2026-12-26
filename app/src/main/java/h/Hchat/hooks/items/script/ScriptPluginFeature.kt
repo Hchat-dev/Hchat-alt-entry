@@ -27,6 +27,10 @@ class ScriptPluginFeature : BaseFeature() {
         }
     }
 
+    override fun onFeatureDestroy(context: FeatureContext) {
+        ScriptPluginRuntime.destroyForHotReload()
+    }
+
     private fun scheduleDexHooks(context: FeatureContext) {
         DexInstallScheduler.schedule(
             "shared:finder_feed_detail",

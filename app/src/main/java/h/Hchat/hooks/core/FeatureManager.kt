@@ -93,6 +93,15 @@ class FeatureManager {
         DexInstallScheduler.cancelAll()
         // 先使旧安装租约失效，不等待后台定位，也不允许销毁后重新挂钩。
         HookRegistry.get().unhookAll()
+        destroyFeaturesOnly(context)
+    }
+
+    fun destroyForHotReload(context: FeatureContext) {
+        DexInstallScheduler.cancelAll()
+        destroyFeaturesOnly(context)
+    }
+
+    private fun destroyFeaturesOnly(context: FeatureContext) {
         for (i in installedFeatures.size - 1 downTo 0) {
             val feature = installedFeatures[i]
             try {

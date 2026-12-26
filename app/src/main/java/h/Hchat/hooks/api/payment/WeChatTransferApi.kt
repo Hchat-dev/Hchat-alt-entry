@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.payment
 
-import h.Hchat.hooks.core.MethodHook
 import android.os.Handler
 import android.os.Looper
 import h.Hchat.dexkit.DexFinder
@@ -133,18 +132,21 @@ class WeChatTransferApi(
         if (queryHookInstalled) return true
         val method = dexFinder?.transferQueryResponseMethod ?: return false
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val callback = pendingQueries.remove(param.thisObject) ?: return
+            HookRegistry.get().intercept(method, "api.transfer.query_response") { chain ->
+                val result = chain.proceed()
+                val callback = pendingQueries.remove(chain.thisObject)
+                if (callback != null) {
+                    val args = chain.args
                     callback(
                         QueryResult(
-                            errorCode = (param.args.getOrNull(0) as? Number)?.toInt() ?: -1,
-                            errorMessage = param.args.getOrNull(1) as? String ?: "",
-                            response = param.args.getOrNull(2) as? JSONObject
+                            errorCode = (args.getOrNull(0) as? Number)?.toInt() ?: -1,
+                            errorMessage = args.getOrNull(1) as? String ?: "",
+                            response = args.getOrNull(2) as? JSONObject
                         )
                     )
                 }
-            })
+                result
+            }
             queryHookInstalled = true
             true
         }.getOrElse {

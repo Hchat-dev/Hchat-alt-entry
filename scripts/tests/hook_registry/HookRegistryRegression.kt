@@ -7,14 +7,16 @@ import h.Hchat.hooks.core.ReloadReport
 import h.Hchat.hooks.core.MethodHook
 import h.Hchat.utils.HLog
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
+import java.lang.reflect.Method
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 private class Handle(
-    private val method: Executable,
+    private val method: Executable?,
     private val slot: String?,
     val callback: XposedInterface.Hooker
 ) : XposedInterface.HookHandle {
@@ -37,6 +39,7 @@ private class Handle(
 
 private class Framework : XposedInterface {
     val failures = mutableListOf<Throwable>()
+    val deoptimized = mutableListOf<Executable>()
     var priority: Int? = null
     var failAfter: Int? = null
     var lastHandle: Handle? = null
@@ -46,7 +49,45 @@ private class Framework : XposedInterface {
         failures.add(error)
     }
 
-    override fun hook(method: Executable) = object : XposedInterface.HookBuilder {
+    override fun deoptimize(method: Executable): Boolean {
+        deoptimized.add(method)
+        return true
+    }
+
+    private class StubMethodInvoker(private val method: Method) : XposedInterface.Invoker<StubMethodInvoker, Method> {
+        private var type: XposedInterface.Invoker.Type? = null
+        override fun setType(value: XposedInterface.Invoker.Type) = apply { type = value }
+        override fun invoke(thisObject: Any?, vararg args: Any?): Any? {
+            check(type === XposedInterface.Invoker.Type.ORIGIN)
+            return method.invoke(thisObject, *args)
+        }
+        override fun invokeSpecial(thisObject: Any?, vararg args: Any?): Any? {
+            check(type === XposedInterface.Invoker.Type.ORIGIN)
+            return method.invoke(thisObject, *args)
+        }
+    }
+
+    override fun getInvoker(method: Method): XposedInterface.Invoker<*, Method> = StubMethodInvoker(method)
+
+    override fun <T : Any?> getInvoker(constructor: Constructor<T>): XposedInterface.CtorInvoker<T> {
+        return object : XposedInterface.CtorInvoker<T> {
+            private var type: XposedInterface.Invoker.Type? = null
+            override fun setType(value: XposedInterface.Invoker.Type) = apply { type = value }
+            override fun invoke(thisObject: Any?, vararg args: Any?): Any? = error("unused")
+            override fun invokeSpecial(thisObject: Any?, vararg args: Any?): Any? = error("unused")
+            override fun newInstance(vararg args: Any?): T {
+                check(type === XposedInterface.Invoker.Type.ORIGIN)
+                return constructor.newInstance(*args)
+            }
+            override fun <U : Any?> newInstanceSpecial(subClass: Class<U>, vararg args: Any?): U = error("unused")
+        }
+    }
+
+    override fun hookClassInitializer(origin: Class<*>) = buildHook(null)
+
+    override fun hook(method: Executable) = buildHook(method)
+
+    private fun buildHook(method: Executable?) = object : XposedInterface.HookBuilder {
         private var mode: XposedInterface.ExceptionMode? = null
         private var id: String? = null
         override fun setId(value: String) = apply { id = value }
@@ -340,6 +381,19 @@ fun main(args: Array<String>) {
     verifyChain(framework)
     verifyDiagnostics(registry)
     verifyLiveFeature(registry)
+    val info = registry.frameworkInfo()
+    check(info != null && info.apiVersion == XposedInterface.API_102 && info.supportsRemote && info.hasApiProtection)
+    check(registry.deoptimize(target) && registry.deoptimized() == 1 && framework.deoptimized.single() == target)
+    check(registry.invokeOrigin(target, "abcd", 2) == "cd")
+    check(registry.invokeSpecial(target, "abcd", 1) == "bcd")
+    check(registry.newInstanceOrigin(String::class.java.getConstructor(String::class.java), "ok") == "ok")
+    val clinit = registry.interceptClassInitializer(String::class.java, "clinit_test") { it.proceed() } as Handle
+    check(clinit.active && registry.hooks().any { it.nativeHook })
+    registry.unhook(clinit)
+    val batch = registry.interceptAllMethods(String::class.java, "substring", "sub_all") { it.proceed() }
+    check(batch.size == 2 && registry.hooks().all { it.nativeHook })
+    batch.forEach(registry::unhook)
+    check(registry.size() == 0)
     val method = String::class.java.getMethod("length")
     val callback = object : MethodHook() {}
     val permanent = registry.hook(method, object : MethodHook(XposedInterface.PRIORITY_HIGHEST) {}) as Handle

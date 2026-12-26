@@ -1,21 +1,22 @@
 package h.Hchat.hooks.items.autooriginal
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.util.concurrent.ConcurrentHashMap
 
-class AutoOriginalImageFeature : BaseFeature() {
-    private var runtime: AutoOriginalImageRuntime? = null
-
+class AutoOriginalImageFeature : LiveHookFeature(
+    AutoOriginalImageSettings.PREFS_NAME,
+    AutoOriginalImageSettings.KEY_ENABLE
+) {
     override fun featureId(): String = ID
 
     override fun name(): String = "自动勾选原图"
@@ -24,40 +25,40 @@ class AutoOriginalImageFeature : BaseFeature() {
         registerSettingsProvider(AutoOriginalImageSettingsProvider())
     }
 
-    override fun onFeatureInstall(context: FeatureContext) {
-        runtime = AutoOriginalImageRuntime(context)
-        runtime?.install()
-    }
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
 
-    override fun onFeatureDestroy(context: FeatureContext) {
-        runtime = null
-    }
+    override fun installHooks(context: FeatureContext): Boolean =
+        install(context.hostContext(), context.hostClassLoader())
 
     companion object {
         const val ID = "auto_original_image"
+
+        @JvmStatic
+        fun isEnabled(context: Context?): Boolean {
+            if (context == null) return false
+            return HchatStorage.preferences(context, AutoOriginalImageSettings.PREFS_NAME)
+                .getBoolean(AutoOriginalImageSettings.KEY_ENABLE, AutoOriginalImageSettings.DEFAULT_ENABLE)
+        }
+
+        @JvmStatic
+        fun install(context: Context?, classLoader: ClassLoader?): Boolean {
+            if (context == null || classLoader == null) return false
+            return AutoOriginalImageRuntime(context, classLoader).install()
+        }
     }
 }
 
 private class AutoOriginalImageRuntime(
-    private val context: FeatureContext
+    private val context: Context,
+    private val classLoader: ClassLoader
 ) {
-    private val prefs = HchatStorage.preferences(
-        context.hostContext(),
-        AutoOriginalImageSettings.PREFS_NAME
-    )
-    private val hookedMethods = ConcurrentHashMap.newKeySet<Method>()
-
     fun install(): Boolean {
         var installed = 0
         TARGET_CLASSES.forEach { className ->
-            val clazz = KavaReflector.loadClass(className, context.hostClassLoader()) ?: return@forEach
+            val clazz = KavaReflector.loadClass(className, classLoader) ?: return@forEach
             val method = KavaReflector.findDeclaredMethod(clazz, "onCreate", Bundle::class.java)
                 ?: return@forEach
-            if (hookedMethods.contains(method)) {
-                installed++
-            } else if (hookMethod(method)) {
-                installed++
-            }
+            if (hookMethod(method)) installed++
         }
         if (installed == 0) {
             HLog.e("$TAG 未找到图片发送页面 onCreate Hook 入口")
@@ -72,11 +73,7 @@ private class AutoOriginalImageRuntime(
         return runCatching {
             HookRegistry.get().intercept(method, "auto_original_image.on_create") { chain ->
                 runCatching {
-                    if (prefs.getBoolean(
-                            AutoOriginalImageSettings.KEY_ENABLE,
-                            AutoOriginalImageSettings.DEFAULT_ENABLE
-                        )
-                    ) {
+                    if (AutoOriginalImageFeature.isEnabled(context)) {
                         val activity = chain.thisObject as? Activity
                         val intent = activity?.intent
                         if (intent != null && isChatImageSend(intent)) {
@@ -87,7 +84,6 @@ private class AutoOriginalImageRuntime(
                 }.onFailure { HLog.e("自动发送原图前置回调失败", it) }
                 chain.proceed()
             }
-            hookedMethods.add(method)
             true
         }.getOrElse {
             HLog.e("$TAG 安装图片发送页面 Hook 失败: ${method.toGenericString()}", it)

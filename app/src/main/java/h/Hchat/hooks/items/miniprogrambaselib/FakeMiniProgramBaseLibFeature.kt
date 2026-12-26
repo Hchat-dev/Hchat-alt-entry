@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.miniprogrambaselib
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.BaseFeature
@@ -97,13 +96,17 @@ private class MiniProgramCompatibilityRuntime(
         return runCatching {
             val launchConstructor = locateLaunchConstructor() ?: return false
             locatePrivateOpenUrlMethod() ?: return false
-            HookRegistry.get().hook(launchConstructor, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!FakeMiniProgramBaseLibFeature.isEnabled(context.hostContext())) return
-                    if (param.args.size <= LIB_VERSION_ARG_INDEX) return
-                    param.args[LIB_VERSION_ARG_INDEX] = SPOOFED_LIB_VERSION
+            HookRegistry.get().intercept(launchConstructor, "${FakeMiniProgramBaseLibFeature.ID}.launch_ctor") { chain ->
+                if (!FakeMiniProgramBaseLibFeature.isEnabled(context.hostContext())) {
+                    return@intercept chain.proceed()
                 }
-            })
+                val args = chain.args.toTypedArray()
+                if (args.size <= LIB_VERSION_ARG_INDEX) {
+                    return@intercept chain.proceed()
+                }
+                args[LIB_VERSION_ARG_INDEX] = SPOOFED_LIB_VERSION
+                chain.proceed(args)
+            }
             installed = true
             true
         }.getOrElse {

@@ -45,12 +45,14 @@ const tests = [
         reloadFeature('moments', 'RemoveMomentsAdsFeature', 'remove_moments_ads', 'install'),
         reloadFeature('statuslimit', 'StatusTextLimitFeature', 'status_text_limit', 'install'),
         reloadFeature('miniprogramvideoad', 'SkipMiniProgramVideoAdsFeature', 'skip_mini_program_video_ads', 'install'),
+        reloadFeature('autooriginal', 'AutoOriginalImageFeature', 'auto_original_image', 'install'),
         reloadFeature('miniprogramsplashad', 'SkipGlobalMiniProgramSplashAdsFeature', 'skip_global_mini_program_splash_ads', 'installCached'),
         reloadFeature('fakelocation', 'FakeLocationFeature', 'fake_location', 'installCached'),
         reloadFeature('patblock', 'PatBlockFeature', 'disable_pat', 'installCached'),
         reloadFeature('typingreport', 'TypingReportBlockFeature', 'block_typing_report', 'installCached'),
         reloadFeature('callmedialimit', 'CallMediaLimitFeature', 'call_media_limit', 'installCached'),
         reloadFeature('fakescancamera', 'FakeScanCameraFeature', 'fake_scan_camera', 'installCached'),
+        reloadFeature('fakevoiceduration', 'FakeVoiceDurationFeature', 'fake_voice_duration', 'installCached'),
         'scripts/tests/hook_registry/HookRegistryRegression.kt'
     ]],
     ['delays', 'h.Hchat.hooks.items.script.DelayRegressionKt', [

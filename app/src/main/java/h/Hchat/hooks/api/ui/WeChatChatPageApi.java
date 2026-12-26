@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.ui;
 
-import h.Hchat.hooks.core.MethodHook;
 import android.app.Activity;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -230,14 +229,13 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    String talker = firstStringArg(param.args);
-                    if (TextUtils.isEmpty(talker)) return;
+            HookRegistry.get().intercept(method, "api.chat_page.start", chain -> {
+                String talker = firstStringArg(chain.getArgs().toArray());
+                if (!TextUtils.isEmpty(talker)) {
                     pendingTalker = talker;
                     dispatchEnter(talker, sourceOf(method));
                 }
+                return chain.proceed();
             });
             log("聊天页启动方法Hook: " + sourceOf(method));
             return 1;
@@ -251,15 +249,14 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    String talker = callStringMethod(param.thisObject, "getStringExtra", CHAT_USER);
-                    if (TextUtils.isEmpty(talker)) talker = pendingTalker;
-                    if (!TextUtils.isEmpty(talker)) {
-                        dispatchEnter(talker, sourceOf(method));
-                    }
+            HookRegistry.get().intercept(method, "api.chat_page.fragment_enter", chain -> {
+                Object result = chain.proceed();
+                String talker = callStringMethod(chain.getThisObject(), "getStringExtra", CHAT_USER);
+                if (TextUtils.isEmpty(talker)) talker = pendingTalker;
+                if (!TextUtils.isEmpty(talker)) {
+                    dispatchEnter(talker, sourceOf(method));
                 }
+                return result;
             });
             log("聊天页Fragment进入方法Hook: " + sourceOf(method));
             return 1;
@@ -273,16 +270,15 @@ public final class WeChatChatPageApi {
         if (method == null) return 0;
         try {
             KavaReflector.accessible(method);
-            HookRegistry.get().hook(method, new MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    String old = currentTalker;
-                    currentTalker = "";
-                    pendingTalker = "";
-                    if (!TextUtils.isEmpty(old)) {
-                        dispatch(ChatPageEvent.EXIT, old, sourceOf(method));
-                    }
+            HookRegistry.get().intercept(method, "api.chat_page.fragment_exit", chain -> {
+                Object result = chain.proceed();
+                String old = currentTalker;
+                currentTalker = "";
+                pendingTalker = "";
+                if (!TextUtils.isEmpty(old)) {
+                    dispatch(ChatPageEvent.EXIT, old, sourceOf(method));
                 }
+                return result;
             });
             log("聊天页Fragment退出方法Hook: " + sourceOf(method));
             return 1;

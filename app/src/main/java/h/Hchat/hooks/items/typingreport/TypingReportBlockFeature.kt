@@ -3,10 +3,10 @@ package h.Hchat.hooks.items.typingreport
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import org.luckypray.dexkit.DexKitBridge
@@ -15,7 +15,10 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-class TypingReportBlockFeature : BaseFeature() {
+class TypingReportBlockFeature : LiveHookFeature(
+    TypingReportBlockSettings.PREFS_NAME,
+    TypingReportBlockSettings.KEY_ENABLE
+) {
     private var hooker: TypingReportBlockHooker? = null
 
     override fun featureId(): String = ID
@@ -24,21 +27,31 @@ class TypingReportBlockFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(TypingReportBlockSettingsProvider())
-    }
-
-    override fun onFeatureInstall(context: FeatureContext) {
-        hooker = TypingReportBlockHooker(context.hostContext(), context.hostClassLoader(), ::logFeatureError)
-        if (hooker?.install() != true) {
-            scheduleInstall()
-        }
         subscribe(Events.DexReady::class.java) {
-            scheduleInstall()
+            if (isEnabled(context.hostContext())) scheduleInstall(context)
         }
     }
 
-    private fun scheduleInstall() {
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext): Boolean {
+        val current = TypingReportBlockHooker(context.hostContext(), context.hostClassLoader(), ::logFeatureError)
+        hooker = current
+        if (!current.install()) {
+            scheduleInstall(context)
+        }
+        return true
+    }
+
+    override fun onHooksDisabled(context: FeatureContext) {
+        DexInstallScheduler.cancel(ID)
+        hooker = null
+    }
+
+    private fun scheduleInstall(context: FeatureContext) {
         DexInstallScheduler.schedule(ID, name()) {
-            hooker?.install(context()?.dexKitBridge()) == true
+            if (!isEnabled(context.hostContext())) return@schedule true
+            hooker?.install(context.dexKitBridge()) == true
         }
     }
 

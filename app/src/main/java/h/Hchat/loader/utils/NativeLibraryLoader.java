@@ -126,10 +126,11 @@ public class NativeLibraryLoader {
             throw new IllegalStateException(message);
         }
         return LOADED_LIBRARIES.load(moduleClassLoader, soName,
-                () -> loadLibraryUncached(ctx, soName, libName, optional));
+                () -> loadLibraryUncached(ctx, moduleClassLoader, soName, libName, optional));
     }
 
-    private boolean loadLibraryUncached(Context ctx, String soName, String libName, boolean optional) {
+    private boolean loadLibraryUncached(Context ctx, ClassLoader moduleClassLoader, String soName,
+                                        String libName, boolean optional) {
         String moduleApk = getModuleApkPath();
         String abi = "arm64-v8a";
         String entryPath = "lib/" + abi + "/" + soName;
@@ -166,7 +167,21 @@ public class NativeLibraryLoader {
                         }
                         try {
                             System.load(destSo.getAbsolutePath());
+                            deleteOldVersions(cacheDir, soName, destSo);
+                            return true;
                         } catch (UnsatisfiedLinkError firstLoadError) {
+                            String msg = firstLoadError.getMessage();
+                            if (msg != null && msg.contains("already opened by ClassLoader")) {
+                                String loaderTag = Integer.toHexString(
+                                        System.identityHashCode(moduleClassLoader != null ? moduleClassLoader : NativeLibraryLoader.class.getClassLoader()));
+                                String reloadName = versionedLibraryName(soName, entry.getCrc(), loaderTag);
+                                File reloadSo = new File(cacheDir, reloadName);
+                                if (!isValidCachedLibrary(reloadSo, entry.getSize())) {
+                                    extractLibrary(apk, entry, cacheDir, reloadName, reloadSo);
+                                }
+                                System.load(reloadSo.getAbsolutePath());
+                                return true;
+                            }
                             if (!reusedCache) throw firstLoadError;
                             if (!destSo.delete()) {
                                 throw new IllegalStateException("无法删除损坏的 Native 缓存: " + destSo, firstLoadError);
@@ -178,9 +193,9 @@ public class NativeLibraryLoader {
                                 retryError.addSuppressed(firstLoadError);
                                 throw retryError;
                             }
+                            deleteOldVersions(cacheDir, soName, destSo);
+                            return true;
                         }
-                        deleteOldVersions(cacheDir, soName, destSo);
-                        return true;
                     }
                 }
             }
@@ -198,8 +213,12 @@ public class NativeLibraryLoader {
     }
 
     private String versionedLibraryName(String soName, long crc) {
+        return versionedLibraryName(soName, crc, null);
+    }
+
+    private String versionedLibraryName(String soName, long crc, String loaderTag) {
         int dot = soName.lastIndexOf('.');
-        String suffix = "-" + Long.toHexString(crc);
+        String suffix = "-" + Long.toHexString(crc) + (loaderTag != null ? "-" + loaderTag : "");
         if (dot <= 0) return soName + suffix;
         return soName.substring(0, dot) + suffix + soName.substring(dot);
     }

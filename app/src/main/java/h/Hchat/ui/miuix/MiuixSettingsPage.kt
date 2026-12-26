@@ -3959,7 +3959,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         RoundAvatarFeature.ID -> listOf("圆角头像", "圆形头像", "头像圆角", "头像弧度", "朋友圈头像", "公众号头像", "通知头像")
         ReloadSettingsProvider.ID -> listOf(
-            "主进程热重载", "热重载管理", "远程设置", "调试模式", "API 102", "Hook", "性能采样", "启动耗时", "缓存统计"
+            "主进程热重载", "热重载管理", "远程设置", "API 102", "Hook", "性能采样", "启动耗时", "缓存统计"
         )
         SettingsFeature.ID -> listOf(
             "设置入口",
@@ -9737,12 +9737,6 @@ internal fun SettingsEntryMiuixPage(
                         "长按微信右上角加号打开 Hchat 设置，重启微信后生效",
                         SettingsEntrySettings.DEFAULT_PLUS_LONG_PRESS_ENABLE
                     )
-                }
-            }
-            item { SmallTitle(text = "调试（实验性）") }
-            item {
-                SettingsCard {
-                    ActionRow("热重载", "已移至娱乐 → 调试，点此查看预约与性能诊断", onOpenReload)
                 }
             }
         }

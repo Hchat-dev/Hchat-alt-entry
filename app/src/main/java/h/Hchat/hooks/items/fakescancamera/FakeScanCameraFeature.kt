@@ -4,10 +4,10 @@ import android.app.Activity
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import org.luckypray.dexkit.DexKitBridge
@@ -15,7 +15,10 @@ import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
 
-class FakeScanCameraFeature : BaseFeature() {
+class FakeScanCameraFeature : LiveHookFeature(
+    FakeScanCameraSettings.PREFS_NAME,
+    FakeScanCameraSettings.KEY_ENABLE
+) {
     private var hooker: FakeScanCameraHooker? = null
 
     override fun featureId(): String = ID
@@ -24,21 +27,31 @@ class FakeScanCameraFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(FakeScanCameraSettingsProvider())
-    }
-
-    override fun onFeatureInstall(context: FeatureContext) {
-        hooker = FakeScanCameraHooker(context.hostContext(), context.hostClassLoader())
-        if (hooker?.install() != true) {
-            scheduleInstall()
-        }
         subscribe(Events.DexReady::class.java) {
-            scheduleInstall()
+            if (isEnabled(context.hostContext())) scheduleInstall(context)
         }
     }
 
-    private fun scheduleInstall() {
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext): Boolean {
+        val current = FakeScanCameraHooker(context.hostContext(), context.hostClassLoader())
+        hooker = current
+        if (!current.install()) {
+            scheduleInstall(context)
+        }
+        return true
+    }
+
+    override fun onHooksDisabled(context: FeatureContext) {
+        DexInstallScheduler.cancel(ID)
+        hooker = null
+    }
+
+    private fun scheduleInstall(context: FeatureContext) {
         DexInstallScheduler.schedule(ID, name(), priority = -100) {
-            hooker?.install(context()?.dexKitBridge()) == true
+            if (!isEnabled(context.hostContext())) return@schedule true
+            hooker?.install(context.dexKitBridge()) == true
         }
     }
 

@@ -12,7 +12,8 @@ internal data class HookInfo(
     val totalNanos: Long,
     val peakNanos: Long,
     val errors: Int,
-    val cooling: Boolean
+    val cooling: Boolean,
+    val nativeHook: Boolean = true
 )
 
 internal class HookMonitor(val owner: String, private val priority: Int, private val callback: Hooker) : Hooker, Runnable {
@@ -26,7 +27,7 @@ internal class HookMonitor(val owner: String, private val priority: Int, private
     @Volatile private var resumeAt = 0L
 
     @Synchronized
-    fun snapshot(name: String) = HookInfo(owner, name, priority, samples, total, peak, errors, cooling())
+    fun snapshot(name: String) = HookInfo(owner, name, priority, samples, total, peak, errors, cooling(), callback !is MethodHook)
 
     @Synchronized
     override fun run() {

@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.moments
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.ContentValues
 import android.content.SharedPreferences
 import android.database.Cursor
@@ -84,21 +83,24 @@ private class SnsAntiRecallHooker(
         for (method in KavaReflector.declaredMethods(dbClass)) {
             if (!isSnsWriteMethod(method) && !isSnsRawQueryMethod(method)) continue
             if (!hookedMethods.add(method)) continue
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    try {
-                        if (isSnsWriteMethod(method)) {
-                            handleSnsWrite(param.thisObject, param.args, isSnsUpdateMethod(method))
-                        } else if (isSnsRawQueryMethod(method)) {
-                            if (internalQuery.get() == true) return
-                            if (!isMomentAntiRecallEnabled()) return
-                            handleSnsQuery(param.args)
+            HookRegistry.get().intercept(
+                method,
+                "${SnsAntiRecallFeature.ID}.db.${method.name}(${method.parameterCount})"
+            ) { chain ->
+                val args = chain.args.toTypedArray()
+                try {
+                    if (isSnsWriteMethod(method)) {
+                        handleSnsWrite(chain.thisObject, args, isSnsUpdateMethod(method))
+                    } else if (isSnsRawQueryMethod(method)) {
+                        if (internalQuery.get() != true && isMomentAntiRecallEnabled()) {
+                            handleSnsQuery(args)
                         }
-                    } catch (e: Throwable) {
-                        HLog.e("[Hchat:SnsAntiRecall] Hook处理失败", e)
                     }
+                } catch (e: Throwable) {
+                    HLog.e("[Hchat:SnsAntiRecall] Hook处理失败", e)
                 }
-            })
+                chain.proceed(args)
+            }
             count++
         }
         return count

@@ -99,6 +99,10 @@ object DexInstallScheduler {
         state.installed.set(true)
     }
 
+    fun cancel(key: String) = synchronized(stateLock) {
+        states.remove(key)?.let(::cancelState)
+    }
+
     /** 不等待无法中断的 DexKit 调用；它返回后由旧代次租约拒绝后续挂钩。 */
     fun cancelAll() = synchronized(stateLock) {
         val previous = states.values.toList()

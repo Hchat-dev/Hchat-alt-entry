@@ -3,10 +3,10 @@ package h.Hchat.hooks.items.fakelocation
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
@@ -16,7 +16,10 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
-class FakeLocationFeature : BaseFeature() {
+class FakeLocationFeature : LiveHookFeature(
+    FakeLocationSettings.PREFS_NAME,
+    FakeLocationSettings.KEY_ENABLE
+) {
     private var hooker: FakeLocationHooker? = null
 
     override fun featureId(): String = ID
@@ -25,20 +28,29 @@ class FakeLocationFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(FakeLocationSettingsProvider())
+        subscribe(Events.DexReady::class.java) {
+            if (isEnabled(context.hostContext())) scheduleInstall(context)
+        }
     }
 
-    override fun onFeatureInstall(context: FeatureContext) {
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext): Boolean {
         hooker = FakeLocationHooker(context, ::logFeatureError)
-        scheduleInstall()
-        subscribe(Events.DexReady::class.java) { scheduleInstall() }
+        if (!installCached(context.hostContext(), context.hostClassLoader())) {
+            scheduleInstall(context)
+        }
+        return true
     }
 
-    override fun onFeatureDestroy(context: FeatureContext) {
+    override fun onHooksDisabled(context: FeatureContext) {
+        DexInstallScheduler.cancel(ID)
         hooker = null
     }
 
-    private fun scheduleInstall() {
+    private fun scheduleInstall(context: FeatureContext) {
         DexInstallScheduler.schedule(ID, name(), stage = DexInstallScheduler.Stage.BRIDGE) {
+            if (!isEnabled(context.hostContext())) return@schedule true
             hooker?.install() == true
         }
     }

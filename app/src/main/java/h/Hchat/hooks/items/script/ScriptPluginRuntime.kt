@@ -1620,6 +1620,10 @@ object ScriptPluginRuntime {
         }
     }
 
+    fun destroyForHotReload() {
+        runCatching { unloadAllPlugins() }
+    }
+
     @Synchronized
     private fun unloadAllPlugins(): Result<Unit> {
         return runCatching {

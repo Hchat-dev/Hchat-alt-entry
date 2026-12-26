@@ -47,10 +47,10 @@ fun main(args: Array<String>) {
     host.failure = null
     host.cacheMiss = null
     host.disabledKeys.clear()
-    host.enabled.addAll(listOf("remove_moments_ads", "skip_mini_program_video_ads", "skip_global_mini_program_splash_ads"))
-    host.enabled.addAll(listOf("call_media_limit", "fake_scan_camera"))
+    host.enabled.addAll(listOf("remove_moments_ads", "skip_mini_program_video_ads", "auto_original_image", "skip_global_mini_program_splash_ads"))
+    host.enabled.addAll(listOf("call_media_limit", "fake_scan_camera", "fake_voice_duration"))
     check(MainHotReload.install(host, loader))
-    check(host.attempts.size == 9 && host.attempts.toSet() == host.enabled)
+    check(host.attempts.size == 11 && host.attempts.toSet() == host.enabled)
     check(!MainHotReload.requested(host))
     println("PASS: main reload conflicts, cancellation, one-shot claims, global switches and isolated failures")
 }

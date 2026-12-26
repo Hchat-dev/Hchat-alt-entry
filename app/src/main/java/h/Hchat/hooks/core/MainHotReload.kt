@@ -1,9 +1,11 @@
 package h.Hchat.hooks.core
 
 import android.content.Context
+import h.Hchat.hooks.items.autooriginal.AutoOriginalImageFeature
 import h.Hchat.hooks.items.callmedialimit.CallMediaLimitFeature
 import h.Hchat.hooks.items.fakelocation.FakeLocationFeature
 import h.Hchat.hooks.items.fakescancamera.FakeScanCameraFeature
+import h.Hchat.hooks.items.fakevoiceduration.FakeVoiceDurationFeature
 import h.Hchat.hooks.items.hotupdate.DisableHotUpdateFeature
 import h.Hchat.hooks.items.miniprogramsplashad.SkipGlobalMiniProgramSplashAdsFeature
 import h.Hchat.hooks.items.miniprogramvideoad.SkipMiniProgramVideoAdsFeature
@@ -69,6 +71,9 @@ object MainHotReload {
         feature(SkipMiniProgramVideoAdsFeature.ID, { SkipMiniProgramVideoAdsFeature.isEnabled(context) }) {
             SkipMiniProgramVideoAdsFeature.install(context, loader)
         }
+        feature(AutoOriginalImageFeature.ID, { AutoOriginalImageFeature.isEnabled(context) }) {
+            AutoOriginalImageFeature.install(context, loader)
+        }
         feature(SkipGlobalMiniProgramSplashAdsFeature.ID, { SkipGlobalMiniProgramSplashAdsFeature.isEnabled(context) }) {
             SkipGlobalMiniProgramSplashAdsFeature.installCached(context, loader)
         }
@@ -86,6 +91,9 @@ object MainHotReload {
         }
         feature(FakeScanCameraFeature.ID, { FakeScanCameraFeature.isEnabled(context) }) {
             FakeScanCameraFeature.installCached(context, loader)
+        }
+        feature(FakeVoiceDurationFeature.ID, { FakeVoiceDurationFeature.isEnabled(context) }) {
+            FakeVoiceDurationFeature.installCached(context, loader)
         }
 
         if (report.complete) HLog.i("$TAG 主进程调试模式：${report.summary()}")

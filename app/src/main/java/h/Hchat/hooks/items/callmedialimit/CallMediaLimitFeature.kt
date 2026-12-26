@@ -3,10 +3,10 @@ package h.Hchat.hooks.items.callmedialimit
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.event.Events
-import h.Hchat.hooks.core.BaseFeature
 import h.Hchat.hooks.core.DexInstallScheduler
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
+import h.Hchat.hooks.core.LiveHookFeature
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
@@ -18,7 +18,10 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 
-class CallMediaLimitFeature : BaseFeature() {
+class CallMediaLimitFeature : LiveHookFeature(
+    CallMediaLimitSettings.PREFS_NAME,
+    CallMediaLimitSettings.KEY_ENABLE
+) {
     private var hooker: CallMediaLimitHooker? = null
 
     override fun featureId(): String = ID
@@ -27,22 +30,31 @@ class CallMediaLimitFeature : BaseFeature() {
 
     override fun onFeatureInit(context: FeatureContext) {
         registerSettingsProvider(CallMediaLimitSettingsProvider())
+        subscribe(Events.DexReady::class.java) {
+            if (isEnabled(context.hostContext())) scheduleInstall(context)
+        }
     }
 
-    override fun onFeatureInstall(context: FeatureContext) {
+    override fun enabled(context: FeatureContext): Boolean = isEnabled(context.hostContext())
+
+    override fun installHooks(context: FeatureContext): Boolean {
         hooker = CallMediaLimitHooker(
             context.hostContext(), context.hostClassLoader(), context.dexKitBridge(), ::logRuntimeError
         )
-        scheduleInstall()
-        subscribe(Events.DexReady::class.java) { scheduleInstall() }
+        if (!installCached(context.hostContext(), context.hostClassLoader())) {
+            scheduleInstall(context)
+        }
+        return true
     }
 
-    override fun onFeatureDestroy(context: FeatureContext) {
+    override fun onHooksDisabled(context: FeatureContext) {
+        DexInstallScheduler.cancel(ID)
         hooker = null
     }
 
-    private fun scheduleInstall() {
+    private fun scheduleInstall(context: FeatureContext) {
         DexInstallScheduler.schedule(ID, name()) {
+            if (!isEnabled(context.hostContext())) return@schedule true
             hooker?.install() == true
         }
     }

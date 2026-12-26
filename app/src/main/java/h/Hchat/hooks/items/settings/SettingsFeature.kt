@@ -25,7 +25,6 @@ class SettingsFeature : Feature {
         context.uiRegistry().registerProvider(SettingsEntryProvider())
         context.uiRegistry().registerProvider(PluginAgentEntryProvider())
         context.uiRegistry().registerProvider(CrashReportSettingsProvider())
-        context.uiRegistry().registerProvider(ReloadSettingsProvider())
     }
 
     @Throws(Throwable::class)
@@ -68,7 +67,7 @@ class SettingsFeature : Feature {
 }
 
 class ReloadSettingsProvider : SimpleFeatureSettingsProvider(
-    ID, "热重载", "调试模式、进程管理与性能诊断", FeatureSettingsProvider.CATEGORY_ENTERTAINMENT
+    ID, "热重载", "默认开启全量热重载、进程管理与性能诊断", FeatureSettingsProvider.CATEGORY_ENTERTAINMENT
 ) {
     companion object {
         const val ID = "hot_reload"

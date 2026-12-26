@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.conversationtabs
 
-import h.Hchat.hooks.core.MethodHook
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -84,19 +83,14 @@ internal object ConversationTabsEmptyFooterGuard {
             Int::class.javaPrimitiveType!!
         ) ?: return
         runCatching {
-            HookRegistry.get().hook(onLayout, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val list = param.thisObject as? ViewGroup ?: return
-                    if (!enabledProvider()) return
-                    runCatching { onBeforeLayout(list, param.args) }
-                }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val list = param.thisObject as? ViewGroup ?: return
-                    if (!enabledProvider()) return
-                    runCatching { onAfterLayout(list) }
-                }
-            })
+            HookRegistry.get().intercept(onLayout, "conversation_tabs.empty_footer_guard") { chain ->
+                val list = chain.thisObject as? ViewGroup
+                val active = list != null && enabledProvider()
+                if (active) runCatching { onBeforeLayout(list!!, chain.args.toTypedArray()) }
+                val result = chain.proceed()
+                if (active) runCatching { onAfterLayout(list!!) }
+                result
+            }
         }.onFailure {
             hookedClasses.remove(clazz)
             HLog.e("$TAG 安装空列表防下拉保护失败: $className", it)

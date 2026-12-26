@@ -118,6 +118,7 @@ private class HomeTextColorRuntime(
     @Volatile private var contactsInstalled = false
     @Volatile private var preferenceInstalled = false
     @Volatile private var layoutInflaterInstalled = false
+    @Volatile private var layoutInflaterUnavailable = false
     @Volatile private var recyclerInstalled = false
     @Volatile private var recyclerPayloadInstalled = false
     @Volatile private var destroyed = false
@@ -177,7 +178,7 @@ private class HomeTextColorRuntime(
                 RowKind.PREFERENCE
             )
         }
-        if (!layoutInflaterInstalled) {
+        if (!layoutInflaterInstalled && !layoutInflaterUnavailable) {
             layoutInflaterInstalled = installLayoutInflaterHook(
                 locateLayoutInflaterFactory(runtimeKey, allowDexSearch)
             )
@@ -203,7 +204,7 @@ private class HomeTextColorRuntime(
             )
         }
         return conversationInstalled && contactsInstalled && preferenceInstalled &&
-            layoutInflaterInstalled &&
+            (layoutInflaterInstalled || layoutInflaterUnavailable) &&
             recyclerInstalled && recyclerPayloadInstalled
     }
 
@@ -587,10 +588,13 @@ private class HomeTextColorRuntime(
         if (method != null) {
             DexMethodCache.save(methodPrefs, runtimeKey, CACHE_LAYOUT_INFLATER_FACTORY, method)
         } else {
-            HLog.e(
-                "$TAG 未找到唯一微信布局创建入口: count=${candidates.size} " +
-                    "methods=${candidates.joinToString(transform = ::methodDescriptor)}"
-            )
+            layoutInflaterUnavailable = true
+            if (candidates.isNotEmpty()) {
+                HLog.e(
+                    "$TAG 未找到唯一微信布局创建入口: count=${candidates.size} " +
+                        "methods=${candidates.joinToString(transform = ::methodDescriptor)}"
+                )
+            }
         }
         return method
     }

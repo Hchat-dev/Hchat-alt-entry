@@ -26,8 +26,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import h.Hchat.hooks.core.MethodHook;
-
 /**
  * 微信图片发送 API。
  */
@@ -331,25 +329,21 @@ public final class WeChatImageApi {
             return;
         }
         try {
-            MethodHook captureConstructedManager = new MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    rememberMarsCdnManager(managerClass, param != null ? param.thisObject : null);
-                }
-            };
-            HookRegistry.get().hookAllConstructors(
+            HookRegistry.get().interceptAllConstructors(
                     managerClass,
-                    captureConstructedManager);
-            HookRegistry.get().hookAllMethods(
+                    "api.image.mars_cdn.ctor",
+                    chain -> {
+                        Object result = chain.proceed();
+                        rememberMarsCdnManager(managerClass, chain.getThisObject());
+                        return result;
+                    });
+            HookRegistry.get().interceptAllMethods(
                     managerClass,
                     "startC2CDownload",
-                    new MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            rememberMarsCdnManager(
-                                    managerClass,
-                                    param != null ? param.thisObject : null);
-                        }
+                    "api.image.mars_cdn.download",
+                    chain -> {
+                        rememberMarsCdnManager(managerClass, chain.getThisObject());
+                        return chain.proceed();
                     });
             resolveMarsCdnManager(managerClass);
         } catch (Throwable e) {

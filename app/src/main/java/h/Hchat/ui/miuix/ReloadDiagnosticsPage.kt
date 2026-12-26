@@ -20,10 +20,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import h.Hchat.BuildConfig
 import h.Hchat.dexkit.DexMethodCache
+import h.Hchat.hooks.core.FrameworkInfo
 import h.Hchat.hooks.core.HookInfo
 import h.Hchat.hooks.core.HookMonitor
 import h.Hchat.hooks.core.HookRegistry
-import h.Hchat.hooks.core.MainHotReload
 import h.Hchat.hooks.core.RuntimeStats
 import h.Hchat.reload.ReloadFeedback
 import h.Hchat.utils.HLog
@@ -38,16 +38,19 @@ import java.util.Date
 import java.util.Locale
 
 private data class Diagnostics(
+    val framework: FrameworkInfo?,
     val history: List<String>,
     val hooks: List<HookInfo>,
     val replacements: Int,
+    val deoptimized: Int,
     val failures: List<String>,
     val startup: List<RuntimeStats.Startup>,
     val caches: String,
     val duration: Long
 ) {
     val grouped = hooks.groupBy { it.owner }
-    val labels = startup.associate { it.id to it.label } + ("shared" to "共享入口")
+    val nativeCount = hooks.count { it.nativeHook }
+    val labels = startup.associate { it.id to it.label } + ("shared" to "共享入口") + ("entry" to "模块入口")
     val sampled = hooks.filter { it.samples > 0 || it.errors > 0 }.sortedByDescending { it.totalNanos }
 }
 
@@ -58,8 +61,8 @@ private fun diagnostics(context: Context): Diagnostics {
     }
     val registry = HookRegistry.get()
     return Diagnostics(
-        history, registry.hooks(), registry.replacements(), registry.failures(),
-        RuntimeStats.snapshot().sortedByDescending { it.initNanos + it.installNanos },
+        registry.frameworkInfo(), history, registry.hooks(), registry.replacements(), registry.deoptimized(),
+        registry.failures(), RuntimeStats.snapshot().sortedByDescending { it.initNanos + it.installNanos },
         DexMethodCache.statsSummary(), RuntimeStats.durationNanos
     )
 }
@@ -74,7 +77,6 @@ private fun DiagnosticText(value: String) {
 @Composable
 internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
     val scroll = MiuixScrollBehavior()
-    var requested by remember { mutableStateOf(MainHotReload.requested(context)) }
     var sampling by remember { mutableStateOf(HookMonitor.sampling) }
     var refresh by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf<Diagnostics?>(null) }
@@ -94,24 +96,27 @@ internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 84.dp)
         ) {
-            item { SmallTitle(text = "完整模式 · API 102") }
+            val fw = snapshot?.framework
+            val fwTitle = if (fw != null) {
+                "${fw.name} ${fw.version} · API ${fw.apiVersion}"
+            } else {
+                "完整模式 · API 102"
+            }
+            item { SmallTitle(text = fwTitle) }
             item {
                 SettingsCard {
-                    SwitchRow(
-                        checked = requested,
-                        title = "下次启动启用主进程热重载",
-                        summary = "仅下一次启动进入调试模式。设置入口和脚本会暂停，再重启一次恢复完整模式。"
-                    ) { checked ->
-                        if (checked && !MainHotReload.canStart(context)) {
-                            Toast.makeText(context, "请先同意协议并关闭平板模式和屏蔽热更新", Toast.LENGTH_LONG).show()
-                        } else if (MainHotReload.request(context, checked)) {
-                            requested = checked
-                        } else {
-                            Toast.makeText(context, "保存热重载设置失败", Toast.LENGTH_SHORT).show()
-                        }
+                    if (fw != null) {
+                        val caps = buildList {
+                            if (fw.supportsRemote) add("远程配置/文件")
+                            if (fw.hasApiProtection) add("API保护")
+                            if (fw.supportsSystem) add("SystemServer")
+                        }.ifEmpty { listOf("基础能力") }.joinToString(" · ")
+                        InfoRow("框架能力", caps)
+                        InsetDivider()
                     }
+                    InfoRow("主进程热重载", if (HookRegistry.get().allowsHotReload()) "已默认开启（全量模式，覆盖安装自动生效）" else "当前进程未就绪")
                     InsetDivider()
-                    ActionRow("热重载管理", "打开模块端，查看进程版本、调整权限或请求切换。完整模式不能直接切换。") {
+                    ActionRow("API 102 控制台", "打开模块端，查看作用域/能力、调整远程开关或一键重载进程。") {
                         runCatching {
                             context.startActivity(Intent().apply {
                                 setClassName(BuildConfig.APPLICATION_ID, "h.Hchat.reload.ReloadActivity")
@@ -122,8 +127,6 @@ internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
                             Toast.makeText(context, "无法打开管理页，请确认已安装新版 Hchat", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    InsetDivider()
-                    DiagnosticText("调试模式只加载已开启的功能。\n直接安装：去除朋友圈广告、解除状态词长度限制、跳过小程序视频广告。\n需要缓存：全局小程序开屏、虚拟定位、禁止拍一拍、拦截正在输入上报、移除通话媒体限制、模拟相机扫码。")
                 }
             }
             val data = snapshot ?: return@LazyColumn
@@ -156,10 +159,10 @@ internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
                     })
                 }
             }
-            item { SmallTitle(text = "Hook 诊断 · ${data.hooks.size} 个已注册") }
+            item { SmallTitle(text = "Hook 诊断 · 原生 ${data.nativeCount}/${data.hooks.size}${if (data.deoptimized > 0) " · 去优化 ${data.deoptimized}" else ""}") }
             item {
                 SettingsCard {
-                    SwitchRow(sampling, "本进程性能采样", "默认关闭，每个 Hook 每 64 次调用抽样一次，不统计原方法执行时间，不记录消息、SQL 或参数。") {
+                    SwitchRow(sampling, "本进程性能采样", "默认关闭，也可在模块控制台全局开启；每个 Hook 每 64 次调用抽样一次。") {
                         sampling = it
                         HookMonitor.sampling = it
                         refresh++
@@ -167,7 +170,7 @@ internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
                     InsetDivider()
                     ActionRow("采样和异常 · ${data.sampled.size} 项", "按累计采样耗时排序，操作目标页面后点刷新。") { showSamples = !showSamples }
                     InsetDivider()
-                    ActionRow("按功能查看 · ${data.grouped.size} 组", "同槽位重复替换 ${data.replacements} 次。展开查看方法和优先级。") { showHooks = !showHooks }
+                    ActionRow("按功能查看 · ${data.grouped.size} 组", "原生 Chain ${data.nativeCount} · 同槽位替换 ${data.replacements} 次。展开查看方法。") { showHooks = !showHooks }
                     if (data.failures.isNotEmpty()) {
                         InsetDivider()
                         DiagnosticText("最近的注册失败（重试成功也保留）\n" + data.failures.joinToString("\n"))
@@ -188,7 +191,7 @@ internal fun ReloadDiagnosticsPage(context: Context, onBack: () -> Unit) {
                 val hooks = data.grouped.getValue(owner)
                 SettingsCard {
                     InfoRow(data.labels[owner] ?: owner, "${hooks.size} 个") { expanded = if (owner == expanded) null else owner }
-                    if (expanded == owner) DiagnosticText(hooks.joinToString("\n") { "${it.name} · 优先级 ${it.priority}" })
+                    if (expanded == owner) DiagnosticText(hooks.joinToString("\n") { "${it.name} · ${if (it.nativeHook) "原生" else "兼容"} · 优先级 ${it.priority}" })
                 }
             }
         }

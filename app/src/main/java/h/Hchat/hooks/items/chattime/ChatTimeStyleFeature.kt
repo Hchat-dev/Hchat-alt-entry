@@ -1,6 +1,5 @@
 package h.Hchat.hooks.items.chattime
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.SharedPreferences
 import android.view.View
 import android.widget.AbsListView
@@ -115,26 +114,18 @@ private class ChatTimeStyleRuntime(
             return false
         }
         return runCatching {
-            HookRegistry.get().hook(method, object : MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val active = isEnabled() && currentMode() != ChatTimeStyleSettings.MODE_ORIGINAL
-                    if (!active && bindings.isEmpty()) return
-                    val state = BindState(captureTimeHolder(param.args))
-                    restoreBoundTime(param.args, state.timeHolder)
-                    if (active) {
-                        val stack = bindStates.get() ?: ArrayDeque<BindState>().also(bindStates::set)
-                        stack.addLast(state)
-                    }
+            HookRegistry.get().intercept(method, "${ChatTimeStyleFeature.ID}.bind_time") { chain ->
+                val active = isEnabled() && currentMode() != ChatTimeStyleSettings.MODE_ORIGINAL
+                val args = if (active || bindings.isNotEmpty()) chain.args.toTypedArray() else null
+                val timeHolder = if (args != null) {
+                    captureTimeHolder(args).also { restoreBoundTime(args, it) }
+                } else null
+                val result = chain.proceed()
+                if (active && args != null && isEnabled() && currentMode() != ChatTimeStyleSettings.MODE_ORIGINAL) {
+                    bindTime(chain.thisObject, args, timeHolder)
                 }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val stack = bindStates.get()
-                    val state = stack?.pollLast() ?: return
-                    if (stack.isEmpty()) bindStates.remove()
-                    if (!isEnabled() || currentMode() == ChatTimeStyleSettings.MODE_ORIGINAL) return
-                    bindTime(param.thisObject, param.args, state.timeHolder)
-                }
-            })
+                result
+            }
             installed = true
             true
         }.getOrElse {

@@ -2,6 +2,7 @@ package h.Hchat;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Process;
 
 import h.Hchat.crash.CrashReportRuntime;
@@ -11,11 +12,11 @@ import h.Hchat.hooks.core.FeatureRegistry;
 import h.Hchat.hooks.core.FeatureContext;
 import h.Hchat.hooks.core.DexInstallScheduler;
 import h.Hchat.hooks.core.FeatureManager;
+import h.Hchat.hooks.core.HookMonitor;
 import h.Hchat.hooks.core.HookRegistry;
 import h.Hchat.hooks.core.MainHotReload;
 import h.Hchat.hooks.core.ReloadReport;
 import h.Hchat.reload.ReloadFeedback;
-import h.Hchat.hooks.core.MethodHook;
 import h.Hchat.hooks.items.fakelocation.FakeLocationFeature;
 import h.Hchat.hooks.items.custombottombar.CustomBottomBarFeature;
 import h.Hchat.hooks.items.conversationtabs.ConversationTabsFeature;
@@ -71,12 +72,19 @@ public class ModuleEntry extends XposedModule {
     private final UIRegistry uiRegistry = UIRegistry.get();
 
     private String processName;
-    private ClassLoader reloadClassLoader;
+    private volatile String reloadApkPath;
+    private volatile ClassLoader reloadClassLoader;
     private java.lang.ref.WeakReference<?> previousLoader;
     private String previousObservation;
     private volatile Application reloadApplication;
-    private FeatureManager featureManager;
-    private FeatureContext featureContext;
+    private volatile FeatureManager featureManager;
+    private volatile FeatureContext featureContext;
+    private SharedPreferences remotePolicyPrefs;
+    private final SharedPreferences.OnSharedPreferenceChangeListener remotePolicyListener = (prefs, key) -> {
+        if (key == null || ReloadPolicy.SAMPLING.equals(key)) {
+            HookMonitor.Companion.setSampling(prefs.getBoolean(ReloadPolicy.SAMPLING, false));
+        }
+    };
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -88,6 +96,29 @@ public class ModuleEntry extends XposedModule {
         HLog.bind(this);
         NativeLibraryLoader.bindModuleApk(getModuleApplicationInfo().sourceDir);
         HookRegistry.get().bind(this);
+        bindRemotePolicy();
+    }
+
+    private void bindRemotePolicy() {
+        try {
+            if ((getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) return;
+            SharedPreferences prefs = getRemotePreferences(ReloadPolicy.GROUP);
+            HookMonitor.Companion.setSampling(prefs.getBoolean(ReloadPolicy.SAMPLING, false));
+            prefs.registerOnSharedPreferenceChangeListener(remotePolicyListener);
+            remotePolicyPrefs = prefs;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unbindRemotePolicy() {
+        SharedPreferences prefs = remotePolicyPrefs;
+        remotePolicyPrefs = null;
+        if (prefs != null) {
+            try {
+                prefs.unregisterOnSharedPreferenceChangeListener(remotePolicyListener);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private boolean prepareHotReload() {
@@ -99,56 +130,64 @@ public class ModuleEntry extends XposedModule {
         return true;
     }
 
-    private boolean allowsRemoteReload(boolean main) {
-        try {
-            if ((getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) return true;
-            return getRemotePreferences(ReloadPolicy.GROUP).getBoolean(
-                    main ? ReloadPolicy.MAIN : ReloadPolicy.APP_BRAND, true);
-        } catch (UnsupportedOperationException ignored) {
-            return true;
-        } catch (RuntimeException error) {
-            HLog.e(TAG + " 读取框架热重载配置失败", error);
-            return false;
-        }
-    }
-
     @Override
     public boolean onHotReloading(HotReloadingParam param) {
         Application app = reloadApplication;
         if (app == null) {
-            HLog.i(TAG + " 当前进程未进入可热重载状态，请重启进程: " + processName);
-            reportRejection(param, "未进入调试模式或进程尚未就绪，请重启进程");
+            if (processName != null && (processName.equals(WECHAT_PKG) || processName.contains(":appbrand"))) {
+                HLog.i(TAG + " 当前进程尚未初始化完成，请稍后重试或重启: " + processName);
+                reportRejection(param, "进程尚未初始化完成，请稍后重试");
+            }
             return false;
         }
-        if (!allowsRemoteReload(app.getPackageName().equals(processName))) {
-            HLog.i(TAG + " 框架配置未允许本次热重载: " + processName);
-            reportRejection(param, "框架配置不允许本次重载，请检查权限");
-            return false;
-        }
+        boolean main = app.getPackageName().equals(processName);
         try {
             String reason = HookRegistry.get().retireForHotReload(() -> {
-                if (app.getClassLoader() != reloadClassLoader) {
-                    throw new IllegalStateException("宿主类加载器已变化，请重启进程: " + processName);
-                }
-                if (app.getPackageName().equals(processName) && !MainHotReload.canStart(app)) {
-                    throw new IllegalStateException("主进程调试条件已变化，请重启微信");
+                if (main) {
+                    FeatureManager manager = featureManager;
+                    FeatureContext context = featureContext;
+                    featureManager = null;
+                    featureContext = null;
+                    if (manager != null && context != null) {
+                        manager.destroyForHotReload(context);
+                    }
+                    try {
+                        FloatingShortcutRuntime.INSTANCE.destroy();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        CrashReportRuntime.uninstallForHotReload(app);
+                    } catch (Throwable ignored) {
+                    }
+                    closeDexKitBridges();
+                    eventBus.clearAll();
+                    uiRegistry.clear();
                 }
                 String observation = previousLoader == null ? null : previousLoader.get() == null
                         ? "上次切换的旧类加载器已回收" : "上次切换的旧类加载器尚未回收，不能据此判断泄漏";
+                String apkPath = reloadApkPath != null ? reloadApkPath : app.getApplicationInfo().sourceDir;
                 try {
-                    param.setSavedInstanceState(new Object[]{app,
-                            new java.lang.ref.WeakReference<>(getClass().getClassLoader()), observation});
+                    param.setSavedInstanceState(new Object[]{
+                            app,
+                            apkPath,
+                            reloadClassLoader != null ? reloadClassLoader : app.getClassLoader(),
+                            new java.lang.ref.WeakReference<>(getClass().getClassLoader()),
+                            observation
+                    });
                 } catch (IllegalArgumentException unsupported) {
                     param.setSavedInstanceState(app);
                 }
                 return HchatStorage.INSTANCE.closeForHotReload();
-            });
-            if (reason == null) return true;
+            }, true);
+            if (reason == null) {
+                unbindRemotePolicy();
+                return true;
+            }
             HLog.e(TAG + " 拒绝热重载: " + processName + "，" + reason);
             reportRejection(param, reason);
         } catch (Throwable error) {
             HLog.e(TAG + " 热重载准备失败: " + processName, error);
-            reportRejection(param, "启动条件、类加载器或存储状态发生变化，请重启");
+            reportRejection(param, "清理旧状态或存储关闭失败，请重启");
         }
         return false;
     }
@@ -174,10 +213,13 @@ public class ModuleEntry extends XposedModule {
             reportResult(param, "接管失败，请重启进程。失败类型：" + error.getClass().getSimpleName());
             throw error;
         }
-        String summary = report.summary() + " · Hook " + HookRegistry.get().size();
+        boolean main = reloadApplication != null && reloadApplication.getPackageName().equals(processName);
+        String summary = main
+                ? "全量热重载完成 · 功能 " + (featureManager != null ? featureManager.installedFeatures().size() : 0) + " 项 · Hook " + HookRegistry.get().size()
+                : report.summary() + " · Hook " + HookRegistry.get().size();
         if (previousObservation != null) summary += "\n" + previousObservation;
         reportResult(param, summary);
-        String label = reloadApplication.getPackageName().equals(processName) ? "主进程" : "小程序";
+        String label = main ? "主进程" : "小程序";
         if (restored) {
             HLog.i(TAG + " " + label + "热重载完成: " + processName + "，Hook 数量: " + HookRegistry.get().size());
         } else {
@@ -198,10 +240,20 @@ public class ModuleEntry extends XposedModule {
 
     private boolean restoreProcess(HotReloadedParam param, ReloadReport report) {
         Object state = param.getSavedInstanceState();
-        if (state instanceof Object[] parts && parts.length == 3 && parts[1] instanceof java.lang.ref.WeakReference<?> weak) {
-            state = parts[0];
-            previousLoader = weak;
-            previousObservation = parts[2] instanceof String status ? status : null;
+        String savedApkPath = null;
+        ClassLoader savedClassLoader = null;
+        if (state instanceof Object[] parts) {
+            if (parts.length == 5 && parts[3] instanceof java.lang.ref.WeakReference<?> weak) {
+                state = parts[0];
+                savedApkPath = parts[1] instanceof String s ? s : null;
+                savedClassLoader = parts[2] instanceof ClassLoader cl ? cl : null;
+                previousLoader = weak;
+                previousObservation = parts[4] instanceof String status ? status : null;
+            } else if (parts.length == 3 && parts[1] instanceof java.lang.ref.WeakReference<?> weak) {
+                state = parts[0];
+                previousLoader = weak;
+                previousObservation = parts[2] instanceof String status ? status : null;
+            }
         }
         if (!(state instanceof Application app)
                 || !isWeChatPackage(app.getPackageName())
@@ -210,15 +262,34 @@ public class ModuleEntry extends XposedModule {
             throw new IllegalStateException("热重载缺少有效的宿主，请重启进程: " + processName);
         }
         boolean main = app.getPackageName().equals(processName);
-        if (main && !MainHotReload.canStart(app)) {
-            throw new IllegalStateException("主进程调试条件已变化，请重启微信");
+        ClassLoader hostClassLoader = savedClassLoader != null ? savedClassLoader : app.getClassLoader();
+        String apkPath = savedApkPath != null ? savedApkPath : app.getApplicationInfo().sourceDir;
+        reloadApkPath = apkPath;
+        reloadClassLoader = hostClassLoader;
+        if (!main) {
+            return initializeReloadableProcess(app, hostClassLoader, false, report);
         }
-        return initializeReloadableProcess(app, app.getClassLoader(), main, report);
+        if (TermsGate.INSTANCE.isAccepted(app)) {
+            CrashReportRuntime.install(app, ModuleEntry.this.getClass().getClassLoader());
+            try {
+                ConversationTabsFeature.installEarly(hostClassLoader);
+            } catch (Throwable e) {
+                HLog.e(TAG + " 标签分组热重载安装失败", e);
+            }
+            try {
+                FloatingShortcutRuntime.INSTANCE.install(app);
+            } catch (Throwable e) {
+                HLog.e(TAG + " 悬浮快捷菜单热重载安装失败", e);
+            }
+        }
+        installCustomBottomBarEarly(app, hostClassLoader);
+        boolean ok = initModuleSync(app, apkPath, hostClassLoader, null);
+        reloadApplication = app;
+        return ok;
     }
 
     @Override
     public void onPackageReady(PackageReadyParam ready) {
-        // 1. 包名过滤
         if (!ready.isFirstPackage()) return;
         if (!isWeChatPackage(ready.getPackageName())) {
             detach();
@@ -230,79 +301,57 @@ public class ModuleEntry extends XposedModule {
             return;
         }
 
+        boolean main = isMainProcess(ready);
         boolean appBrand = isAppBrandProcess(ready.getPackageName());
-        boolean mainTrial = ready.getPackageName().equals(processName)
-                && MainHotReload.consume(ready.getApplicationInfo().dataDir)
-                && allowsRemoteReload(true) && prepareHotReload();
-        if (appBrand) prepareHotReload();
+        reloadApkPath = ready.getApplicationInfo().sourceDir;
+        if (main || appBrand) prepareHotReload();
 
-        // 热更新加载发生在 Tinker attach 阶段，必须早于普通功能初始化安装。
         installHotUpdateEarlyHook(ready);
-
-        // 平板模式需要在微信所有进程保持一致，避免升级/降级后登录态校验看到不同设备形态。
         installTabletEarlyHook(ready);
 
-        // 2. 子进程只安装明确需要的最小 Hook。
-        if (!isMainProcess(ready)) {
+        if (!main) {
             if (appBrand) {
                 installAppBrandProcessHook(ready);
             }
             return;
         }
 
-        // 3. Mars CDN 管理器可能早于模块 API 初始化创建，先按稳定类名捕获实例。
-        if (!mainTrial) installMarsCdnHook(ready);
+        installMarsCdnHook(ready);
+        installCustomBottomBarEarlyHook(ready);
 
-        // 底栏在 LauncherUI 首帧前创建，必须早于完整 DexKit 初始化安装 Hook。
-        installCustomBottomBarEarlyHook(ready, mainTrial);
-
-        // 4. Hook Application.onCreate，等 Application 完全初始化后再启动模块
-        HookRegistry.get().hook(KavaReflector.findDeclaredMethod(Application.class, "onCreate"),
-                new MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        Application app = (Application) param.thisObject;
-                        if (!ready.getPackageName().equals(app.getPackageName())) return;
-                        if (mainTrial) {
-                            if (HookRegistry.get().allowsHotReload() && MainHotReload.canStart(app)) {
-                                param.setObjectExtra("mainTrial", true);
-                                return;
-                            }
-                            HookRegistry.get().preventHotReload("已回到完整启动流程");
-                            HLog.i(TAG + " 主进程调试条件已变化，本次启动加载完整功能");
-                            installMarsCdnHook(ready);
+        HookRegistry.get().intercept(
+                KavaReflector.findDeclaredMethod(Application.class, "onCreate"),
+                "entry.main.app_create",
+                chain -> {
+                    Application app = (Application) chain.getThisObject();
+                    boolean target = app != null && ready.getPackageName().equals(app.getPackageName());
+                    if (target && TermsGate.INSTANCE.isAccepted(app)) {
+                        CrashReportRuntime.prepare(app);
+                    }
+                    Object result = chain.proceed();
+                    if (!target) return result;
+                    ClassLoader hostClassLoader = resolveHostClassLoader(app, ready);
+                    reloadClassLoader = hostClassLoader;
+                    if (TermsGate.INSTANCE.isAccepted(app)) {
+                        CrashReportRuntime.install(app, ModuleEntry.this.getClass().getClassLoader());
+                        try {
+                            ConversationTabsFeature.installEarly(hostClassLoader);
+                        } catch (Throwable e) {
+                            HLog.e(TAG + " 标签分组早期安装失败", e);
                         }
-                        if (TermsGate.INSTANCE.isAccepted(app)) {
-                            CrashReportRuntime.prepare(app);
+                        try {
+                            FloatingShortcutRuntime.INSTANCE.install(app);
+                        } catch (Throwable e) {
+                            HLog.e(TAG + " 悬浮快捷菜单早期安装失败", e);
                         }
                     }
-
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        Application app = (Application) param.thisObject;
-                        if (param.hasThrowable() || !ready.getPackageName().equals(app.getPackageName())) return;
-                        if (Boolean.TRUE.equals(param.getObjectExtra("mainTrial"))) {
-                            initializeReloadableProcess(app, resolveHostClassLoader(app, ready), true, new ReloadReport());
-                            return;
-                        }
-                        if (TermsGate.INSTANCE.isAccepted(app)) {
-                            CrashReportRuntime.install(app, ModuleEntry.this.getClass().getClassLoader());
-                            // 标签栏先捕获首页根视图，不能等待后台 DexKit 初始化后再挂载。
-                            try {
-                                ConversationTabsFeature.installEarly(resolveHostClassLoader(app, ready));
-                            } catch (Throwable e) {
-                                HLog.e(TAG + " 标签分组早期安装失败", e);
-                            }
-                            // 悬浮入口不依赖 DexKit，先注册生命周期，避免错过首个 Activity。
-                            try {
-                                FloatingShortcutRuntime.INSTANCE.install(app);
-                            } catch (Throwable e) {
-                                HLog.e(TAG + " 悬浮快捷菜单早期安装失败", e);
-                            }
-                        }
-                        installCustomBottomBarEarly(app, resolveHostClassLoader(app, ready));
-                        new Thread(() -> initModule(app, ready), "Hchat-Init").start();
-                    }
+                    installCustomBottomBarEarly(app, hostClassLoader);
+                    String apkPath = ready.getApplicationInfo().sourceDir;
+                    new Thread(() -> {
+                        initModuleSync(app, apkPath, hostClassLoader, ready);
+                        reloadApplication = app;
+                    }, "Hchat-Init").start();
+                    return result;
                 }
         );
     }
@@ -340,31 +389,34 @@ public class ModuleEntry extends XposedModule {
 
     private void installAppBrandProcessHook(PackageReadyParam ready) {
         try {
-            HookRegistry.get().hook(tinkerAttachMethod(ready),
-                    new MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            Context context = (Context) param.args[0];
-                            ClassLoader loader = resolveTinkerClassLoader(param.thisObject);
-                            if (loader == null) {
-                                loader = resolveHostClassLoader(context, ready);
-                            }
-                            installAppBrandProcessHook(context, loader, false, new ReloadReport());
+            HookRegistry.get().intercept(
+                    tinkerAttachMethod(ready),
+                    "entry.appbrand.tinker_attach",
+                    chain -> {
+                        Object result = chain.proceed();
+                        Context context = (Context) chain.getArg(0);
+                        ClassLoader loader = resolveTinkerClassLoader(chain.getThisObject());
+                        if (loader == null) {
+                            loader = resolveHostClassLoader(context, ready);
                         }
+                        installAppBrandProcessHook(context, loader, false, new ReloadReport());
+                        return result;
                     }
             );
         } catch (Throwable e) {
             HLog.e(TAG + " 小程序进程早期入口安装失败: " + e.getMessage(), e);
         }
         try {
-            HookRegistry.get().hook(KavaReflector.findDeclaredMethod(Application.class, "onCreate"),
-                    new MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            Application app = (Application) param.thisObject;
-                            if (param.hasThrowable() || !ready.getPackageName().equals(app.getPackageName())) return;
+            HookRegistry.get().intercept(
+                    KavaReflector.findDeclaredMethod(Application.class, "onCreate"),
+                    "entry.appbrand.app_create",
+                    chain -> {
+                        Object result = chain.proceed();
+                        Application app = (Application) chain.getThisObject();
+                        if (app != null && ready.getPackageName().equals(app.getPackageName())) {
                             initializeReloadableProcess(app, resolveHostClassLoader(app, ready), false, new ReloadReport());
                         }
+                        return result;
                     }
             );
         } catch (Throwable e) {
@@ -411,16 +463,15 @@ public class ModuleEntry extends XposedModule {
 
     private void installHotUpdateEarlyHook(PackageReadyParam ready) {
         try {
-            HookRegistry.get().hook(tinkerAttachMethod(ready),
-                    new MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            installHotUpdateForAttach(ready, param, "before");
-                        }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            installHotUpdateForAttach(ready, param, "after");
+            HookRegistry.get().intercept(
+                    tinkerAttachMethod(ready),
+                    "entry.hot_update.tinker_attach",
+                    chain -> {
+                        installHotUpdateForAttach(ready, (Context) chain.getArg(0), chain.getThisObject(), "before");
+                        try {
+                            return chain.proceed();
+                        } finally {
+                            installHotUpdateForAttach(ready, (Context) chain.getArg(0), chain.getThisObject(), "after");
                         }
                     }
             );
@@ -430,13 +481,12 @@ public class ModuleEntry extends XposedModule {
     }
 
     private void installHotUpdateForAttach(PackageReadyParam ready,
-                                           MethodHook.MethodHookParam param,
+                                           Context context,
+                                           Object tinkerApp,
                                            String stage) {
         try {
-            Context context = (Context) param.args[0];
             if (!TermsGate.INSTANCE.isAccepted(context)) return;
             if (!DisableHotUpdateFeature.isEnabled(context)) return;
-            HookRegistry.get().preventHotReload("已进入屏蔽热更新安装流程");
             if ("before".equals(stage)) {
                 DisableHotUpdateFeature.installEarly(context, ready.getClassLoader());
                 return;
@@ -444,7 +494,7 @@ public class ModuleEntry extends XposedModule {
             new Thread(() -> {
                 DexInstallScheduler.runDexKitTask(() -> {
                     try {
-                        ClassLoader hostClassLoader = resolveTinkerClassLoader(param.thisObject);
+                        ClassLoader hostClassLoader = resolveTinkerClassLoader(tinkerApp);
                         if (hostClassLoader == null) {
                             hostClassLoader = resolveHostClassLoader(context, ready);
                         }
@@ -466,16 +516,15 @@ public class ModuleEntry extends XposedModule {
 
     private void installTabletEarlyHook(PackageReadyParam ready) {
         try {
-            HookRegistry.get().hook(tinkerAttachMethod(ready),
-                    new MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            installTabletHookForAttach(ready, param, "before");
-                        }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            installTabletHookForAttach(ready, param, "after");
+            HookRegistry.get().intercept(
+                    tinkerAttachMethod(ready),
+                    "entry.tablet.tinker_attach",
+                    chain -> {
+                        installTabletHookForAttach(ready, (Context) chain.getArg(0), chain.getThisObject(), "before");
+                        try {
+                            return chain.proceed();
+                        } finally {
+                            installTabletHookForAttach(ready, (Context) chain.getArg(0), chain.getThisObject(), "after");
                         }
                     }
             );
@@ -489,23 +538,20 @@ public class ModuleEntry extends XposedModule {
                 ready.getClassLoader(), message -> HLog.e("[Hchat:WechatApi] " + message));
     }
 
-    private void installCustomBottomBarEarlyHook(PackageReadyParam ready, boolean mainTrial) {
+    private void installCustomBottomBarEarlyHook(PackageReadyParam ready) {
         try {
-            HookRegistry.get().hook(tinkerAttachMethod(ready),
-                    new MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            Context context = (Context) param.args[0];
-                            if (mainTrial) {
-                                if (MainHotReload.canStart(context)) return;
-                                HookRegistry.get().preventHotReload("已进入底栏早期安装流程");
-                            }
-                            ClassLoader classLoader = resolveTinkerClassLoader(param.thisObject);
-                            if (classLoader == null) {
-                                classLoader = resolveHostClassLoader(context, ready);
-                            }
-                            installCustomBottomBarEarly(context, classLoader);
+            HookRegistry.get().intercept(
+                    tinkerAttachMethod(ready),
+                    "entry.custom_bottom_bar.tinker_attach",
+                    chain -> {
+                        Object result = chain.proceed();
+                        Context context = (Context) chain.getArg(0);
+                        ClassLoader classLoader = resolveTinkerClassLoader(chain.getThisObject());
+                        if (classLoader == null) {
+                            classLoader = resolveHostClassLoader(context, ready);
                         }
+                        installCustomBottomBarEarly(context, classLoader);
+                        return result;
                     }
             );
         } catch (Throwable e) {
@@ -523,19 +569,17 @@ public class ModuleEntry extends XposedModule {
     }
 
     private void installTabletHookForAttach(PackageReadyParam ready,
-                                            MethodHook.MethodHookParam param,
+                                            Context context,
+                                            Object tinkerApp,
                                             String stage) {
         try {
-            Context context = (Context) param.args[0];
             if (!TermsGate.INSTANCE.isAccepted(context)) return;
             if (!WeChatTabletFeature.isEnabled(context)) return;
-            HookRegistry.get().preventHotReload("已进入平板模式早期安装流程");
-            ClassLoader resolvedClassLoader = resolveTinkerClassLoader(param.thisObject);
+            ClassLoader resolvedClassLoader = resolveTinkerClassLoader(tinkerApp);
             if (resolvedClassLoader == null) {
                 resolvedClassLoader = resolveHostClassLoader(context, ready);
             }
             final ClassLoader hostClassLoader = resolvedClassLoader;
-            // 缓存安装不使用 DexKit，避免主线程等待后台预热持有的串行门。
             if (WeChatTabletFeature.installCached(context, hostClassLoader)) return;
             DexInstallScheduler.runDexKitTask(() -> {
                 if (WeChatTabletFeature.installCached(context, hostClassLoader)) return;
@@ -568,35 +612,31 @@ public class ModuleEntry extends XposedModule {
         }
     }
 
-    private void initModule(Context hostContext, PackageReadyParam ready) {
+    private boolean initModuleSync(Context hostContext,
+                                   String apkPath,
+                                   ClassLoader hostClassLoader,
+                                   PackageReadyParam ready) {
         try {
-            // 1. 加载 Native 库（DexKit）
             NativeLibraryLoader nativeLibraryLoader = new NativeLibraryLoader();
             nativeLibraryLoader.loadDexKit(hostContext, getClass().getClassLoader());
             nativeLibraryLoader.loadSilkCodec(hostContext, getClass().getClassLoader());
 
-            // 2. 创建模块自身 Context
             Context moduleContext = createModuleContext(hostContext);
             ConfigStore configStore = new ConfigStore(hostContext);
 
-            ModuleResourceMenuFallback.INSTANCE.install(resolveHostClassLoader(hostContext, ready));
+            ModuleResourceMenuFallback.INSTANCE.install(hostClassLoader);
 
             DexInstallScheduler.runDexKitTask(() -> {
-                // 3. 初始化 DexKit。优先使用 Tinker 之后的运行时 ClassLoader。
-                String apkPath = ready.getApplicationInfo().sourceDir;
-                ClassLoader hostClassLoader = resolveHostClassLoader(hostContext, ready);
                 DexKitBridge dexKit = createDexKitBridge(hostClassLoader, apkPath);
                 DexFinder finder = new DexFinder(dexKit, hostClassLoader, hostContext);
                 WeChatImageApi.installMarsCdnManagerHook(
                         finder.marsCdnManagerClass,
                         message -> HLog.e("[Hchat:WechatApi] " + message));
 
-                // 4. 创建共享 DexKit 服务
                 DexBridgeHolder dexBridgeHolder = new DexBridgeHolder(
                         dexKit, finder, hostClassLoader, apkPath);
                 ScriptPluginAgentLocalReverseTools.install(dexBridgeHolder, hostContext);
 
-                // 5. 创建统一上下文
                 featureContext = new FeatureContext(
                         hostContext,
                         moduleContext != null ? moduleContext : hostContext,
@@ -610,19 +650,17 @@ public class ModuleEntry extends XposedModule {
                         uiRegistry
                 );
 
-                // 6. 注册并安装所有功能模块
                 featureManager = FeatureRegistry.createDefaultManager();
                 featureManager.installAll(featureContext);
 
-                // codex 网页版保活：微信进程重启后把上次开着的服务自动拉回来
                 CodexWebGuard.INSTANCE.restore(hostContext);
 
-                // 7. 防崩兜底：微信 8.0.76 消息描述文本方法对 null 调 isEmpty() 崩溃（收到特殊小程序电商卡片消息触发）
                 installMsgDescTextFallback(finder);
             });
-
+            return true;
         } catch (Throwable e) {
             HLog.e(TAG + " 初始化失败: " + e, e);
+            return false;
         }
     }
 
@@ -641,12 +679,17 @@ public class ModuleEntry extends XposedModule {
             for (Method method : finder.msgDescTextMethods) {
                 if (method == null) continue;
                 try {
-                    HookRegistry.get().hook(method, new MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.getThrowable() instanceof NullPointerException) param.setResult("");
-                        }
-                    });
+                    HookRegistry.get().intercept(
+                            method,
+                            "entry.msg_desc_fallback." + method.getDeclaringClass().getSimpleName() + "." + method.getName(),
+                            chain -> {
+                                try {
+                                    return chain.proceed();
+                                } catch (NullPointerException ignored) {
+                                    return "";
+                                }
+                            }
+                    );
                 } catch (Throwable e) {
                     HLog.e("[Hchat:WechatApi] 消息描述防崩兜底安装失败: " + method, e);
                 }
@@ -696,10 +739,21 @@ public class ModuleEntry extends XposedModule {
             String key = apkPath != null ? apkPath : "";
             DexKitBridge cached = DEXKIT_BRIDGES.get(key);
             if (cached != null) return cached;
-            // 仅缓存轻量入口；实际查询才加载，连续空闲 30 秒后释放 native 分析资源。
             DexKitBridge bridge = DexKitBridge.createManaged(apkPath, 30_000L);
             DEXKIT_BRIDGES.put(key, bridge);
             return bridge;
+        }
+    }
+
+    private void closeDexKitBridges() {
+        synchronized (DEXKIT_CREATE_LOCK) {
+            for (DexKitBridge bridge : DEXKIT_BRIDGES.values()) {
+                try {
+                    bridge.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            DEXKIT_BRIDGES.clear();
         }
     }
 

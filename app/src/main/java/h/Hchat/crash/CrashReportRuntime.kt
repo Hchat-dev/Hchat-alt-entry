@@ -152,6 +152,19 @@ object CrashReportRuntime : Application.ActivityLifecycleCallbacks {
         }
     }
 
+    @JvmStatic
+    fun uninstallForHotReload(application: Application?) {
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { application?.unregisterActivityLifecycleCallbacks(this) }
+        val current = Thread.getDefaultUncaughtExceptionHandler()
+        if (current is HchatUncaughtExceptionHandler) {
+            Thread.setDefaultUncaughtExceptionHandler(current.previousHandler())
+        }
+        hostApplication = null
+        hostModuleClassLoader = null
+        installed.set(false)
+    }
+
     private fun ensureJavaHandler() {
         if (!captureEnabled || !::javaPendingFile.isInitialized) return
         val current = Thread.getDefaultUncaughtExceptionHandler()
@@ -557,6 +570,8 @@ object CrashReportRuntime : Application.ActivityLifecycleCallbacks {
     private class HchatUncaughtExceptionHandler(
         private val previous: Thread.UncaughtExceptionHandler?
     ) : Thread.UncaughtExceptionHandler {
+        fun previousHandler(): Thread.UncaughtExceptionHandler? = previous
+
         override fun uncaughtException(thread: Thread, throwable: Throwable) {
             writeJavaCrash(thread, throwable)
             if (previous != null && previous !== this) {

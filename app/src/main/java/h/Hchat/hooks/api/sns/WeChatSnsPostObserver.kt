@@ -1,6 +1,5 @@
 package h.Hchat.hooks.api.sns
 
-import h.Hchat.hooks.core.MethodHook
 import android.content.Context
 import h.Hchat.dexkit.DexMethodCache
 import h.Hchat.hooks.core.HookRegistry
@@ -63,21 +62,24 @@ class WeChatSnsPostObserver(
             }
             ?: return false
         return runCatching {
-            HookRegistry.get().hook(KavaReflector.accessible(method) ?: method, object : MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (suppressDispatch.get() == true) return
-                    if (param.result != true) return
-                    val snsInfo = param.args?.firstOrNull {
+            HookRegistry.get().intercept(KavaReflector.accessible(method) ?: method, "api.sns.post_observer") { chain ->
+                val result = chain.proceed()
+                if (suppressDispatch.get() != true && result == true) {
+                    val snsInfo = chain.args.firstOrNull {
                         it?.javaClass?.name == SnsInteractionLocator.SNS_INFO_CLASS
-                    } ?: return
-                    if (KavaReflector.invokeMethod(snsInfo, "isAd") == true) return
-                    if (SnsLocalPostIdentity.isLocalOnly(context, KavaReflector.readField(snsInfo, "field_snsId"))) return
-                    listeners.forEach { listener ->
-                        runCatching { listener.onPostStored(snsInfo) }
-                            .onFailure { logger("朋友圈入库观察回调失败: ${it.message}") }
+                    }
+                    if (snsInfo != null &&
+                        KavaReflector.invokeMethod(snsInfo, "isAd") != true &&
+                        !SnsLocalPostIdentity.isLocalOnly(context, KavaReflector.readField(snsInfo, "field_snsId"))
+                    ) {
+                        listeners.forEach { listener ->
+                            runCatching { listener.onPostStored(snsInfo) }
+                                .onFailure { logger("朋友圈入库观察回调失败: ${it.message}") }
+                        }
                     }
                 }
-            })
+                result
+            }
             hookedMethod = method
             true
         }.onFailure {

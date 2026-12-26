@@ -63,6 +63,13 @@ internal object ConversationGroupAutomaticResolver {
             emptyList()
         }
         val chatGroupIds = chatGroups.toSet()
+        val enterpriseGroupIds = if (automaticGroups.any { it.automaticEnterpriseGroups }) {
+            chatGroups.filterTo(linkedSetOf()) { it.endsWith("@im.chatroom") }
+                .apply { addAll(queryEnterpriseChatGroupsFromDatabase()) }
+                .filterTo(linkedSetOf(), chatGroupIds::contains)
+        } else {
+            emptySet()
+        }
         val observedConversationGroupIds = if (automaticNewGroupsEnabled) {
             loadConversationGroupIds(chatGroupIds)
         } else {
@@ -118,7 +125,7 @@ internal object ConversationGroupAutomaticResolver {
                 if (group.automaticAllGroups) automatic.addAll(chatGroups)
                 if (group.automaticNewGroups) automatic.addAll(newGroupIds)
                 if (group.automaticEnterpriseGroups) {
-                    automatic.addAll(chatGroups.filter { it.endsWith("@im.chatroom") })
+                    automatic.addAll(enterpriseGroupIds)
                 }
                 if (group.automaticOwnedGroups && self.isNotBlank()) {
                     val chatrooms = WeChatApis.chatrooms()
@@ -184,6 +191,25 @@ internal object ConversationGroupAutomaticResolver {
                 .filter { it.isNotEmpty() }
                 .distinct()
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * WeChat marks regular-looking enterprise chatrooms through the
+     * CHATROOM_STATUS flag (0x20000) instead of always using the
+     * @im.chatroom suffix. Mirror WeChat's own isEnterpriseChatroom check so
+     * enterprise groups stored as @chatroom are not missed.
+     */
+    private fun queryEnterpriseChatGroupsFromDatabase(): Set<String> {
+        val database = WeChatApis.database() ?: return emptySet()
+        return runCatching {
+            database.query(
+                "SELECT chatroomname FROM chatroom " +
+                    "WHERE (IFNULL(chatroomStatus,0) & 131072) != 0",
+                null
+            ).mapNotNull { row -> row["chatroomname"]?.toString()?.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }.getOrDefault(emptySet())
     }
 
     /**

@@ -356,7 +356,7 @@ private class FloatingChatFooterRuntime(
     }
 
     private fun shouldRunController(config: FloatingChatFooterConfig): Boolean =
-        config.enabled || config.immersiveNavBar
+        config.enabled || config.immersiveNavBar || config.appPanelGlassEnabled
 
     private fun ensureControllerAndApply(
         footer: View,

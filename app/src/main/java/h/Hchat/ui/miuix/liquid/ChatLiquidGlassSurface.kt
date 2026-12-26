@@ -121,11 +121,11 @@ internal val chatLiquidGlassSpecular: Highlight = Highlight(
 private const val CHAT_LIGHT_REF_X = 0.5f
 private const val CHAT_LIGHT_REF_Y = 0.7f
 private const val BACKDROP_CAPTURE_SCALE = 0.25f
-private const val SLOW_SCROLL_CAPTURE_INTERVAL_MS = 56L
-private const val FAST_FLING_CAPTURE_INTERVAL_MS = 120L
+private const val SLOW_SCROLL_CAPTURE_INTERVAL_MS = 80L
+private const val FAST_FLING_CAPTURE_INTERVAL_MS = 160L
 private const val FAST_FLING_DELTA_DP = 26f
-private const val MIN_CROSS_BAND_GAP_MS = 20L
-private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 40L
+private const val MIN_CROSS_BAND_GAP_MS = 28L
+private const val SCROLL_SETTLE_CAPTURE_DELAY_MS = 48L
 private const val WALLPAPER_CHECK_INTERVAL_MS = 1800L
 private const val BAND_OVERLAP_SLOP_PX = 24f
 

@@ -2,6 +2,7 @@ package h.Hchat.ui.miuix.liquid
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ColorFilter
@@ -10,7 +11,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -19,6 +19,7 @@ import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -41,7 +42,9 @@ internal data class LiquidGlassCardStyle(
     val insetLeftDp: Int = 0,
     val insetTopDp: Int = 0,
     val insetRightDp: Int = 0,
-    val insetBottomDp: Int = 0
+    val insetBottomDp: Int = 0,
+    val shadowEnabled: Boolean = true,
+    val uniformWhiteBorder: Boolean = true
 )
 
 /**
@@ -68,7 +71,6 @@ internal class LiquidGlassCardDrawable(
 
     private val cardRect = RectF()
     private val tempRect = RectF()
-    private val clipPath = Path()
     private val hostLoc = IntArray(2)
     private val sourceLoc = IntArray(2)
     private val checkHostLoc = IntArray(2)
@@ -76,10 +78,18 @@ internal class LiquidGlassCardDrawable(
     private val visibleRect = Rect()
     private val shaderMatrix = Matrix()
 
+    private var hasVisualBackdrop = false
     private var lastDrawnRelX = Int.MIN_VALUE
     private var lastDrawnRelY = Int.MIN_VALUE
     private var lastInvalidatedRelX = Int.MIN_VALUE
     private var lastInvalidatedRelY = Int.MIN_VALUE
+
+    internal fun updateStyle(style: LiquidGlassCardStyle) {
+        if (lastStyle != style) {
+            lastStyle = style
+            invalidateSelf()
+        }
+    }
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         val sat = ColorMatrix().apply { setSaturation(1.38f) }
@@ -98,11 +108,13 @@ internal class LiquidGlassCardDrawable(
     }
     private val bloomStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = (1.05f * density).coerceAtLeast(1.1f)
+        strokeWidth = (0.7f * density).coerceAtLeast(1f)
     }
-    private val shadowRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
+    private var cachedShadowBlurPx = Float.NaN
+    private var cachedShadowDark: Boolean? = null
 
     private var cachedLeft = Float.NaN
     private var cachedTop = Float.NaN
@@ -136,20 +148,20 @@ internal class LiquidGlassCardDrawable(
 
         ensureShaders(style, left, top, right, bottom)
 
-        // 1. Omnidirectional (360°) soft outer drop shadow strictly outside cardRect.
-        val availSpread = min(min(inL, inR), min(inT, inB))
-        if (availSpread >= 1.5f * density) {
-            drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, min(availSpread, 7.5f * density))
+        // 1. Omnidirectional (360°) Gaussian soft outer drop shadow matching FloatingChatFooter's
+        // Compose dropShadow(radius = 8.dp, alpha = 0.09f light / 0.30f dark).
+        if (style.shadowEnabled) {
+            val availSpread = min(min(inL, inR), min(inT, inB))
+            if (availSpread >= 1.5f * density) {
+                drawOmnidirectionalOuterShadow(canvas, style, cardRect, radius, availSpread)
+            }
         }
 
-        // 2. Clipped glass interior.
-        clipPath.reset()
-        clipPath.addRoundRect(cardRect, radius, radius, Path.Direction.CW)
-        val saveCount = canvas.save()
-        canvas.clipPath(clipPath)
-
+        // 2. Rounded glass interior (all passes draw natively as round-rects; no expensive clipPath).
         if (style.glassEnabled) {
             drawBackdropWithOptionalLens(canvas, style, cardRect, radius, inL, inT)
+        } else {
+            hasVisualBackdrop = false
         }
 
         // Crystal-clear 2-stop translucent glass surface (exact FloatingChatFooter formula).
@@ -180,8 +192,6 @@ internal class LiquidGlassCardDrawable(
             }
         }
 
-        canvas.restoreToCount(saveCount)
-
         // 3. Outer 0.7dp structural rim + (when glassEnabled) 1.05dp crisp pure-white BloomStroke specular ring.
         val halfRim = rimPaint.strokeWidth * 0.5f
         tempRect.set(
@@ -193,7 +203,7 @@ internal class LiquidGlassCardDrawable(
         val rimRadius = (radius - halfRim).coerceAtLeast(0f)
         canvas.drawRoundRect(tempRect, rimRadius, rimRadius, rimPaint)
 
-        if (style.glassEnabled) {
+        if (style.glassEnabled && !style.uniformWhiteBorder) {
             val halfBloom = bloomStrokePaint.strokeWidth * 0.5f
             tempRect.set(
                 cardRect.left + halfBloom,
@@ -247,16 +257,29 @@ internal class LiquidGlassCardDrawable(
     ) {
         val hostView = hostViewRef.get() ?: return
         if (!hostView.isAttachedToWindow) return
-        LiquidGlassScrollTracker.track(hostView, this)
-        val sourceView = resolveBackdropSourceLazily(hostView) ?: return
-        if (!sourceView.isAttachedToWindow) return
+        val sourceView = resolveBackdropSourceLazily(hostView) ?: run {
+            hasVisualBackdrop = false
+            return
+        }
+        if (!sourceView.isAttachedToWindow) {
+            hasVisualBackdrop = false
+            return
+        }
 
         val blurredSnap = SharedBackdropBlurCache.getBlurredSnapshot(
             sourceView = sourceView,
             blurRadiusDp = style.blurRadiusDp,
             isDark = style.isDark,
             density = density
-        ) ?: return
+        )
+        if (blurredSnap == null) {
+            // Pure solid background without wallpaper image: skip backdrop sampling, AGSL shader,
+            // and scroll-invalidation tracking so Android keeps hardware RenderNode caching intact.
+            hasVisualBackdrop = false
+            return
+        }
+        hasVisualBackdrop = true
+        LiquidGlassScrollTracker.track(hostView, this)
 
         hostView.getLocationInWindow(hostLoc)
         sourceView.getLocationInWindow(sourceLoc)
@@ -308,7 +331,7 @@ internal class LiquidGlassCardDrawable(
     }
 
     internal fun invalidateIfMoved(hostView: View): Boolean {
-        if (!lastStyle.glassEnabled) return false
+        if (!lastStyle.glassEnabled || !hasVisualBackdrop) return false
         if (!hostView.isAttachedToWindow || !hostView.isShown) return false
         if (hostView.width <= 0 || hostView.height <= 0) return false
         if (!hostView.getGlobalVisibleRect(visibleRect)) return false
@@ -347,29 +370,23 @@ internal class LiquidGlassCardDrawable(
         style: LiquidGlassCardStyle,
         rect: RectF,
         radius: Float,
-        maxSpreadPx: Float
+        availSpreadPx: Float
     ) {
-        val bands = 10
-        val stepPx = maxSpreadPx / bands.toFloat()
-        shadowRingPaint.strokeWidth = stepPx * 1.35f
-        val peakAlpha = if (style.isDark) 0.24f else 0.082f
-
-        for (i in 0 until bands) {
-            val t = (i + 0.5f) / bands.toFloat()
-            val inv = 1f - t
-            val weight = inv * inv * inv
-            val alphaInt = (peakAlpha * weight * 255f).roundToInt()
-            if (alphaInt <= 0) continue
-            shadowRingPaint.color = AndroidColor.argb(alphaInt, 0, 0, 0)
-            val expand = stepPx * (i + 0.5f)
-            tempRect.set(
-                rect.left - expand,
-                rect.top - expand,
-                rect.right + expand,
-                rect.bottom + expand
+        // Match Compose chatLiquidGlassDropShadow(shadowRadius = 8.dp, alpha = 0.09f light / 0.30f dark)
+        // using hardware-accelerated Skia BlurMaskFilter.Blur.OUTER (single GPU draw call, zero interior tint).
+        val targetBlurPx = (8.0f * density).coerceAtMost((availSpreadPx * 1.15f).coerceAtLeast(1.5f * density))
+        if (cachedShadowBlurPx != targetBlurPx || cachedShadowDark != style.isDark) {
+            cachedShadowBlurPx = targetBlurPx
+            cachedShadowDark = style.isDark
+            shadowPaint.color = AndroidColor.argb(
+                if (style.isDark) (0.30f * 255f).roundToInt() else (0.09f * 255f).roundToInt(),
+                0,
+                0,
+                0
             )
-            canvas.drawRoundRect(tempRect, radius + expand, radius + expand, shadowRingPaint)
+            shadowPaint.maskFilter = BlurMaskFilter(targetBlurPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
         }
+        canvas.drawRoundRect(rect, radius, radius, shadowPaint)
     }
 
     private fun ensureShaders(
@@ -422,21 +439,21 @@ internal class LiquidGlassCardDrawable(
         )
 
         val refrRatio = (style.refractionDp / 36f).coerceIn(0f, 1f)
-        innerHaloPaint.strokeWidth = ((1.2f + refrRatio * 2.0f) * density).coerceAtLeast(1.2f)
-        val haloScale = 0.55f + refrRatio * 0.55f
+        innerHaloPaint.strokeWidth = ((0.70f + refrRatio * 0.45f) * density).coerceAtLeast(0.9f)
+        val haloScale = 0.55f + refrRatio * 0.45f
         val haloColors = if (style.isDark) {
             intArrayOf(
-                AndroidColor.argb((68 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((18 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((12 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((40 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                AndroidColor.argb((36 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((10 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((8 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((22 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
             )
         } else {
             intArrayOf(
-                AndroidColor.argb((130 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((44 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((30 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
-                AndroidColor.argb((84 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                AndroidColor.argb((54 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((18 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((12 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                AndroidColor.argb((34 * haloScale).roundToInt().coerceIn(0, 255), 255, 255, 255)
             )
         }
         innerHaloPaint.shader = LinearGradient(
@@ -459,39 +476,50 @@ internal class LiquidGlassCardDrawable(
             Shader.TileMode.CLAMP
         )
 
-        val rimColors = if (style.isDark) {
-            intArrayOf(
-                AndroidColor.argb((0.36f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.14f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.08f * 255).roundToInt(), 255, 255, 255)
-            )
+        if (style.uniformWhiteBorder) {
+            rimPaint.strokeWidth = (0.85f * density).coerceAtLeast(1.1f)
+            rimPaint.shader = null
+            rimPaint.color = if (style.isDark) {
+                AndroidColor.argb(96, 255, 255, 255)
+            } else {
+                AndroidColor.argb(242, 255, 255, 255)
+            }
         } else {
-            intArrayOf(
-                AndroidColor.argb((0.90f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.32f * 255).roundToInt(), 255, 255, 255),
-                AndroidColor.argb((0.13f * 255).roundToInt(), 0, 0, 0)
+            rimPaint.strokeWidth = (0.7f * density).coerceAtLeast(1f)
+            val rimColors = if (style.isDark) {
+                intArrayOf(
+                    AndroidColor.argb((0.36f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.14f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.08f * 255).roundToInt(), 255, 255, 255)
+                )
+            } else {
+                intArrayOf(
+                    AndroidColor.argb((0.90f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.32f * 255).roundToInt(), 255, 255, 255),
+                    AndroidColor.argb((0.13f * 255).roundToInt(), 0, 0, 0)
+                )
+            }
+            rimPaint.shader = LinearGradient(
+                0f, top, 0f, bottom,
+                rimColors,
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
             )
         }
-        rimPaint.shader = LinearGradient(
-            0f, top, 0f, bottom,
-            rimColors,
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP
-        )
 
         val bloomColors = if (style.isDark) {
             intArrayOf(
-                AndroidColor.argb(160, 255, 255, 255),
-                AndroidColor.argb(64, 255, 255, 255),
-                AndroidColor.argb(48, 255, 255, 255),
-                AndroidColor.argb(110, 255, 255, 255)
+                AndroidColor.argb(105, 255, 255, 255),
+                AndroidColor.argb(38, 255, 255, 255),
+                AndroidColor.argb(26, 255, 255, 255),
+                AndroidColor.argb(72, 255, 255, 255)
             )
         } else {
             intArrayOf(
-                AndroidColor.argb(252, 255, 255, 255),
-                AndroidColor.argb(198, 255, 255, 255),
-                AndroidColor.argb(178, 255, 255, 255),
-                AndroidColor.argb(232, 255, 255, 255)
+                AndroidColor.argb(175, 255, 255, 255),
+                AndroidColor.argb(95, 255, 255, 255),
+                AndroidColor.argb(72, 255, 255, 255),
+                AndroidColor.argb(138, 255, 255, 255)
             )
         }
         bloomStrokePaint.shader = LinearGradient(
@@ -615,10 +643,6 @@ private object LiquidGlassScrollTracker {
             true
         }
 
-        private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
-            syncMovedViews()
-        }
-
         private val attachStateListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
@@ -640,7 +664,6 @@ private object LiquidGlassScrollTracker {
             val vto = root.viewTreeObserver
             if (!vto.isAlive) return
             vto.addOnPreDrawListener(preDrawListener)
-            vto.addOnScrollChangedListener(scrollChangedListener)
             root.addOnAttachStateChangeListener(attachStateListener)
             attached = true
         }
@@ -653,7 +676,6 @@ private object LiquidGlassScrollTracker {
                 val vto = root.viewTreeObserver
                 if (vto.isAlive) {
                     vto.removeOnPreDrawListener(preDrawListener)
-                    vto.removeOnScrollChangedListener(scrollChangedListener)
                 }
                 root.removeOnAttachStateChangeListener(attachStateListener)
             }
@@ -703,13 +725,23 @@ internal data class BlurredBackdropSnapshot(
  */
 internal object SharedBackdropBlurCache {
     private const val SAMPLE_SCALE = 0.25f
+    private const val WALLPAPER_PROBE_TTL_MS = 1800L
 
     private class CacheEntry(
         var key: Int,
         var snapshot: BlurredBackdropSnapshot?
     )
 
+    private class WallpaperProbeEntry(
+        var checkedAtMs: Long,
+        var childCount: Int,
+        var width: Int,
+        var height: Int,
+        var wallpaperRef: WeakReference<View>?
+    )
+
     private val cache = WeakHashMap<View, CacheEntry>()
+    private val wallpaperProbeCache = WeakHashMap<View, WallpaperProbeEntry>()
     private val tmpSourceLoc = IntArray(2)
     private val tmpWallLoc = IntArray(2)
 
@@ -723,7 +755,7 @@ internal object SharedBackdropBlurCache {
         val h = sourceView.height
         if (w <= 0 || h <= 0) return null
 
-        val wallpaperView = findWallpaperView(sourceView) ?: return null
+        val wallpaperView = resolveWallpaperViewCached(sourceView, w, h) ?: return null
         val contentToken = when {
             wallpaperView is ImageView && wallpaperView.drawable != null ->
                 System.identityHashCode(wallpaperView.drawable)
@@ -786,6 +818,44 @@ internal object SharedBackdropBlurCache {
 
     fun clear() {
         cache.clear()
+        wallpaperProbeCache.clear()
+    }
+
+    private fun resolveWallpaperViewCached(sourceView: View, w: Int, h: Int): View? {
+        val now = SystemClock.uptimeMillis()
+        val childCount = (sourceView as? ViewGroup)?.childCount ?: 0
+        val entry = wallpaperProbeCache[sourceView]
+        if (entry != null &&
+            entry.childCount == childCount &&
+            entry.width == w &&
+            entry.height == h &&
+            (now - entry.checkedAtMs) < WALLPAPER_PROBE_TTL_MS
+        ) {
+            val cached = entry.wallpaperRef?.get()
+            if (cached == null) {
+                return null
+            }
+            if (cached.isAttachedToWindow && cached.visibility == View.VISIBLE) {
+                return cached
+            }
+        }
+        val found = findWallpaperView(sourceView)
+        if (entry != null) {
+            entry.checkedAtMs = now
+            entry.childCount = childCount
+            entry.width = w
+            entry.height = h
+            entry.wallpaperRef = found?.let(::WeakReference)
+        } else {
+            wallpaperProbeCache[sourceView] = WallpaperProbeEntry(
+                checkedAtMs = now,
+                childCount = childCount,
+                width = w,
+                height = h,
+                wallpaperRef = found?.let(::WeakReference)
+            )
+        }
+        return found
     }
 
     /**

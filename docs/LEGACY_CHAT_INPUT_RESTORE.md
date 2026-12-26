@@ -34,4 +34,4 @@
 
 ## 历史构建记录
 
-`:app:testDebugUnitTest` 通过（20 项，0 失败）；`:app:compileReleaseKotlin` 与 `:app:compileReleaseJavaWithJavac` 通过，本地未组装 APK。8.0.78 / 8.0.79 仅做 DEX 字符串检查；其他版本未验证。真机上的键盘、发送、引用、@、语音、表情、多行文字、聊天切换和 View 重建仍需在该 Hchat 分支的 8.0.80（3220）构建上验收。
+`:app:testDebugUnitTest` 通过（65 项，0 失败）；`:app:compileReleaseKotlin` 与 `:app:compileReleaseJavaWithJavac` 通过；本地已用测试签名构建 debug APK 与 R8 release APK。8.0.78 / 8.0.79 仅做 DEX 字符串检查；8.0.80 / 8.0.81 的类和方法锚点已做静态核对。真机上的键盘、发送、引用、@、语音、表情、多行文字、聊天切换和 View 重建仍需在 8.0.81（3240）设备上验收。

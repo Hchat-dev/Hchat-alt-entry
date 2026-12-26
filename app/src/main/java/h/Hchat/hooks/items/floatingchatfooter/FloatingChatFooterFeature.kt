@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import de.robv.android.xposed.XC_MethodHook
 import h.Hchat.event.Events
 import h.Hchat.hooks.api.core.WeChatApis
@@ -70,6 +71,7 @@ private class FloatingChatFooterRuntime(
     private val controllers = Collections.synchronizedMap(
         WeakHashMap<View, FloatingChatFooterController>()
     )
+    private val contextMenuController = FloatingContextMenuController(context, prefs, logger)
     private val hooks = ArrayList<XC_MethodHook.Unhook>()
 
     @Volatile
@@ -87,7 +89,7 @@ private class FloatingChatFooterRuntime(
             mainHandler.post {
                 if (!active || activity.isFinishing || activity.isDestroyed) return@post
                 val config = FloatingChatFooterSettings.read(prefs)
-                if (!config.enabled) return@post
+                if (!shouldRunController(config)) return@post
                 val cls = chatFooterClassRef ?: return@post
                 if (synchronized(attachedFooters) { attachedFooters.isEmpty() }) {
                     discoverLiveFootersOnMain()
@@ -118,11 +120,17 @@ private class FloatingChatFooterRuntime(
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (!active) return@OnSharedPreferenceChangeListener
-        if (!FloatingChatFooterSettings.isLayoutPreferenceKey(key)) return@OnSharedPreferenceChangeListener
+        val layoutChanged = FloatingChatFooterSettings.isLayoutPreferenceKey(key)
+        val menuChanged = FloatingChatFooterSettings.isMenuPreferenceKey(key)
+        if (!layoutChanged && !menuChanged) return@OnSharedPreferenceChangeListener
         mainHandler.post {
             if (!active) return@post
             val config = FloatingChatFooterSettings.read(prefs)
-            if (!config.enabled) {
+            if (menuChanged) {
+                contextMenuController.updateConfig(config)
+            }
+            if (!layoutChanged) return@post
+            if (!shouldRunController(config)) {
                 val snapshot = synchronized(controllers) {
                     controllers.values.toList().also { controllers.clear() }
                 }
@@ -150,6 +158,7 @@ private class FloatingChatFooterRuntime(
     @Synchronized
     fun install(): Boolean {
         if (!active) return false
+        contextMenuController.install()
         if (installed) {
             scanLiveFooters()
             return true
@@ -227,6 +236,7 @@ private class FloatingChatFooterRuntime(
                     )
                 )
             }
+            installNavBarLockHook(installedHooks)
             hooks.addAll(installedHooks)
             installed = true
             scanLiveFooters()
@@ -238,13 +248,38 @@ private class FloatingChatFooterRuntime(
         }
     }
 
+    private fun installNavBarLockHook(out: MutableList<XC_MethodHook.Unhook>) {
+        val phoneWindowClass = KavaReflector.loadClass("com.android.internal.policy.PhoneWindow", context.hostClassLoader())
+            ?: Window::class.java
+        val setNavColor = KavaReflector.findMethodRecursive(
+            phoneWindowClass,
+            "setNavigationBarColor",
+            Integer.TYPE
+        ) ?: return
+        runCatching {
+            out.add(
+                HookRegistry.get().hook(
+                    setNavColor,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (ChatNavBarColorLock.isApplyingInternal()) return
+                            val win = param.thisObject as? Window ?: return
+                            val locked = ChatNavBarColorLock.lockedColorFor(win) ?: return
+                            param.args[0] = locked
+                        }
+                    }
+                )
+            )
+        }
+    }
+
     fun scanLiveFooters() {
         if (!active) return
         mainHandler.post {
             if (!active) return@post
             discoverLiveFootersOnMain()
             val config = FloatingChatFooterSettings.read(prefs)
-            if (!config.enabled) return@post
+            if (!shouldRunController(config)) return@post
             val cls = chatFooterClassRef
             val liveFooters = synchronized(attachedFooters) {
                 attachedFooters.keys.filter {
@@ -261,12 +296,14 @@ private class FloatingChatFooterRuntime(
         active = false
         application?.unregisterActivityLifecycleCallbacks(activityCallbacks)
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        contextMenuController.destroy()
         synchronized(this) {
             hooks.forEach { HookRegistry.get().unhook(it) }
             hooks.clear()
             installed = false
         }
         synchronized(attachedFooters) { attachedFooters.clear() }
+        ChatNavBarColorLock.clearAll()
         mainHandler.post {
             val snapshot = synchronized(controllers) {
                 controllers.values.toList().also { controllers.clear() }
@@ -303,7 +340,7 @@ private class FloatingChatFooterRuntime(
         val runOnMain = {
             if (active && footer.isAttachedToWindow) {
                 val config = FloatingChatFooterSettings.read(prefs)
-                if (config.enabled) {
+                if (shouldRunController(config)) {
                     val controller = ensureControllerAndApply(footer, config)
                     if (conversationChanged) {
                         controller.notifyConversationChanged()
@@ -317,6 +354,9 @@ private class FloatingChatFooterRuntime(
             mainHandler.post(runOnMain)
         }
     }
+
+    private fun shouldRunController(config: FloatingChatFooterConfig): Boolean =
+        config.enabled || config.immersiveNavBar
 
     private fun ensureControllerAndApply(
         footer: View,

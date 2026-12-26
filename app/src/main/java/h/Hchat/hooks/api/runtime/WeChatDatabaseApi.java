@@ -253,6 +253,46 @@ public final class WeChatDatabaseApi {
         }
     }
 
+    /**
+     * 修改本地消息的 createTime。createTimeValue 必须与当前微信版本消息表使用的原始单位一致，
+     * 由调用方根据原消息的 createTime 判断秒/毫秒，避免不同微信版本单位变化导致时间整体偏移。
+     */
+    public boolean updateNativeMessageTime(long msgId, long createTimeValue, Object sourceMessage) {
+        if (msgId <= 0L || createTimeValue <= 0L || dexFinder == null || dexFinder.localMessageClass == null) {
+            return false;
+        }
+        Object nativeMessage = dexFinder.localMessageClass.isInstance(sourceMessage)
+                ? sourceMessage
+                : nativeMessageById(msgId);
+        if (nativeMessage == null) return false;
+
+        Method method = ensureNativeMessageUpdateMethod(nativeMessage);
+        Object storage = nativeMessageUpdateStorage;
+        if (method == null || storage == null) return false;
+
+        Field timeField = KavaReflector.findFieldRecursive(nativeMessage.getClass(), "field_createTime");
+        if (timeField == null) {
+            timeField = KavaReflector.findFieldRecursive(nativeMessage.getClass(), "createTime");
+        }
+        if (timeField == null) return false;
+        Class<?> timeType = timeField.getType();
+        if (timeType != long.class && timeType != Long.class) return false;
+
+        Object oldTime = KavaReflector.readField(timeField, nativeMessage);
+        if (!KavaReflector.writeField(timeField, nativeMessage, createTimeValue)) return false;
+        try {
+            Object result = KavaReflector.invokeOrThrow(method, storage, msgId, nativeMessage);
+            int rows = result instanceof Number ? ((Number) result).intValue() : 0;
+            if (rows > 0) return true;
+            KavaReflector.writeField(timeField, nativeMessage, oldTime);
+            return false;
+        } catch (Throwable e) {
+            KavaReflector.writeField(timeField, nativeMessage, oldTime);
+            log("原生消息时间更新异常: " + e.getMessage() + " msgId=" + msgId);
+            return false;
+        }
+    }
+
     public Object storageObjectForMethod(Method method) {
         if (method == null) return null;
         Class<?> owner = method.getDeclaringClass();
@@ -307,6 +347,10 @@ public final class WeChatDatabaseApi {
 
     private synchronized boolean ensureReady() {
         if (dbWrapper != null && queryMethod != null) return true;
+        if (dexFinder != null
+                && (dexFinder.sqliteDbWrapperClass == null || dexFinder.coreStorageGetter == null)) {
+            dexFinder.resolveDatabaseApi();
+        }
         if (!isAvailable()) {
             return false;
         }

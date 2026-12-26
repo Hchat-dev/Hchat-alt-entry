@@ -17,6 +17,7 @@ import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.ui.miuix.EditMessageMiuixDialog
+import h.Hchat.ui.miuix.VoiceForwardMiuixDialog
 import h.Hchat.utils.KavaReflector
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -82,14 +83,110 @@ data class EditMessageUpdate(
     val newDisplayText: String = ""
 )
 
+data class EditableMessageTime(
+    val msgId: Long,
+    val createTimeMillis: Long
+)
+
+data class EditMessageTimeUpdate(
+    val success: Boolean,
+    val requiresReload: Boolean = false
+)
+
 object EditMessageRepository {
     private const val MENU_EDIT_TITLE = "修改[H]"
+    private const val MENU_TIME_TITLE = "修改时间[H]"
     private const val BACKUP_PREFIX = "msg_"
 
     fun isEnabled(context: Context?): Boolean {
         if (context == null) return false
         val prefs = HchatStorage.preferences(context, EditMessageSettings.PREFS_NAME)
         return prefs.getBoolean(EditMessageSettings.KEY_ENABLE, EditMessageSettings.DEFAULT_ENABLE)
+    }
+
+    fun isTimeEnabled(context: Context?): Boolean {
+        if (!isEnabled(context) || context == null) return false
+        val prefs = HchatStorage.preferences(context, EditMessageSettings.PREFS_NAME)
+        return prefs.getBoolean(EditMessageSettings.KEY_TIME_ENABLE, EditMessageSettings.DEFAULT_TIME_ENABLE)
+    }
+
+    fun editableMessageTime(context: Context?, msgId: Long): EditableMessageTime? {
+        if (!isTimeEnabled(context) || msgId <= 0L) return null
+        val message = WeChatApis.message()?.store()?.getMessageById(msgId) ?: return null
+        if (!isTimeEditable(message)) return null
+        val millis = normalizeMillis(message.createTime).takeIf { it > 0L } ?: System.currentTimeMillis()
+        return EditableMessageTime(message.msgId, millis)
+    }
+
+    fun updateMessageTime(
+        context: Context,
+        msgId: Long,
+        newTimeMillis: Long,
+        nativeMessage: Any? = null
+    ): EditMessageTimeUpdate {
+        if (!isTimeEnabled(context) || msgId <= 0L || newTimeMillis <= 0L) {
+            return EditMessageTimeUpdate(false)
+        }
+        val message = WeChatApis.message()?.store()?.getMessageById(msgId) ?: return EditMessageTimeUpdate(false)
+        if (!isTimeEditable(message)) return EditMessageTimeUpdate(false)
+        val normalizedMillis = normalizeMillis(newTimeMillis)
+        // 不同微信版本的消息表 createTime 可能是秒或毫秒，保持与原消息相同的时间单位。
+        val rawValue = if (message.createTime in 1L until 10_000_000_000L) {
+            normalizedMillis / 1000L
+        } else {
+            normalizedMillis
+        }
+        if (rawValue <= 0L) return EditMessageTimeUpdate(false)
+
+        val database = WeChatApis.database()
+        var written = false
+        var notified = false
+        if (database != null) {
+            if (database.updateNativeMessageTime(msgId, rawValue, nativeMessage)) {
+                written = true
+                notified = true
+            } else {
+                val values = ContentValues().apply { put("createTime", rawValue) }
+                val tables = linkedSetOf<String>()
+                database.messageTableForTalker(message.talker).takeIf { it.isNotBlank() }?.let { tables += it }
+                tables += "message"
+                for (table in tables) {
+                    val rows = database.update(table, values, "msgId=?", arrayOf(msgId.toString()))
+                    if (rows > 0) {
+                        written = true
+                        break
+                    }
+                }
+            }
+        }
+        if (!written) return EditMessageTimeUpdate(false)
+
+        if (nativeMessage != null) {
+            val field = KavaReflector.findFieldRecursive(nativeMessage.javaClass, "field_createTime")
+                ?: KavaReflector.findFieldRecursive(nativeMessage.javaClass, "createTime")
+            if (field != null) KavaReflector.writeField(field, nativeMessage, rawValue)
+        }
+        syncConversationTime(message.talker)
+        return EditMessageTimeUpdate(success = true, requiresReload = !notified)
+    }
+
+    private fun isTimeEditable(message: WeChatMessage): Boolean {
+        return message.msgId > 0L && message.talker.isNotBlank() && !message.isSystem()
+    }
+
+    private fun normalizeMillis(value: Long): Long {
+        if (value <= 0L) return 0L
+        return if (value < 100_000_000_000L) value * 1000L else value
+    }
+
+    private fun syncConversationTime(talker: String) {
+        val database = WeChatApis.database() ?: return
+        val latest = WeChatApis.message()?.store()?.getLatestMessage(talker) ?: return
+        // rconversation.conversationTime 在 8.0.81 使用毫秒时间戳。
+        val millis = normalizeMillis(latest.createTime)
+        if (millis <= 0L) return
+        val values = ContentValues().apply { put("conversationTime", millis) }
+        database.update("rconversation", values, "username=?", arrayOf(talker))
     }
 
     fun editableMessage(context: Context, msgId: Long): EditableChatMessage? {
@@ -525,6 +622,7 @@ object EditMessageRepository {
     }
 
     internal fun menuTitle(): String = MENU_EDIT_TITLE
+    internal fun timeMenuTitle(): String = MENU_TIME_TITLE
 }
 
 private class EditMessageHooker(
@@ -597,22 +695,40 @@ private class EditMessageHooker(
         val menu = args[0] ?: return
         val view = args.getOrNull(1) as? View ?: return
         val message = resolveNativeMessage(view.tag) ?: return
-        val editable = EditMessageRepository.editableMessage(context.hostContext(), messageId(message)) ?: return
-        if (editable.msgId <= 0L) return
+        val msgId = messageId(message)
+        if (msgId <= 0L) return
         val groupId = readMenuGroupId(menu)
-        val menuItem = addMenuItem(
-            menu,
-            view,
-            groupId,
-            MENU_EDIT_ID,
-            EditMessageRepository.menuTitle(),
-            "icons_filled_edit_photo_pencil"
-        )
-        if (menuItem != null) {
-            val binding = MenuMessageBinding(editable.msgId, message)
-            messagesByMenuItem[menuItem] = binding
-            messagesByMenuGroup[menuItem.groupId] = binding
-            moveEditMenuItemAfterRepeat(menu, menuItem)
+        val binding = MenuMessageBinding(msgId, message)
+        val editable = EditMessageRepository.editableMessage(context.hostContext(), msgId)
+        if (editable != null) {
+            val menuItem = addMenuItem(
+                menu,
+                view,
+                groupId,
+                MENU_EDIT_ID,
+                EditMessageRepository.menuTitle(),
+                "icons_filled_edit_photo_pencil"
+            )
+            if (menuItem != null) {
+                messagesByMenuItem[menuItem] = binding
+                messagesByMenuGroup[menuItem.groupId] = binding
+                moveMenuItemAfterForward(menu, menuItem, MENU_EDIT_ID)
+            }
+        }
+        if (EditMessageRepository.editableMessageTime(context.hostContext(), msgId) != null) {
+            val menuItem = addMenuItem(
+                menu,
+                view,
+                groupId,
+                MENU_TIME_ID,
+                EditMessageRepository.timeMenuTitle(),
+                ""
+            )
+            if (menuItem != null) {
+                messagesByMenuItem[menuItem] = binding
+                messagesByMenuGroup[menuItem.groupId] = binding
+                moveMenuItemAfterForward(menu, menuItem, MENU_TIME_ID)
+            }
         }
     }
 
@@ -620,12 +736,46 @@ private class EditMessageHooker(
         if (!EditMessageRepository.isEnabled(context.hostContext())) return
         val args = param.args ?: return
         val menuItem = findMenuItem(args) ?: return
-        if (menuItem.itemId != MENU_EDIT_ID) return
+        if (menuItem.itemId != MENU_EDIT_ID && menuItem.itemId != MENU_TIME_ID) return
         val activity = resolveActivity(param.thisObject)
         val binding = consumeMenuMessageBinding(menuItem)
+        if (activity == null || binding == null) {
+            toast(activity, "消息不可修改")
+            return
+        }
+        if (menuItem.itemId == MENU_TIME_ID) {
+            val editableTime = EditMessageRepository.editableMessageTime(context.hostContext(), binding.msgId)
+            if (editableTime == null) {
+                toast(activity, "消息不可修改")
+                return
+            }
+            VoiceForwardMiuixDialog.showDateTimeInput(
+                activity = activity,
+                title = "修改消息时间",
+                initialTimeMillis = editableTime.createTimeMillis,
+                onConfirm = { millis ->
+                    val update = EditMessageRepository.updateMessageTime(
+                        context.hostContext(),
+                        editableTime.msgId,
+                        millis,
+                        binding.nativeMessage
+                    )
+                    toast(
+                        activity,
+                        when {
+                            !update.success -> "修改失败"
+                            update.requiresReload -> "已修改，退出重进聊天后生效"
+                            else -> "已修改"
+                        }
+                    )
+                },
+                onDismiss = {}
+            )
+            return
+        }
         val editable = binding?.msgId?.takeIf { it > 0L }
             ?.let { EditMessageRepository.editableMessage(context.hostContext(), it) }
-        if (activity == null || binding == null || editable == null) {
+        if (editable == null) {
             toast(activity, "消息不可修改")
             return
         }
@@ -688,7 +838,7 @@ private class EditMessageHooker(
         return KavaReflector.invokeMethod(menu, "findItem", itemId) as? MenuItem
     }
 
-    private fun moveEditMenuItemAfterRepeat(menu: Any, item: MenuItem) {
+    private fun moveMenuItemAfterForward(menu: Any, item: MenuItem, itemId: Int) {
         var current: Class<*>? = menu.javaClass
         while (current != null && current != Any::class.java) {
             for (field in KavaReflector.declaredFields(current)) {
@@ -696,7 +846,7 @@ private class EditMessageHooker(
                 @Suppress("UNCHECKED_CAST")
                 val items = KavaReflector.readField(field, menu) as? MutableList<Any?> ?: continue
                 val itemIndex = items.indexOfFirst { candidate ->
-                    candidate === item || (candidate as? MenuItem)?.itemId == MENU_EDIT_ID
+                    candidate === item || (candidate as? MenuItem)?.itemId == itemId
                 }
                 if (itemIndex < 0) continue
                 val moved = items.removeAt(itemIndex)
@@ -870,5 +1020,6 @@ private class EditMessageHooker(
 
     companion object {
         private const val MENU_EDIT_ID = 0x48434544
+        private const val MENU_TIME_ID = 0x4843544D
     }
 }

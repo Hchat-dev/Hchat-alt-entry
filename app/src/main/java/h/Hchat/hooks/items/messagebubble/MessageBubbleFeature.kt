@@ -224,7 +224,10 @@ private class MessageBubbleRenderer(
             emptyList()
         }
         val useLiquidGlass = liquidGlassConfig.enabled &&
-            (kind == MessageBubbleKind.GENERAL || kind == MessageBubbleKind.SYSTEM)
+            (kind == MessageBubbleKind.GENERAL ||
+                kind == MessageBubbleKind.SYSTEM ||
+                kind == MessageBubbleKind.RED_PACKET ||
+                kind == MessageBubbleKind.TRANSFER)
         var associatedTextBound = false
         val applied = ArrayList<View>(targets.size)
         targets.forEach { target ->
@@ -508,7 +511,15 @@ private class MessageBubbleRenderer(
         }
         val clickArea = findHolderView(holder, "clickArea", holderClickAreaFieldCache)
             ?.takeIf { isBubbleCandidate(it, root) }
-        if (clickArea != null) return listOf(clickArea)
+        if (clickArea != null) {
+            if (messageType == VOICE_MESSAGE_TYPE) {
+                val voiceText = resolveVoiceTextBubbleTarget(root, holder)
+                if (voiceText != null && voiceText !== clickArea) {
+                    return listOf(clickArea, voiceText)
+                }
+            }
+            return listOf(clickArea)
+        }
 
         val holderViews = holderViewsById(holder)
         val specialized = LinkedHashSet<View>()
@@ -622,6 +633,19 @@ private class MessageBubbleRenderer(
         val view = holderViewsById(holder)[textViewId] ?: root.findViewById(textViewId) ?: return emptyList()
         if (!isViewWithinRoot(view, root)) return emptyList()
         return textTarget(view)?.let(::listOf).orEmpty()
+    }
+
+    /**
+     * 语音转文字面板复用文本气泡视图；仅在它实际显示且带背景时也应用液态玻璃，
+     * 普通语音消息保持只处理语音气泡本身。
+     */
+    private fun resolveVoiceTextBubbleTarget(root: View, holder: Any?): View? {
+        val textViewId = bubbleViewIds[TEXT_BUBBLE_VIEW_RESOURCE] ?: return null
+        val view = holderViewsById(holder)[textViewId] ?: root.findViewById(textViewId) ?: return null
+        if (view.visibility != View.VISIBLE) return null
+        if (!isViewWithinRoot(view, root)) return null
+        if (readVisibleText(view).isBlank()) return null
+        return view
     }
 
     private fun readVisibleText(view: View): String {

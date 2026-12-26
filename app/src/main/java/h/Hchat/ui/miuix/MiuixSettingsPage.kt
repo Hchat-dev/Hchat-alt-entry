@@ -215,6 +215,8 @@ import h.Hchat.hooks.items.audiotransform.AudioTransformSettings
 import h.Hchat.hooks.items.antirecall.AntiRecallFeature
 import h.Hchat.hooks.items.antirecall.AntiRecallSettings
 import h.Hchat.hooks.items.autoreply.AutoReplyFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinSettings
 import h.Hchat.hooks.items.autoreply.AutoReplyRule
 import h.Hchat.hooks.items.autoreply.AutoReplyRuleReadiness
 import h.Hchat.hooks.items.autoreply.AutoReplyStepSelection
@@ -302,10 +304,17 @@ import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
 import h.Hchat.hooks.items.liquidglassmenu.LiquidGlassMenuFeature
+import h.Hchat.hooks.items.homelistcard.HomeListCardFeature
+import h.Hchat.hooks.items.hometopmenu.HomeTopMenuFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.inputhint.InputHintSettings
 import h.Hchat.hooks.items.inputhint.InputHintStats
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
+import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendState
+import h.Hchat.hooks.items.screenshotmenu.ScreenShotMenuBlockFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputSettings
 import h.Hchat.hooks.items.inputhint.OutgoingMessageStatsRepository
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
@@ -2935,7 +2944,8 @@ internal fun MainSettingsPage(
         it.category() == FeatureSettingsProvider.CATEGORY_ENHANCE &&
             it.featureId() != ScriptPluginFeature.ID
     }
-    val practicalGroups = remember(practicalProviders, enhanceProviders) {
+    val secretFriendHidden = SecretFriendState.active()
+    val practicalGroups = remember(practicalProviders, enhanceProviders, secretFriendHidden) {
         practicalFeatureGroups(practicalProviders, enhanceProviders)
     }
     val entertainmentGroups = remember(entertainmentProviders) {
@@ -3132,8 +3142,10 @@ internal fun practicalFeatureGroups(
                 AntiRecallFeature.ID,
                 MultiRecallFeature.ID,
                 AutoReplyFeature.ID,
+                AdvancedPinFeature.ID,
                 MessageAffixFeature.ID,
                 LegacyChatInputFeature.ID,
+                LegacyServiceNotifyFeature.ID,
                 LinkParseFeature.ID,
                 TypingReportBlockFeature.ID,
                 PatBlockFeature.ID,
@@ -3209,10 +3221,13 @@ internal fun practicalFeatureGroups(
                 MessageBubbleFeature.ID,
                 MessageTextColorFeature.ID,
                 HomeTextColorFeature.ID,
+                HomeSidebarFeature.ID,
                 ChatTimeStyleFeature.ID,
                 InputHintFeature.ID,
                 QuickToolbarFeature.ID,
                 FloatingChatFooterFeature.ID,
+                HomeTopMenuFeature.ID,
+                HomeListCardFeature.ID,
                 FloatingChatTopBarFeature.ID,
                 LiquidGlassMenuFeature.ID,
                 HideChatAvatarFeature.ID,
@@ -3223,11 +3238,16 @@ internal fun practicalFeatureGroups(
             )
         ),
         FeatureGroupEntry(
+            title = "密友",
+            providers = practicalProviders.filterByIds(SecretFriendFeature.ID)
+        ),
+        FeatureGroupEntry(
             title = "界面",
             providers = practicalProviders.filterByIds(
                 SettingsFeature.ID,
                 PluginAgentEntryProvider.ID,
                 FloatingShortcutFeature.ID,
+                ScreenShotMenuBlockFeature.ID,
                 ProfileIdFeature.ID,
                 GroupMemberHistorySettingsProvider.FEATURE_ID,
                 QuickContactEditFeature.ID,
@@ -3253,7 +3273,10 @@ internal fun practicalFeatureGroups(
                 SkipWebRiskSettingsProvider.FEATURE_ID
             )
         )
-    ).filter { it.providers.isNotEmpty() }
+    ).filter {
+        it.providers.isNotEmpty() &&
+            !(SecretFriendState.active() && it.providers.any { p -> p.featureId() == SecretFriendFeature.ID })
+    }
 }
 
 internal fun entertainmentFeatureGroups(
@@ -3321,11 +3344,12 @@ internal fun SettingsSearchPage(
         it.category() == FeatureSettingsProvider.CATEGORY_ENHANCE &&
             it.featureId() != ScriptPluginFeature.ID
     }
-    val groups = remember(practicalProviders, enhanceProviders, entertainmentProviders) {
+    val secretFriendHidden = SecretFriendState.active()
+    val groups = remember(practicalProviders, enhanceProviders, entertainmentProviders, secretFriendHidden) {
         practicalFeatureGroups(practicalProviders, enhanceProviders) +
             entertainmentFeatureGroups(entertainmentProviders)
     }
-    val featureResults = remember(query, groups, providers) {
+    val featureResults = remember(query, groups, providers, secretFriendHidden) {
         filterFeatureSearchResults(query, groups, providers)
     }
     val plugins = remember(pluginListVersion) {
@@ -3776,6 +3800,7 @@ internal fun filterFeatureSearchResults(
     val results = ArrayList<FeatureSearchResult>()
     groups.forEach { group ->
         group.providers.forEach { provider ->
+            if (SecretFriendState.active() && provider.featureId() == SecretFriendFeature.ID) return@forEach
             val matchedTerms = matchedFeatureSubTerms(keyword, provider)
             if (matchesFeature(keyword, provider, group.title) || matchedTerms.isNotEmpty()) {
                 grouped.add(provider.featureId())
@@ -3788,6 +3813,7 @@ internal fun filterFeatureSearchResults(
         }
     }
     allProviders.forEach { provider ->
+        if (SecretFriendState.active() && provider.featureId() == SecretFriendFeature.ID) return@forEach
         val matchedTerms = matchedFeatureSubTerms(keyword, provider)
         if (provider.featureId() !in grouped && (matchesFeature(keyword, provider, null) || matchedTerms.isNotEmpty())) {
             results += FeatureSearchResult(
@@ -3850,6 +3876,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
             "小智", "小智AI", "小智回复", "小智语音", "小智语音回复", "小智文字回复", "唤醒词", "语音输入", "TTS",
             "Hermes Agent", "Hermes", "智聊AI", "上下文", "固定ID", "清空上下文", "智谱", "模型", "Agent", "角色", "语音角色", "好友自动化", "新好友打招呼"
         )
+        AdvancedPinFeature.ID -> listOf("高级置顶", "取消高级置顶", "会话置顶", "置顶会话", "置顶聊天")
         AutoMessageForwardFeature.ID -> listOf(
             "消息自动转发", "自动转发消息", "转发规则", "监听会话", "转发到", "好友", "群聊", "公众号",
             "文字", "图片", "语音", "视频", "表情", "文件", "链接", "音乐", "小程序", "关键词", "包含关键词", "排除关键词", "替换关键词", "替换规则"
@@ -3868,6 +3895,18 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         )
         LegacyChatInputFeature.ID -> listOf(
             "恢复旧版聊天输入框", "旧版输入栏", "聊天输入栏样式", "输入栏长按语音"
+        )
+        LegacyServiceNotifyFeature.ID -> listOf(
+            "旧版服务号通知", "服务号入口", "服务号通知", "模板消息", "通知列表"
+        )
+        HomeSidebarFeature.ID -> listOf(
+            "主页侧滑栏", "侧滑栏", "侧边栏", "主页抽屉", "天气卡片", "一言", "钱包卡片", "卡片布局"
+        )
+        SecretFriendFeature.ID -> listOf(
+            "密友", "密友功能", "隐身", "隐藏联系人", "隐藏会话", "隐藏聊天", "secret friend"
+        )
+        ScreenShotMenuBlockFeature.ID -> listOf(
+            "屏蔽截图悬浮菜单", "截图悬浮条", "转发截图", "AI处理", "screenshot menu"
         )
         LinkParseFeature.ID -> listOf(
             "链接解析", "抖音", "小红书", "公开作品链接", "允许他人链接解析的聊天", "群聊仅@我触发"
@@ -3975,13 +4014,20 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
             "悬浮底栏", "底部导航", "微信首页", "液态玻璃", "模糊半径", "隐藏标签", "显示角标", "振动反馈", "振动强度"
         )
         QuickToolbarFeature.ID -> listOf(
-            "快捷工具栏", "输入框上方", "液态玻璃", "加号面板", "原生图标", "模糊半径", "折射强度",
+            "快捷工具栏", "聊天工具栏", "输入框上方", "液态玻璃", "加号面板", "原生图标", "模糊半径", "折射强度",
             "边缘色散", "图标大小", "工具栏高度", "圆角半径", "显隐", "排序"
         )
         FloatingChatFooterFeature.ID -> listOf(
             "悬浮聊天底栏", "聊天底栏", "输入框", "液态玻璃", "悬浮", "圆角", "模糊半径",
             "折射强度", "边缘色散", "悬浮间距", "语音按钮", "表情按钮", "加号按钮",
-            "加号面板", "表情面板", "表情加号分离", "独立胶囊"
+            "加号面板", "表情面板", "表情加号分离", "独立胶囊",
+            "长按菜单"
+        )
+        HomeTopMenuFeature.ID -> listOf(
+            "主界面右上角菜单", "右上角菜单", "加号菜单", "发起群聊", "毛玻璃", "液态玻璃", "圆角", "模糊", "字体颜色", "背景透明度"
+        )
+        HomeListCardFeature.ID -> listOf(
+            "主界面列表栏", "列表栏", "会话列表", "通讯录", "发现", "我", "毛玻璃", "液态玻璃", "圆角", "模糊", "左右边距", "上下间距"
         )
         FloatingChatTopBarFeature.ID -> listOf(
             "悬浮聊天顶栏", "聊天顶栏", "顶栏", "标题栏", "Telegram", "TG", "液态玻璃",
@@ -4017,7 +4063,7 @@ internal fun featureSubSearchTerms(featureId: String): List<String> {
         DisableHotUpdateFeature.ID -> listOf("屏蔽热更新", "禁用热更新", "Tinker", "补丁", "热补丁")
         FakeScanCameraFeature.ID -> listOf("伪造扫码相机", "扫码相机", "扫一扫", "相册扫码", "扫码入口")
         SkipWebRiskSettingsProvider.FEATURE_ID -> listOf("跳过网页风险", "网页风险", "WebView", "风险拦截")
-        EditMessageFeature.ID -> listOf("修改聊天记录", "编辑消息", "改消息", "消息XML", "发送XML")
+        EditMessageFeature.ID -> listOf("修改聊天记录", "编辑消息", "改消息", "消息XML", "发送XML", "修改聊天消息时间", "消息时间", "改时间")
         ProtobufPacketFeature.ID -> listOf("Protobuf抓包", "Protobuf发包", "抓包", "发包", "pb", "网络包", "重放")
         CrashReportSettingsProvider.ID -> listOf("捕获异常日志", "异常日志", "闪退日志", "Java异常", "Native异常", "ANR", "调试")
         StatusTextLimitFeature.ID -> listOf("解除状态词长度限制", "状态词", "微信状态", "状态长度", "字数限制")
@@ -4726,6 +4772,7 @@ internal fun FeatureSettingsPage(
             onBack = onBack
         )
         QuickMarkReadFeature.ID -> QuickMarkReadMiuixPage(context, provider, onBack)
+        AdvancedPinFeature.ID -> AdvancedPinMiuixPage(context, provider, onBack)
         AutoReplyFeature.ID -> AutoReplyMiuixPage(context, provider, onBack)
         AutoMessageForwardFeature.ID -> AutoMessageForwardMiuixPage(context, provider, onBack)
         ConversationGroupFeature.ID -> ConversationGroupMiuixPage(context, provider, onBack)
@@ -4763,9 +4810,15 @@ internal fun FeatureSettingsPage(
         ChatTimeStyleFeature.ID -> ChatTimeStyleMiuixPage(context, provider, onBack)
         InputHintFeature.ID -> InputHintMiuixPage(context, provider, onBack)
         LegacyChatInputFeature.ID -> LegacyChatInputMiuixPage(context, provider, onBack)
+        LegacyServiceNotifyFeature.ID -> LegacyServiceNotifyMiuixPage(context, provider, onBack)
+        HomeSidebarFeature.ID -> HomeSidebarMiuixPage(context, provider, onBack)
+        SecretFriendFeature.ID -> SecretFriendMiuixPage(context, provider, onBack)
+        ScreenShotMenuBlockFeature.ID -> ScreenShotMenuBlockMiuixPage(context, provider, onBack)
         LinkParseFeature.ID -> LinkParseMiuixPage(context, provider, onBack)
         QuickToolbarFeature.ID -> QuickToolbarMiuixPage(context, provider, onBack)
         FloatingChatFooterFeature.ID -> FloatingChatFooterMiuixPage(context, provider, onBack)
+        HomeTopMenuFeature.ID -> HomeTopMenuMiuixPage(context, provider, onBack)
+        HomeListCardFeature.ID -> HomeListCardMiuixPage(context, provider, onBack)
         FloatingChatTopBarFeature.ID -> FloatingChatTopBarMiuixPage(context, provider, onBack)
         LiquidGlassMenuFeature.ID -> LiquidGlassMenuMiuixPage(context, provider, onBack)
         HideChatAvatarFeature.ID -> HideChatAvatarMiuixPage(context, provider, onBack)
@@ -4792,8 +4845,8 @@ internal fun FeatureSettingsPage(
         MomentsFakeCommentSettingsProvider.ID,
         MomentsFakeForwardSettingsProvider.ID -> MomentsFakeInteractionMiuixPage(context, provider, onBack)
         RemoveMomentsAdsFeature.ID -> RemoveMomentsAdsMiuixPage(context, provider, onBack)
-        RemoveSubscribeAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveSubscribeAdsFeature.KEY_ENABLE, RemoveSubscribeAdsFeature.DEFAULT_ENABLE, "仅支持微信 8.0.80，屏蔽公众号信息流广告，默认关闭", onBack, useFeaturePrefs = true)
-        RemoveArticleAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveArticleAdsFeature.KEY_ENABLE, RemoveArticleAdsFeature.DEFAULT_ENABLE, "屏蔽公众号文章页已识别的广告，默认关闭", onBack, useFeaturePrefs = true)
+        RemoveSubscribeAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveSubscribeAdsFeature.KEY_ENABLE, RemoveSubscribeAdsFeature.DEFAULT_ENABLE, "支持微信 8.0.80/8.0.81，屏蔽公众号信息流广告，默认关闭", onBack, useFeaturePrefs = true)
+        RemoveArticleAdsFeature.ID -> HchatExtraToggleMiuixPage(context, provider, RemoveArticleAdsFeature.KEY_ENABLE, RemoveArticleAdsFeature.DEFAULT_ENABLE, "支持微信 8.0.80/8.0.81，屏蔽公众号文章页已识别的广告，默认关闭", onBack, useFeaturePrefs = true)
         EditMessageFeature.ID -> EditMessageMiuixPage(context, provider, onBack)
         VoiceForwardFeature.ID -> VoiceForwardMiuixPage(context, provider, onBack)
         ScheduledTaskFeature.ID -> ScheduledTaskMiuixPage(context, provider, onBack)
@@ -5461,6 +5514,53 @@ internal fun EditMessageMiuixPage(
                         "修改聊天记录",
                         "长按文字、引用或转账消息后可修改本地记录",
                         EditMessageSettings.DEFAULT_ENABLE
+                    )
+                    SwitchRow(
+                        sp,
+                        EditMessageSettings.KEY_TIME_ENABLE,
+                        "修改聊天消息时间",
+                        "长按任意本地消息后显示“修改时间[H]”，可修改该消息的显示时间",
+                        EditMessageSettings.DEFAULT_TIME_ENABLE
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AdvancedPinMiuixPage(
+    context: Context,
+    provider: FeatureSettingsProvider,
+    onBack: () -> Unit
+) {
+    val sp = remember { HchatStorage.preferences(context, AdvancedPinSettings.PREFS_NAME) }
+    val listState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior()
+
+    PageScaffold(
+        title = provider.title(),
+        largeTitle = provider.title(),
+        scrollBehavior = scrollBehavior,
+        bottomBar = { BottomActionBar("返回", onBack) }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+            state = listState,
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 84.dp
+            )
+        ) {
+            item { SmallTitle(text = "会话列表") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        sp,
+                        AdvancedPinSettings.KEY_ENABLE,
+                        "高级置顶",
+                        "长按会话后选择“高级置顶”，可置顶到微信原生置顶会话之上；再次选择可取消",
+                        AdvancedPinSettings.DEFAULT_ENABLE
                     )
                 }
             }

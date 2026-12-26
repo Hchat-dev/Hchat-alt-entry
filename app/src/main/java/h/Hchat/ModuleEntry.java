@@ -24,6 +24,8 @@ import h.Hchat.hooks.items.script.ScriptPluginRuntime;
 import h.Hchat.hooks.items.script.agent.CodexWebGuard;
 import h.Hchat.hooks.items.script.agent.ModuleResourceMenuFallback;
 import h.Hchat.hooks.items.script.agent.ScriptPluginAgentLocalReverseTools;
+import h.Hchat.hooks.items.secretfriend.SecretFriendGesture;
+import h.Hchat.hooks.items.secretfriend.SecretFriendPushEntry;
 import h.Hchat.hooks.items.tablet.WeChatTabletFeature;
 import h.Hchat.loader.utils.NativeLibraryLoader;
 import h.Hchat.preferences.ConfigStore;
@@ -87,6 +89,12 @@ public class ModuleEntry implements IXposedHookLoadPackage {
         if (!isMainProcess(lpparam)) {
             if (isAppBrandProcess(lpparam)) {
                 installAppBrandProcessHook(lpparam);
+            } else {
+                try {
+                    SecretFriendPushEntry.install(lpparam);
+                } catch (Throwable e) {
+                    HLog.e(TAG + " 密友 :push 进程 Hook 安装失败: " + lpparam.processName, e);
+                }
             }
             return;
         }
@@ -128,6 +136,11 @@ public class ModuleEntry implements IXposedHookLoadPackage {
                                 FloatingShortcutRuntime.INSTANCE.install(app);
                             } catch (Throwable e) {
                                 HLog.e(TAG + " 悬浮快捷菜单早期安装失败", e);
+                            }
+                            try {
+                                SecretFriendGesture.installEarly(app, resolveHostClassLoader(app, lpparam));
+                            } catch (Throwable e) {
+                                HLog.e(TAG + " 密友三击标题早期安装失败", e);
                             }
                         }
                         installCustomBottomBarEarly(app, resolveHostClassLoader(app, lpparam));

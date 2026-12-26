@@ -30,6 +30,7 @@ import h.Hchat.hooks.core.ConversationMenuExtensionTarget
 import h.Hchat.hooks.core.FeatureContext
 import h.Hchat.hooks.core.HookRegistry
 import h.Hchat.hooks.items.quickcontactedit.ConversationMenuLocator
+import h.Hchat.hooks.items.secretfriend.SecretFriendState
 import h.Hchat.preferences.HchatStorage
 import h.Hchat.utils.HLog
 import h.Hchat.utils.KavaReflector
@@ -56,6 +57,7 @@ object ConversationGroupRuntime {
     private const val CACHE_SHARE_RECENT_ADAPTER_RESET = "share_recent_adapter_reset"
     private const val CACHE_SHARE_RECENT_FORWARD_QUERY = "share_recent_forward_query"
     private const val CACHE_PARENT_UPDATE = "conversation_parent_update"
+    private const val CACHE_CLICK_HELPER = "conversation_click_helper"
     private const val CACHE_NATIVE_SET_PINNED = "conversation_set_placed_top"
     private const val CACHE_NATIVE_UNSET_PINNED = "conversation_unset_placed_top"
     private const val CACHE_NATIVE_HIDE_CONVERSATION = "hide_conversation"
@@ -165,6 +167,7 @@ object ConversationGroupRuntime {
         val nativeUnsetPinned = locateNativeUnsetPinnedMethod(context) ?: return false
         val nativeHideConversation = locateNativeHideConversationMethod(context) ?: return false
         val click = locateClickMethod(context) ?: return false
+        val clickHelper = locateConversationClickHelperMethod(context)
         val nativeGroupQuery = locateNativeGroupQueryMethod(context) ?: return false
         val nativeGroupClick = locateNativeGroupClickMethod(context) ?: return false
         val nativeGroupRefresh = locateNativeGroupRefreshMethod(context) ?: return false
@@ -236,6 +239,9 @@ object ConversationGroupRuntime {
             }
         )
         val clickInstalled = hook(click, groupClickHook())
+        val clickHelperInstalled = clickHelper?.let { method ->
+            hook(method, conversationClickHelperHook(context.hostContext()))
+        } ?: true
         val nativeGroupQueryInstalled = hook(nativeGroupQuery, object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val parent = nativeGroupQueryParent.get()?.takeIf(::isVirtualTalker) ?: return
@@ -328,7 +334,7 @@ object ConversationGroupRuntime {
             }
         })
         return homeProjectionInstalled && queryInstalled && shareRecentAdapterInstalled &&
-            shareRecentForwardQueryInstalled && clickInstalled &&
+            shareRecentForwardQueryInstalled && clickInstalled && clickHelperInstalled &&
             nativeGroupQueryInstalled && nativeGroupClickInstalled && nativeGroupRefreshInstalled &&
             nativeGroupMarkReadInstalled && nativeSetPinnedInstalled && nativeUnsetPinnedInstalled &&
             nativeHideConversationInstalled && nativeGroupStatusInstalled && nativePageInstalled &&
@@ -516,6 +522,27 @@ object ConversationGroupRuntime {
         }
     }
 
+    /**
+     * 8.0.81 首页改走 RecyclerView，旧 ListView 的 b3#onItemClick 不再处理首页点击。
+     * 新的 eu5.k0#t3 会在真正打开会话前调用公共 ConversationClickHelper
+     * (8.0.81: z2#b(Activity,View,Conversation,int,callback))；在这里拦截虚拟分组，
+     * 避免原生聊天链路把 wxid_hchat_group_* 当成普通联系人打开。
+     */
+    private fun conversationClickHelperHook(context: Context): XC_MethodHook {
+        return object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val conversation = param.args?.getOrNull(2) ?: return
+                val talker = conversationTalkerFromItem(conversation) ?: return
+                if (!isVirtualTalker(talker)) return
+                val activity = param.args?.getOrNull(0) as? Activity ?: return
+                val groupId = ConversationGroupStore.load(context)
+                    .firstOrNull { virtualTalker(it.id) == talker }?.id ?: return
+                param.result = true
+                main.post { showGroup(activity, groupId) }
+            }
+        }
+    }
+
     private fun nativeGroupPinnedHook(context: Context, pinned: Boolean): XC_MethodHook {
         return object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
@@ -614,28 +641,28 @@ object ConversationGroupRuntime {
     private fun conversationMenuTalker(listener: Any?): String? {
         listener ?: return null
         val database = WeChatApis.database() ?: return null
+        val candidates = linkedSetOf<String>()
         var current: Class<*>? = listener.javaClass
         while (current != null && current != Any::class.java) {
-            val talker = KavaReflector.declaredFields(current)
-                .asSequence()
-                .filter { field ->
-                    field.type == String::class.java && !Modifier.isStatic(field.modifiers)
+            for (field in KavaReflector.declaredFields(current)) {
+                if (Modifier.isStatic(field.modifiers)) continue
+                if (field.type == String::class.java) {
+                    val value = KavaReflector.readField(field, listener) as? String
+                    if (!value.isNullOrBlank()) candidates.add(value.trim())
+                } else if (field.type.name.startsWith("com.tencent.mm.storage.")) {
+                    val nested = KavaReflector.readField(field, listener) ?: continue
+                    conversationTalkerFromItem(nested)?.takeIf(String::isNotBlank)?.let(candidates::add)
                 }
-                .mapNotNull { field -> KavaReflector.readField(field, listener) as? String }
-                .map(String::trim)
-                .filter(String::isNotEmpty)
-                .distinct()
-                .firstOrNull { candidate ->
-                    database.queryFirstString(
-                        "SELECT username FROM rconversation WHERE username=? LIMIT 1",
-                        arrayOf(candidate),
-                        "username"
-                    ) == candidate
-                }
-            if (talker != null) return talker
+            }
             current = current.superclass
         }
-        return null
+        return candidates.firstOrNull { candidate ->
+            database.queryFirstString(
+                "SELECT username FROM rconversation WHERE username=? LIMIT 1",
+                arrayOf(candidate),
+                "username"
+            ) == candidate
+        }
     }
 
     private fun moveMenuItemToFront(menu: ContextMenu, item: MenuItem) {
@@ -1493,6 +1520,7 @@ object ConversationGroupRuntime {
                     }.toMap()
                     val username = value(row, "username")
                     if (username.isBlank()) continue
+                    if (SecretFriendState.isHiddenNow(username)) continue
                     val unreadCount = intValue(row, "unReadCount").coerceAtLeast(0)
                     val unreadMuteCount = intValue(row, "unReadMuteCount").coerceAtLeast(0)
                     val totalUnreadCount = maxOf(unreadCount, unreadMuteCount)
@@ -1775,7 +1803,9 @@ object ConversationGroupRuntime {
                     (officialProjectionChanged || it.first.id in virtualRows.changedGroupIds)
             }
         )
-        if (officialProjectionChanged || homeProjectionChanged) {
+        if (officialProjectionChanged || homeProjectionChanged || virtualRows.changedGroupIds.isNotEmpty()) {
+            // 8.0.81 的首页 MVVM 分页对逐会话通知不一定会重新绑定虚拟分组行。
+            // 虚拟入口有写入/更新时主动走原生三参数刷新入口，避免只在重启后才显示。
             ConversationGroupHomeProjection.refresh()
         }
         // Never remove a parent row while a real conversation still needs recovery.
@@ -1852,6 +1882,9 @@ object ConversationGroupRuntime {
                 put("username", talker)
                 put("nickname", group.name)
                 put("encryptUsername", "")
+                put("conRemark", "")
+                put("pyInitial", "")
+                put("quanPin", "")
                 put("type", 0)
                 put("verifyFlag", 0)
             }
@@ -1885,6 +1918,8 @@ object ConversationGroupRuntime {
                     talker,
                     ContentValues().apply {
                         put("username", talker)
+                        put("imgflag", 3)
+                        put("lastupdatetime", System.currentTimeMillis() / 1000)
                         put("reserved1", latestAvatar.avatarUrl)
                         put("reserved2", latestAvatar.avatarBackupUrl)
                     }
@@ -1953,6 +1988,7 @@ object ConversationGroupRuntime {
                     }
                 )
                 put("hasTrunc", 0)
+                put("attrFlag", 0)
             }
             val conversationResult = upsertRow(database, "rconversation", talker, conversationValues)
             if (conversationResult.success) {
@@ -2305,6 +2341,27 @@ object ConversationGroupRuntime {
                     })
                 },
                 ::isNativePinnedUpdateMethod
+            )
+    }
+
+    private fun locateConversationClickHelperMethod(context: FeatureContext): Method? {
+        return loadCached(context, CACHE_CLICK_HELPER, ::isConversationClickHelperMethod)
+            ?: locateAndCache(
+                context,
+                CACHE_CLICK_HELPER,
+                FindMethod().apply {
+                    matcher(MethodMatcher().apply {
+                        declaredClass("com.tencent.mm.ui.conversation.", StringMatchType.Contains, false)
+                        returnType("boolean")
+                        usingStrings(
+                            listOf(
+                                "MicroMsg.ConversationClickHelper",
+                                "null user at position = "
+                            )
+                        )
+                    })
+                },
+                ::isConversationClickHelperMethod
             )
     }
 
@@ -2662,6 +2719,17 @@ object ConversationGroupRuntime {
             types[0] == String::class.java && types[1] == Integer.TYPE
     }
 
+    private fun isConversationClickHelperMethod(method: Method): Boolean {
+        val types = method.parameterTypes
+        return Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) &&
+            method.returnType == Boolean::class.javaPrimitiveType &&
+            types.size == 5 &&
+            Activity::class.java.isAssignableFrom(types[0]) &&
+            View::class.java.isAssignableFrom(types[1]) &&
+            types[2].name.startsWith("com.tencent.mm.storage.") &&
+            types[3] == Integer.TYPE
+    }
+
     private fun isClickMethod(method: Method): Boolean {
         return itemClickSignature(method) && method.returnType == Void.TYPE
     }
@@ -2687,14 +2755,19 @@ object ConversationGroupRuntime {
     }
 
     private fun virtualTalkerFromItem(item: Any): String? {
-        val direct = conversationTalkerFromItem(item)?.takeIf(::isVirtualTalker)
-        if (direct != null) return direct
+        conversationTalkerFromItem(item)?.takeIf(::isVirtualTalker)?.let { return it }
         var current: Class<*>? = item.javaClass
         while (current != null && current != Any::class.java) {
-            KavaReflector.declaredFields(current).forEach { field ->
+            for (field in KavaReflector.declaredFields(current)) {
+                if (Modifier.isStatic(field.modifiers)) continue
                 if (field.type == String::class.java) {
                     val value = KavaReflector.readField(field, item) as? String
                     if (isVirtualTalker(value)) return value
+                } else if (field.type.name.startsWith("com.tencent.mm.storage.")) {
+                    // 8.0.81 首页行对象把会话包在 storage 字段里（例如 zt5.a0.d），
+                    // 直接扫描字符串字段找不到虚拟 wxid，需要再读一层会话对象。
+                    val nested = KavaReflector.readField(field, item) ?: continue
+                    conversationTalkerFromItem(nested)?.takeIf(::isVirtualTalker)?.let { return it }
                 }
             }
             current = current.superclass

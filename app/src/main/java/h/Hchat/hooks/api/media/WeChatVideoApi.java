@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.xmlpull.v1.XmlPullParser;
 
@@ -87,6 +88,7 @@ public final class WeChatVideoApi {
     private final WeChatImageApi cdnDownloadApi;
     private final Logger logger;
     private volatile Method videoInfoValuesMethod;
+    private final Map<String, String> localPathCache = new ConcurrentHashMap<>();
 
     public WeChatVideoApi(Context hostContext,
                           DexFinder dexFinder,
@@ -105,19 +107,26 @@ public final class WeChatVideoApi {
     }
 
     public boolean canSendSilently() {
-        return hostContext != null
-                && dexFinder != null
-                && dexFinder.sendVideoTaskClass != null;
+        if (hostContext == null || dexFinder == null) return false;
+        if (dexFinder.sendVideoTaskClass != null) return true;
+        // 8.0.81 已无旧 CopyVideoTask 锚点，但 SendMsgMgr 视频入口可用。
+        dexFinder.resolveSendVideoApi();
+        return dexFinder.sendVideoMethod != null;
     }
 
     public String resolvePathToken(String token) {
         if (TextUtils.isEmpty(token)) {
             return "";
         }
+        String cached = localPathCache.get(token);
+        if (!TextUtils.isEmpty(cached) && new File(cached).isFile()) {
+            return cached;
+        }
         File direct = new File(token);
         if (direct.isFile()) {
             return direct.getAbsolutePath();
         }
+        if (dexFinder != null) dexFinder.resolveVideoPathApi();
         Method method = dexFinder != null ? dexFinder.videoPathMethod : null;
         if (method == null) {
             return "";
@@ -140,7 +149,14 @@ public final class WeChatVideoApi {
         }
     }
 
+    public void rememberResolvedPath(String token, String path) {
+        if (!TextUtils.isEmpty(token) && !TextUtils.isEmpty(path)) {
+            localPathCache.put(token, path);
+        }
+    }
+
     public DownloadInfo resolveDownloadInfo(String imgPath) {
+        if (dexFinder != null) dexFinder.resolveVideoInfoApi();
         Method query = dexFinder != null ? dexFinder.videoInfoByFileNameMethod : null;
         if (TextUtils.isEmpty(imgPath) || query == null || !KavaReflector.isStatic(query)) {
             return null;
@@ -218,10 +234,25 @@ public final class WeChatVideoApi {
                 || !KavaReflector.isStatic(getter)
                 || getter.getParameterTypes().length != 0
                 || !owner.isAssignableFrom(getter.getReturnType())) {
+            // 8.0.81 的路径工具类没有静态单例 getter，但有无参构造器，
+            // 且路径计算只依赖静态服务，可以按需创建一个无状态实例。
+            return newVideoPathReceiver(owner);
+        }
+        Object receiver = null;
+        try {
+            receiver = KavaReflector.invoke(getter, null);
+        } catch (Throwable ignored) {
+        }
+        if (owner.isInstance(receiver)) return receiver;
+        return newVideoPathReceiver(owner);
+    }
+
+    private Object newVideoPathReceiver(Class<?> owner) {
+        try {
+            return KavaReflector.newInstanceByArgs(owner, new Object[0]);
+        } catch (Throwable ignored) {
             return null;
         }
-        Object receiver = KavaReflector.invoke(getter, null);
-        return owner.isInstance(receiver) ? receiver : null;
     }
 
     private Method videoInfoValuesMethod(Class<?> videoInfoClass) {
@@ -340,7 +371,11 @@ public final class WeChatVideoApi {
 
     private InputStream openVfsInputStream(ClassLoader classLoader, String path) {
         if (classLoader == null || TextUtils.isEmpty(path)) return null;
-        for (String className : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
+        for (String className : new String[]{
+                "com.tencent.mm.vfs.d7",
+                "com.tencent.mm.vfs.w6",
+                "com.tencent.mm.vfs.p6"
+        }) {
             Class<?> clazz = KavaReflector.loadClass(className, classLoader);
             if (clazz == null) continue;
             for (String methodName : new String[]{"E", "F"}) {
@@ -374,14 +409,17 @@ public final class WeChatVideoApi {
             log("发送视频失败: 文件不存在 " + videoPath);
             return false;
         }
-        if (!isAvailable()) {
-            log("发送视频失败: API未就绪");
-            return false;
-        }
         try {
             String realThumbPath = ensureThumbPath(videoPath, thumbPath);
             if (TextUtils.isEmpty(realThumbPath)) {
                 log("发送视频失败: 缩略图不可用");
+                return false;
+            }
+            if (sendViaSendMsgMgr(talker, videoPath, realThumbPath)) {
+                return true;
+            }
+            if (!isAvailable()) {
+                log("发送视频失败: API未就绪");
                 return false;
             }
             Object task = newTask();
@@ -407,6 +445,46 @@ public final class WeChatVideoApi {
             return true;
         } catch (Throwable e) {
             log("发送视频异常: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 8.0.81 的 CopyVideoTask 已不再包含旧日志锚点，改为调用
+     * DexFinder 已定位的 SendMsgMgr 视频发送入口，兼容旧任务兜底。
+     */
+    private boolean sendViaSendMsgMgr(String talker, String videoPath, String thumbPath) {
+        if (dexFinder != null) dexFinder.resolveSendVideoApi();
+        Method method = dexFinder != null ? dexFinder.sendVideoMethod : null;
+        if (method == null) return false;
+        Object receiver = WeChatInternalServices.getService(dexFinder, method.getDeclaringClass());
+        if (receiver == null) {
+            log("发送视频失败: SendMsgMgr 未就绪");
+            return false;
+        }
+        try {
+            Object[] args = new Object[]{
+                    sendContext(),
+                    talker,
+                    videoPath,
+                    thumbPath,
+                    0,
+                    0,
+                    null,
+                    false,
+                    false,
+                    "",
+                    "",
+                    null,
+                    null,
+                    "",
+                    null,
+                    ""
+            };
+            KavaReflector.invoke(method, receiver, args);
+            return true;
+        } catch (Throwable e) {
+            log("SendMsgMgr 发送视频失败: " + e.getMessage());
             return false;
         }
     }

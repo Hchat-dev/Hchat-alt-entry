@@ -1,6 +1,7 @@
 package h.Hchat.hooks.core
 
 import h.Hchat.hooks.api.core.WechatApiFeature
+import h.Hchat.hooks.items.advancedpin.AdvancedPinFeature
 import h.Hchat.hooks.items.audiotransform.AudioTransformFeature
 import h.Hchat.hooks.items.antirecall.AntiRecallFeature
 import h.Hchat.hooks.items.articleads.RemoveArticleAdsFeature
@@ -36,6 +37,10 @@ import h.Hchat.hooks.items.hotupdate.DisableHotUpdateFeature
 import h.Hchat.hooks.items.hometextcolor.HomeTextColorFeature
 import h.Hchat.hooks.items.inputhint.InputHintFeature
 import h.Hchat.hooks.items.legacychatinput.LegacyChatInputFeature
+import h.Hchat.hooks.items.legacyservicenotify.LegacyServiceNotifyFeature
+import h.Hchat.hooks.items.homesidebar.HomeSidebarFeature
+import h.Hchat.hooks.items.secretfriend.SecretFriendFeature
+import h.Hchat.hooks.items.screenshotmenu.ScreenShotMenuBlockFeature
 import h.Hchat.hooks.items.linkparse.LinkParseFeature
 import h.Hchat.hooks.items.keepalive.WeChatKeepAliveFeature
 import h.Hchat.hooks.items.keywordnotify.KeywordNotificationFeature
@@ -78,6 +83,8 @@ import h.Hchat.hooks.items.quickread.QuickMarkReadFeature
 import h.Hchat.hooks.items.quickterminate.QuickTerminateFeature
 import h.Hchat.hooks.items.floatingchatfooter.FloatingChatFooterFeature
 import h.Hchat.hooks.items.floatingchattopbar.FloatingChatTopBarFeature
+import h.Hchat.hooks.items.homelistcard.HomeListCardFeature
+import h.Hchat.hooks.items.hometopmenu.HomeTopMenuFeature
 import h.Hchat.hooks.items.quicktoolbar.QuickToolbarFeature
 import h.Hchat.hooks.items.realtail.RealNameTailFeature
 import h.Hchat.hooks.items.roundavatar.RoundAvatarFeature
@@ -131,6 +138,7 @@ object FeatureRegistry {
             .register(QuickMarkReadFeature())
             .register(QuickTerminateFeature())
             .register(AutoReplyFeature())
+            .register(AdvancedPinFeature())
             .register(AutoMessageForwardFeature())
             .register(ConversationGroupFeature())
             .register(ConversationTabsFeature())
@@ -156,9 +164,15 @@ object FeatureRegistry {
             .register(ChatTimeStyleFeature())
             .register(InputHintFeature())
             .register(LegacyChatInputFeature())
+            .register(LegacyServiceNotifyFeature())
+            .register(HomeSidebarFeature())
+            .register(SecretFriendFeature())
+            .register(ScreenShotMenuBlockFeature())
             .register(LinkParseFeature())
             .register(QuickToolbarFeature())
             .register(FloatingChatFooterFeature())
+            .register(HomeTopMenuFeature())
+            .register(HomeListCardFeature())
             .register(FloatingChatTopBarFeature())
             .register(LiquidGlassMenuFeature())
             .register(MessageBubbleFeature())

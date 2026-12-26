@@ -433,16 +433,21 @@ public final class WeChatMessageObserveApi {
         int type = parseMessageType(event.msgType, event.content);
         boolean outgoing = event.outgoing || isSelf(event.sender);
         String source = !TextUtils.isEmpty(event.source) ? event.source : "add_msg";
+        long createTimeMillis = event.createTimeSeconds > 0L
+                ? (event.createTimeSeconds > 100000000000L
+                ? event.createTimeSeconds : event.createTimeSeconds * 1000L)
+                : System.currentTimeMillis();
         WeChatMessage transientMessage = WeChatMessage.fromTransient(
                 event.talker,
                 event.sender,
                 event.content,
-                event.createTimeSeconds > 0 ? event.createTimeSeconds * 1000L : System.currentTimeMillis(),
+                createTimeMillis,
                 outgoing,
                 type,
                 event.msgSvrId,
                 event.msgSource,
                 selfWxId());
+        if (!outgoing && !claimIncomingPbMessage(transientMessage)) return;
         String kind = kindOf(transientMessage, nativeUrl);
         if (outgoing && !"local_send".equals(source)) {
             markOutgoing(event.talker, event.content);
@@ -513,7 +518,6 @@ public final class WeChatMessageObserveApi {
     private void onMessageChanged(WeChatMessageChangeApi.MessageChange change) {
         if (change == null || change.message == null) return;
         WeChatMessage msg = change.message;
-        if (pbLayerActive && !msg.isOutgoing()) return;
         if (!msg.isOutgoing() && (!change.isInsert() || !claimIncomingDatabaseMessage(msg))) return;
         if (msg.isOutgoing() && isRecentOutgoing(msg.talker, msg.content)) return;
         if (msg.isOutgoing()) {
@@ -543,6 +547,24 @@ public final class WeChatMessageObserveApi {
                 || createTime > now + INCOMING_DATABASE_FRESHNESS_MS) {
             return false;
         }
+        return claimIncomingMessage(message, now);
+    }
+
+    private boolean claimIncomingPbMessage(WeChatMessage message) {
+        long now = System.currentTimeMillis();
+        long createTime = message.createTime;
+        if (createTime > 0L && createTime < 100000000000L) createTime *= 1000L;
+        if (createTime <= 0L
+                || createTime < now - INCOMING_DATABASE_FRESHNESS_MS
+                || createTime > now + INCOMING_DATABASE_FRESHNESS_MS) {
+            return false;
+        }
+        return claimIncomingMessage(message, now);
+    }
+
+    private boolean claimIncomingMessage(WeChatMessage message, long now) {
+        long createTime = message.createTime;
+        if (createTime > 0L && createTime < 100000000000L) createTime *= 1000L;
         String key;
         if (message.msgSvrId > 0L) {
             key = "svr:" + message.msgSvrId;

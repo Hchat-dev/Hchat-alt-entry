@@ -228,6 +228,9 @@ public final class WeChatMessageApi {
             log("发送XML失败: talker/xml 为空");
             return false;
         }
+        if (dexFinder != null) {
+            dexFinder.resolveSendXmlApi();
+        }
         if (!looksLikeXml(normalized)) {
             log("发送XML失败: 内容不是XML");
             return false;
@@ -290,12 +293,31 @@ public final class WeChatMessageApi {
             log("发送引用失败: 未找到源消息 msgId/msgSvrId=" + msgId);
             return false;
         }
-        String xml = buildQuoteXml(talker, source, content);
-        if (TextUtils.isEmpty(xml)) {
-            log("发送引用失败: 构造引用XML失败 msgId=" + msgId);
+        return sendQuote(talker, source, content);
+    }
+
+    /**
+     * 用已经解析好的消息对象发送引用，避免复读等场景再次按 msgId 查库失败后丢掉引用。
+     */
+    public boolean sendQuote(String talker, WeChatMessage source, String content) {
+        if (TextUtils.isEmpty(talker)) {
+            log("发送引用失败: talker为空");
             return false;
         }
-        return sendXml(talker, xml);
+        if (source == null) {
+            log("发送引用失败: 源消息为空");
+            return false;
+        }
+        String xml = buildQuoteXml(talker, source, content);
+        if (TextUtils.isEmpty(xml)) {
+            log("发送引用失败: 构造引用XML失败 msgId=" + source.msgId);
+            return false;
+        }
+        if (sendXml(talker, xml)) return true;
+        // 8.0.81 的部分构建中 AppMsgLogic 入口即使定位成功也可能直接返回失败；
+        // 引用消息没有附件，可退回微信通用 sendmsg 链路发送原始 AppMsg XML。
+        log("引用XML发送失败，尝试原始AppMsg发送");
+        return sendRaw(talker, xml, MESSAGE_TYPE_APP_XML);
     }
 
     public boolean revoke(long msgId) {
@@ -870,7 +892,7 @@ public final class WeChatMessageApi {
 
             String msgSource = extractMsgSource(xml);
             Object[] args = buildSendAppMsgArgs(sendMethod, appMessage, talker, xml, msgSource);
-            if (args.length == 12 && args[9] == null) {
+            if (args.length >= 12 && args[9] == null) {
                 log("发送XML失败: MsgIdTalker参数创建失败");
                 return false;
             }
@@ -944,6 +966,12 @@ public final class WeChatMessageApi {
             args[9] = newMsgIdTalker(params[9], talker);
             args[10] = false;
             args[11] = "";
+        } else if (params.length == 14) {
+            args[9] = newMsgIdTalker(params[9], talker);
+            args[10] = false;
+            args[11] = "";
+            args[12] = "";
+            args[13] = "";
         }
         return args;
     }

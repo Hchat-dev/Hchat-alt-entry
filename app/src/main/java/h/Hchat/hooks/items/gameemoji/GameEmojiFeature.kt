@@ -66,29 +66,35 @@ private class GameEmojiRuntime(
     @Synchronized
     fun install(): Boolean {
         if (installed) return true
-        val method = context.dexFinder().emojiSendMethod ?: return false
-        if (!isEmojiSendMethod(method)) return false
-        val fields = resolveEmojiFields(method.parameterTypes[1]) ?: return false
+        val methods = LinkedHashSet<Method>()
+        context.dexFinder().emojiSendMethod
+            ?.takeIf(::isEmojiSendMethod)
+            ?.let { methods.add(it) }
+        methods.addAll(resolveAnchoredSendMethods())
+        if (methods.isEmpty()) return false
+        val fields = resolveEmojiFields(methods.first().parameterTypes[1]) ?: return false
         emojiFields = fields
         return runCatching {
-            HookRegistry.get().hook(method, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (replaying.get() == true) return
-                    val emojiInfo = param.args?.getOrNull(1) ?: return
-                    val gameType = detectGameType(emojiInfo) ?: return
-                    when {
-                        GameEmojiSettings.pickBeforeSendEnabled(context.hostContext()) -> {
-                            interceptForChoice(method, param, gameType)
-                        }
-                        GameEmojiSettings.fixedResultEnabled(context.hostContext()) -> {
-                            val result = configuredResult(gameType)
-                            if (!applyResult(emojiInfo, gameType, result)) {
-                                logger("改写游戏表情结果失败", null)
+            for (sendMethod in methods) {
+                HookRegistry.get().hook(sendMethod, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (replaying.get() == true) return
+                        val emojiInfo = param.args?.getOrNull(1) ?: return
+                        val gameType = detectGameType(emojiInfo) ?: return
+                        when {
+                            GameEmojiSettings.pickBeforeSendEnabled(context.hostContext()) -> {
+                                interceptForChoice(sendMethod, param, gameType)
+                            }
+                            GameEmojiSettings.fixedResultEnabled(context.hostContext()) -> {
+                                val result = configuredResult(gameType)
+                                if (!applyResult(emojiInfo, gameType, result)) {
+                                    logger("改写游戏表情结果失败", null)
+                                }
                             }
                         }
                     }
-                }
-            })
+                })
+            }
             installed = true
             true
         }.getOrElse {
@@ -96,6 +102,26 @@ private class GameEmojiRuntime(
             logger("游戏表情发送 Hook 安装失败", it)
             false
         }
+    }
+
+    /**
+     * 8.0.81 的骰子发送可能走多条入口，Hchat 旧的 emojiSendMethod 只命中其中一条。
+     * 锚点按「类名 + 方法名」成对保存，新版本在前；命中条件是第 2 参数为 EmojiInfo、返回 void。
+     * 8.0.81: m70.e#Sj / db2.h#a0 / feature.emoji.b0#ok
+     * 8.0.80: j60.e#Fj / i82.h#Z / feature.emoji.b0#Vj
+     * 8.0.79: c60.e#zj / q72.h#Y / feature.emoji.b0#Pj
+     */
+    private fun resolveAnchoredSendMethods(): List<Method> {
+        val loader = context.hostClassLoader()
+        val result = ArrayList<Method>()
+        for ((className, methodName) in SEND_ANCHORS) {
+            val cls = KavaReflector.loadClass(className, loader) ?: continue
+            val method = KavaReflector.declaredMethods(cls).firstOrNull { candidate ->
+                candidate.name == methodName && isEmojiSendMethod(candidate)
+            } ?: continue
+            result.add(KavaReflector.accessible(method) ?: method)
+        }
+        return result
     }
 
     private fun interceptForChoice(
@@ -246,6 +272,18 @@ private class GameEmojiRuntime(
     )
 
     companion object {
+        private val SEND_ANCHORS = listOf(
+            "m70.e" to "Sj",
+            "db2.h" to "a0",
+            "com.tencent.mm.feature.emoji.b0" to "ok",
+            "j60.e" to "Fj",
+            "i82.h" to "Z",
+            "com.tencent.mm.feature.emoji.b0" to "Vj",
+            "c60.e" to "zj",
+            "q72.h" to "Y",
+            "com.tencent.mm.feature.emoji.b0" to "Pj"
+        )
+
         private const val FIELD_MD5 = "field_md5"
         private const val FIELD_SVR_ID = "field_svrid"
         private const val FIELD_CATALOG = "field_catalog"

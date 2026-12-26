@@ -11,6 +11,7 @@ import h.Hchat.utils.KavaReflector;
 import h.Hchat.hooks.api.model.ContactLabelBean;
 import h.Hchat.hooks.api.model.WeChatContact;
 import h.Hchat.hooks.api.runtime.WeChatDatabaseApi;
+import h.Hchat.hooks.items.secretfriend.SecretFriendState;
 
 import org.json.JSONObject;
 
@@ -489,7 +490,7 @@ public final class WeChatContactApi {
             WeChatContact contact = byId.get(wxId);
             result.add(contact != null ? contact : new WeChatContact(wxId, "", "", "", "", "", "", "", "", 0, 0));
         }
-        return result;
+        return filterSecretFriends(result);
     }
 
     public List<WeChatContact> getGroupMembers(String groupId) {
@@ -963,7 +964,7 @@ public final class WeChatContactApi {
         for (Map<String, Object> row : databaseApi.query(sql, args)) {
             result.add(toContact(row));
         }
-        return result;
+        return filterSecretFriends(result);
     }
 
     private List<WeChatContact> queryPickerContacts(String sql, String[] args) {
@@ -971,7 +972,26 @@ public final class WeChatContactApi {
         for (Map<String, Object> row : databaseApi.query(sql, args)) {
             result.add(toPickerContact(row));
         }
-        return result;
+        return filterSecretFriends(result);
+    }
+
+    /**
+     * 密友隐身期间，Hchat 自己的联系人/群聊/公众号选择器也过滤名单成员。
+     * 临时显示（三击首页标题）时 SecretFriendState.active() 为 false，列表自动恢复。
+     */
+    private List<WeChatContact> filterSecretFriends(List<WeChatContact> list) {
+        if (list == null || list.isEmpty()) return list;
+        try {
+            if (!SecretFriendState.INSTANCE.active()) return list;
+            List<WeChatContact> filtered = new ArrayList<>(list.size());
+            for (WeChatContact contact : list) {
+                if (contact == null) continue;
+                if (!SecretFriendState.INSTANCE.isHiddenNow(contact.wxId)) filtered.add(contact);
+            }
+            return filtered;
+        } catch (Throwable ignored) {
+            return list;
+        }
     }
 
     private String buildContactLabelIdsValue(String currentLabelIds, List<String> labelNames) {

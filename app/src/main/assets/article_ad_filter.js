@@ -13,7 +13,7 @@
         ['js_comment_ad_area', 'comments'],
         ['js_sponsor_ad_area', 'sponsor']
     ];
-    // class 规则来自微信 8.0.80 真机容器标识，合并成一次选择器查询。
+    // class 规则来自微信 8.0.80 真机容器标识；8.0.81 仍复用同一规则集，待真机页面核验。
     var classRules = [
         ['iframe_ad_container', 'body'],
         ['iframe_adv_ad_container', 'body'],

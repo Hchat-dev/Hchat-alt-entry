@@ -7519,9 +7519,7 @@ internal fun AboutCard(context: Context) {
     var updateInfo by remember { mutableStateOf<ModuleUpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf("") }
-    var historyItems by remember { mutableStateOf<List<ModuleVersionHistory>>(emptyList()) }
     var showHistoryDialog by remember { mutableStateOf(false) }
-    var historyError by remember { mutableStateOf("") }
     val updatePrefs = remember { HchatStorage.preferences(context, MODULE_UPDATE_PREFS) }
     val checkForUpdate: () -> Unit = {
         updateError = "正在检查更新…"
@@ -7549,24 +7547,6 @@ internal fun AboutCard(context: Context) {
             }
         }
     }
-    val openHistory: () -> Unit = {
-        historyError = "正在加载历史版本…"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                PluginMarketClient.moduleVersionHistory(context).map { values ->
-                    values.map { ModuleVersionHistory.fromJson(it, PluginMarketSettings.serviceUrl(context)) }
-                }
-            }
-            result.onSuccess {
-                historyItems = it
-                historyError = if (it.isEmpty()) "暂无历史版本" else ""
-                showHistoryDialog = true
-            }.onFailure {
-                historyError = "加载失败：${it.message ?: "网络不可用"}"
-                showHistoryDialog = true
-            }
-        }
-    }
     SettingsCard {
         InfoRow(label = "版本", value = moduleVersion, onClick = checkForUpdate)
         InsetDivider()
@@ -7574,7 +7554,7 @@ internal fun AboutCard(context: Context) {
         InsetDivider()
         InfoRow(label = "作者", value = "。。")
         InsetDivider()
-        InfoRow(label = "历史版本", value = "查看更新说明和下载", onClick = openHistory)
+        InfoRow(label = "历史版本", value = "查看更新日志", onClick = { showHistoryDialog = true })
         if (updateError.isNotBlank()) {
             Text(updateError, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
@@ -7596,22 +7576,34 @@ internal fun AboutCard(context: Context) {
     if (showHistoryDialog) {
         WindowDialog(
             show = true,
-            title = "历史版本",
+            title = "更新日志",
             onDismissRequest = { showHistoryDialog = false },
             content = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    if (historyError.isNotBlank()) {
-                        Text(historyError, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
-                    }
-                    historyItems.forEachIndexed { index, version ->
+                    HCHAT_UPDATE_HISTORY.forEachIndexed { index, version ->
                         if (index > 0) InsetDivider(start = 0.dp)
-                        Text("${version.versionName}（${version.versionCode}）", color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-                        Text(version.releaseNotes.ifBlank { "暂无更新说明" }, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                        Text(formatFileSize(version.size), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                        TextButton("下载此版本", onClick = {
-                            activity?.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(version.downloadUrl)))
-                        }, colors = ButtonDefaults.textButtonColorsPrimary())
+                        val current = if (version.versionName == BuildConfig.VERSION_NAME) "（当前）" else ""
+                        Text(
+                            "${version.versionName}$current",
+                            color = MiuixTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                        version.items.forEach { item ->
+                            Text(
+                                "· $item",
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
                     }
+                    TextButton(
+                        "关闭",
+                        onClick = { showHistoryDialog = false },
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
                 }
             }
         )
@@ -7669,24 +7661,6 @@ internal fun ModuleUpdateDialog(
             }
         }
     )
-}
-
-internal data class ModuleVersionHistory(
-    val versionName: String,
-    val versionCode: Int,
-    val releaseNotes: String,
-    val size: Long,
-    val downloadUrl: String
-) {
-    companion object {
-        fun fromJson(value: JSONObject, baseUrl: String): ModuleVersionHistory = ModuleVersionHistory(
-            value.optString("versionName"),
-            value.optInt("versionCode"),
-            value.optString("releaseNotes"),
-            value.optLong("size"),
-            value.optString("apkUrl").let { if (it.startsWith("http")) it else baseUrl.trimEnd('/') + it }
-        )
-    }
 }
 
 internal fun formatFileSize(size: Long): String = when {

@@ -293,6 +293,18 @@ public class DexFinder {
                 resolveSendTextMsg();
                 saveCache();
             }
+            // 旧缓存可能记录过 null；DexFinder 的定位器必须能在缓存命中时自愈。
+            if (coreStorageGetter == null || sqliteDbWrapperClass == null) {
+                resolveDatabaseApi();
+                saveCache();
+            }
+            boolean xmlSendReady = isSendXmlAppMsgMethod(sendXmlAppMsgMethod)
+                    && isAppMsgParseMethod(
+                    appMsgParseMethod, sendXmlAppMsgMethod.getParameterTypes()[0]);
+            if (!xmlSendReady) {
+                resolveSendXmlApi();
+                saveCache();
+            }
             logDetail("命中缓存: " + shortKey(runtimeCacheKey));
             return;
         }
@@ -311,6 +323,7 @@ public class DexFinder {
         resolveGroupSolitaireApi();
         resolveLocalMessageApi();
         resolveSendVideoTaskApi();
+        resolveSendVideoApi();
         resolveVideoPathApi();
         resolveVideoInfoApi();
         resolveSendVoiceApi();
@@ -1263,7 +1276,10 @@ public class DexFinder {
     }
 
     public void resolveSendXmlApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && isSendXmlAppMsgMethod(sendXmlAppMsgMethod)) {
+            resolveAppMsgParseMethod(sendXmlAppMsgMethod.getParameterTypes()[0]);
+            return;
+        }
         try {
             if (isSendXmlAppMsgMethod(sendXmlAppMsgMethod)) {
                 resolveAppMsgParseMethod(sendXmlAppMsgMethod.getParameterTypes()[0]);
@@ -1377,7 +1393,7 @@ public class DexFinder {
     }
 
     public void resolveSendVideoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && sendVideoMethod != null) return;
         try {
             if (sendVideoMethod != null) return;
 
@@ -1414,7 +1430,7 @@ public class DexFinder {
     }
 
     public void resolveVideoPathApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded() && isVideoPathMethod(videoPathMethod)) return;
         try {
             if (!isVideoPathMethod(videoPathMethod)) {
                 videoPathMethod = null;
@@ -1489,7 +1505,8 @@ public class DexFinder {
     }
 
     public void resolveVideoInfoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded()
+                && isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass)) return;
         try {
             if (isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass)) return;
             videoInfoByFileNameMethod = null;
@@ -2542,7 +2559,10 @@ public class DexFinder {
 
     // ============ 数据库/联系人公共 API ============
     public void resolveDatabaseApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (ensureSnapshotLoaded()
+                && coreStorageGetter != null
+                && sqliteDbWrapperClass != null
+                && configStorageClass != null) return;
         try {
             if (coreStorageGetter != null && sqliteDbWrapperClass != null && configStorageClass != null) return;
 
@@ -2577,6 +2597,12 @@ public class DexFinder {
             sqliteDbWrapperClass = findFirstClassByStrings(
                     "MicroMsg.SqliteDB",
                     "sql is null ");
+            if (sqliteDbWrapperClass == null) {
+                // 微信 8.0.81 起 SqliteDB 与 SQLiteWrapper 拆分为两个类，旧的双锚点不再命中同一类。
+                sqliteDbWrapperClass = findFirstClassByStrings(
+                        "MicroMsg.SQLiteWrapper",
+                        "sql is null ");
+            }
 
             logDetail("数据库API: kernel="
                     + (mmKernelClass != null ? mmKernelClass.getName() : "null")
@@ -2966,6 +2992,9 @@ public class DexFinder {
     private int resolveLocalMessageApiBySignature() {
         int count = 0;
         resolveLocalSystemMessageMethod();
+        if (localMessageCreateTimeMethod == null) {
+            resolveLocalSystemMessageCreateTimeMethod();
+        }
         try {
             if (localMessageInsertMethod != null && localMessageCreateTimeMethod == null) {
                 localMessageCreateTimeMethod = findLocalMessageCreateTimeMethod(localMessageInsertMethod.getDeclaringClass());
@@ -3024,6 +3053,33 @@ public class DexFinder {
                 && params[0] == String.class
                 && params[1] == String.class
                 && params[2] == String.class;
+    }
+
+    /**
+     * 系统提示消息最终通过一个静态 (String,long)->long 的时间工具写入 createTime。
+     * 8.0.80 为 w41.ba#o，8.0.81 为 o61.ba#p；方法名和类名都会变，但日志锚点稳定。
+     * 找不到直插方法时仍需要这个时间工具，否则 insertSystemMessageAt 会因 createTime hook
+     * 未就绪直接失败，表现为“防撤回拦截到了但没有提示”。
+     */
+    private void resolveLocalSystemMessageCreateTimeMethod() {
+        if (localMessageCreateTimeMethod != null || localSystemMessageMethod == null) return;
+        try {
+            List<MethodData> methods = dexKit.findMethod(mkMethodUsingStrings(
+                    "[oneliang] fix recv msg db create time, last:%s",
+                    "[oneliang] fix recv msg create time, check lastRecvMsgCreateTime %s, fixedTime is :%s"));
+            if (methods == null) return;
+            for (MethodData methodData : methods) {
+                try {
+                    Method method = methodData.getMethodInstance(classLoader);
+                    if (!isLocalMessageCreateTimeMethod(method)) continue;
+                    localMessageCreateTimeMethod = KavaReflector.accessible(method);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable e) {
+            h.Hchat.utils.HLog.e(TAG + " resolveLocalSystemMessageCreateTimeMethod 失败: " + e.getMessage(), e);
+        }
     }
 
     private void setLocalMessageApi(Method method) {
@@ -4148,7 +4204,7 @@ public class DexFinder {
         if (!"android.util.Pair".equals(method.getReturnType().getName())) return false;
         if (!KavaReflector.isStatic(method)) return false;
         Class<?>[] params = method.getParameterTypes();
-        if (params.length != 10 && params.length != 12) return false;
+        if (params.length != 10 && params.length != 12 && params.length != 14) return false;
         if (params[0].isPrimitive()) return false;
         return params[1] == String.class
                 && params[2] == String.class
@@ -4162,7 +4218,13 @@ public class DexFinder {
                 || (params.length == 12
                 && !params[9].isPrimitive()
                 && (params[10] == boolean.class || params[10] == Boolean.class)
-                && params[11] == String.class));
+                && params[11] == String.class)
+                || (params.length == 14
+                && !params[9].isPrimitive()
+                && (params[10] == boolean.class || params[10] == Boolean.class)
+                && params[11] == String.class
+                && params[12] == String.class
+                && params[13] == String.class));
     }
 
     private boolean isAppMsgParseMethod(Method method, Class<?> appMsgClass) {

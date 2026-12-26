@@ -51,6 +51,8 @@
 # Xposed
 -keep class de.robv.android.xposed.** { *; }
 -keep class h.Hchat.ModuleEntry { *; }
+-keep class h.Hchat.ModernEntry { *; }
+-dontwarn io.github.libxposed.api.**
 -keep class h.Hchat.crash.NativeCrashBridge { *; }
 -keep class h.Hchat.crash.CrashExitInfoApi30 { *; }
 

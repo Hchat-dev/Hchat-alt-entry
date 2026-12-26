@@ -5,4 +5,6 @@ object EditMessageSettings {
     const val BACKUP_PREFS_NAME = "Hchat_edit_message_backup"
     const val KEY_ENABLE = "edit_message_enable"
     const val DEFAULT_ENABLE = false
+    const val KEY_TIME_ENABLE = "edit_message_time_enable"
+    const val DEFAULT_TIME_ENABLE = false
 }

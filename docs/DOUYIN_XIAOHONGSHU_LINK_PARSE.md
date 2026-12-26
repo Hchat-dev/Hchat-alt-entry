@@ -13,3 +13,6 @@
 实现同时监听微信消息事件和消息表变化，并在发送队列执行前再次检查开关、白名单及群聊 @ 限制。详情见 `app/src/main/java/h/Hchat/hooks/items/linkparse/`。
 
 自己发送的消息写入观察沿用 WeiPlus 已完成的 SQLite 锚点，按微信运行时身份缓存定位结果，并使用项目共享 DexKit 调度器；缓存失效或定位失败时关闭该补偿入口，不拦截微信原始消息写入。视频优先复用现有媒体 API，新版发送链路回退同样按运行时缓存定位结果。
+
+- 微信 8.0.81 将 `MicroMsg.SqliteDB` 与实际的 `MicroMsg.SQLiteWrapper` 拆分到不同类，旧的双锚点定位会得到空类，导致数据库变化监听无法安装、收到的链接不触发解析。`DexFinder.resolveDatabaseApi` 已增加新锚点回退，并支持在旧 Dex 缓存缺少数据库定位结果时自动重跑定位；`WeChatDatabaseApi` 与 `WeChatDatabaseListenerApi` 会在使用前自愈。
+- 视频发送优先使用可用的 `SendMsgMgr` 视频入口；8.0.81 的旧 `CopyVideoTask` 锚点已不存在，不能再把旧任务类是否可用当作“是否支持静默发送”的唯一条件。

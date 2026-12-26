@@ -2,7 +2,8 @@ package h.Hchat;
 
 import android.util.Log;
 
-import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -33,10 +34,7 @@ public class ModernEntry extends XposedModule {
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         if (param == null || !handled.compareAndSet(false, true)) return;
         try {
-            Constructor<XC_LoadPackage.LoadPackageParam> constructor =
-                    XC_LoadPackage.LoadPackageParam.class.getDeclaredConstructor();
-            constructor.setAccessible(true);
-            XC_LoadPackage.LoadPackageParam loadParam = constructor.newInstance();
+            XC_LoadPackage.LoadPackageParam loadParam = allocateLoadParam();
             loadParam.packageName = param.getPackageName();
             loadParam.processName = processName != null
                     ? processName : param.getPackageName();
@@ -48,5 +46,20 @@ public class ModernEntry extends XposedModule {
             handled.set(false);
             Log.e(TAG, "modern entry delegation failed", throwable);
         }
+    }
+
+    /**
+     * LSPosed relocates the legacy API classes for modern modules and does not
+     * expose LoadPackageParam's package-private constructor reflectively.
+     * Allocate it without calling a constructor, then fill its public fields.
+     */
+    private static XC_LoadPackage.LoadPackageParam allocateLoadParam() throws Exception {
+        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+        Field field = unsafeClass.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        Object unsafe = field.get(null);
+        Method allocate = unsafeClass.getMethod("allocateInstance", Class.class);
+        return (XC_LoadPackage.LoadPackageParam) allocate.invoke(
+                unsafe, XC_LoadPackage.LoadPackageParam.class);
     }
 }

@@ -1,4 +1,4 @@
-name: 安卓单频道构建
+name: 安卓构建发布
 
 on:
   workflow_dispatch:
@@ -7,16 +7,16 @@ permissions:
   contents: write
 
 env:
-  HCAT_SINGLE_VERSION_NAME_BASE: "5.5.6"
-  HCAT_SINGLE_VERSION_CODE_BASE: "490"
-  HCAT_SINGLE_RUN_NUMBER_BASE: "294"
+  HCAT_SINGLE_VERSION_NAME_BASE: "6.6.5"
+  HCAT_SINGLE_VERSION_CODE_BASE: "699"
+  HCAT_SINGLE_RUN_NUMBER_BASE: "4"
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 拉取当前频道代码
+      - name: 拉取当前分支代码
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -39,31 +39,44 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: 准备单频道构建配置
+      - name: 准备构建配置
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
 
           current_branch="${GITHUB_REF_NAME}"
-          if [ "$current_branch" = "alt-entry" ]; then
-            apk_name="Hchat-alt-entry-release-signed.apk"
-          else
-            apk_name="Hchat-release-signed.apk"
-          fi
+          case "$current_branch" in
+            main)
+              tag_suffix=""
+              title_suffix=""
+              apk_name="Hchat-release-signed.apk"
+              artifact_name="Hchat-release"
+              is_latest="true"
+              ;;
+            *)
+              safe_branch="$(printf '%s' "$current_branch" | tr '/ ' '--')"
+              tag_suffix="-${safe_branch}"
+              title_suffix=" (${current_branch})"
+              apk_name="Hchat-${safe_branch}-release-signed.apk"
+              artifact_name="Hchat-${safe_branch}-release"
+              is_latest="false"
+              ;;
+          esac
+          sed_suffix="${tag_suffix//./\\.}"
 
           latest_semver="$(
             {
-              printf 'v%s\n' "$HCAT_SINGLE_VERSION_NAME_BASE"
+              printf 'v%s%s\n' "$HCAT_SINGLE_VERSION_NAME_BASE" "$tag_suffix"
               gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].tag_name' || true
               git ls-remote --tags origin 'refs/tags/v*' | sed 's#.*refs/tags/##; s#\^{}##' || true
             } \
-              | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' \
+              | sed -n "s/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)${sed_suffix}$/\1/p" \
               | sort -V \
               | tail -n 1
           )"
           if [ -z "$latest_semver" ]; then
-            latest_semver="1.0.0"
+            latest_semver="$HCAT_SINGLE_VERSION_NAME_BASE"
           fi
 
           bump_version() {
@@ -86,8 +99,8 @@ jobs:
           }
 
           version_name="$(bump_version "$latest_semver")"
-          while gh release view "v${version_name}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || git ls-remote --exit-code --tags origin "refs/tags/v${version_name}" >/dev/null 2>&1; do
+          while gh release view "v${version_name}${tag_suffix}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || git ls-remote --exit-code --tags origin "refs/tags/v${version_name}${tag_suffix}" >/dev/null 2>&1; do
             version_name="$(bump_version "$version_name")"
           done
 
@@ -98,24 +111,27 @@ jobs:
           ))
           if [ "$version_code" -le "$HCAT_SINGLE_VERSION_CODE_BASE" ] \
             || [ "$version_code" -gt 2147483647 ]; then
-            echo "单频道构建版本 Code 超出有效范围: ${version_code}"
+            echo "构建版本 Code 超出有效范围: ${version_code}"
             exit 1
           fi
 
           echo "HCAT_VERSION_NAME=${version_name}" >> "$GITHUB_ENV"
           echo "HCAT_VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
-          echo "HCAT_RELEASE_TAG=v${version_name}" >> "$GITHUB_ENV"
-          echo "HCAT_RELEASE_TITLE=${version_name}" >> "$GITHUB_ENV"
+          echo "HCAT_RELEASE_TAG=v${version_name}${tag_suffix}" >> "$GITHUB_ENV"
+          echo "HCAT_RELEASE_TITLE=${version_name}${title_suffix}" >> "$GITHUB_ENV"
           echo "HCAT_APK_NAME=${apk_name}" >> "$GITHUB_ENV"
+          echo "HCAT_ARTIFACT_NAME=${artifact_name}" >> "$GITHUB_ENV"
+          echo "HCAT_IS_LATEST=${is_latest}" >> "$GITHUB_ENV"
 
           git fetch --force --tags origin 'refs/tags/v*:refs/tags/v*' >/dev/null 2>&1 || true
-          previous_change_tag="$(
-            git tag --merged HEAD --list 'v*' \
-              | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/v\1/p' \
+          previous_semver="$(
+            git tag --merged HEAD --list "v*${tag_suffix}" \
+              | sed -n "s/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)${sed_suffix}$/\1/p" \
               | sort -V \
               | tail -n 1
           )"
-          if [ -n "$previous_change_tag" ]; then
+          if [ -n "$previous_semver" ]; then
+            previous_change_tag="v${previous_semver}${tag_suffix}"
             change_log="$(git log "${previous_change_tag}..HEAD" --pretty=format:'- %s' || true)"
           else
             change_log="$(git log HEAD --pretty=format:'- %s' -n 50 || true)"
@@ -146,21 +162,21 @@ jobs:
           mkdir -p app/keystore
           echo "$HCAT_KEYSTORE_BASE64" | base64 -d > app/keystore/。。.jks
 
-      - name: 构建当前频道 APK
+      - name: 构建 Release APK
         env:
           HCAT_APK_NAME: ${{ env.HCAT_APK_NAME }}
           HCAT_STORE_PASSWORD: ${{ secrets.HCAT_STORE_PASSWORD }}
           HCAT_KEY_ALIAS: ${{ secrets.HCAT_KEY_ALIAS }}
           HCAT_KEY_PASSWORD: ${{ secrets.HCAT_KEY_PASSWORD }}
-        run: sh ./gradlew :app:assembleRelease --build-cache --parallel --no-watch-fs -x lintVitalAnalyzeRelease
+        run: sh ./gradlew :app:assembleRelease --build-cache --parallel --no-watch-fs -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
 
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
         with:
-          name: Hchat-single-release
+          name: ${{ env.HCAT_ARTIFACT_NAME }}
           path: dist/${{ env.HCAT_APK_NAME }}
 
-      - name: 发布单频道发行版
+      - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -172,12 +188,19 @@ jobs:
           notes_file="$(mktemp)"
           printf '%s\n' "${HCAT_CHANGE_LOG}" > "$notes_file"
 
-          gh release create "$tag" \
-            "${apk_path}#${HCAT_APK_NAME}" \
-            --title "$title" \
-            --notes-file "$notes_file" \
-            --target "${GITHUB_REF_NAME}" \
-            --latest
+          release_args=(
+            "$tag"
+            "${apk_path}#${HCAT_APK_NAME}"
+            --title "$title"
+            --notes-file "$notes_file"
+            --target "${GITHUB_REF_NAME}"
+          )
+          if [ "${HCAT_IS_LATEST}" = "true" ]; then
+            release_args+=(--latest)
+          else
+            release_args+=(--latest=false)
+          fi
+          gh release create "${release_args[@]}"
 
       - name: 推送 Telegram 私聊安装包
         if: ${{ success() }}

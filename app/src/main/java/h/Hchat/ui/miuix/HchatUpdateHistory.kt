@@ -10,6 +10,12 @@ internal data class HchatUpdateHistoryEntry(
  */
 internal val HCHAT_UPDATE_HISTORY: List<HchatUpdateHistoryEntry> = listOf(
     HchatUpdateHistoryEntry(
+        "6.90",
+        listOf(
+            "修复自动归拢企业微信群聊时部分企业群无法识别的问题"
+        )
+    ),
+    HchatUpdateHistoryEntry(
         "6.89",
         listOf(
             "新增 LSPosed 静态作用域支持，模块作用域仅显示并作用于微信",

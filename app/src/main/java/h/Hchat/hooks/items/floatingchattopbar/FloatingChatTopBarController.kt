@@ -373,8 +373,8 @@ internal class FloatingChatTopBarController(
         detachListeners()
         attached = false
         restore()
-        (host.parent as? ViewGroup)?.removeView(host)
-        (bannerHost.parent as? ViewGroup)?.removeView(bannerHost)
+        h.Hchat.utils.removeViewAfterDetach(host)
+        h.Hchat.utils.removeViewAfterDetach(bannerHost)
         refsCache = null
         sourceViewState = null
         scrollTrackState = null

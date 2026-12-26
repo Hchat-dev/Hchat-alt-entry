@@ -373,7 +373,7 @@ internal class FloatingChatFooterController(
         detachListeners()
         attached = false
         restore()
-        (host.parent as? ViewGroup)?.removeView(host)
+        h.Hchat.utils.removeViewAfterDetach(host)
         refsCache = null
         sourceViewState = null
         scrollTrackState = null

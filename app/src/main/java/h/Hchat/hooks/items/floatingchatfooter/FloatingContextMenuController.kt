@@ -616,7 +616,7 @@ internal class PopupMenuGlassSession(
         if (vto.isAlive) {
             vto.removeOnPreDrawListener(preDrawListener)
         }
-        (host.parent as? ViewGroup)?.removeView(host)
+        h.Hchat.utils.removeViewAfterDetach(host)
         hostParent = null
         cardBoundsState = null
         owner.clear(composeView)
